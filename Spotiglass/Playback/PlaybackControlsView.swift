@@ -30,6 +30,16 @@ enum PlaybackTransportTooltips {
 
 /// Responsive geometry policy for the playback transport.
 enum PlaybackTransportLayoutPolicy {
+    /// How the bar moves to a new song: the title, the artist line and the cover. A curve that
+    /// ends when its time is up, not a spring: `.smooth` springs of the same length kept the
+    /// window redrawing every frame for 0.6-0.75 s after a skip, and a key pressed then
+    /// waited for the next frame before the app saw it, so a second skip came a frame late (#704).
+    /// Ease-out, because it moves fastest at the start as the spring did: 50 ms into a 0.28 s
+    /// crossfade the new song is over a quarter in, where ease-in-out would show only 6% of it.
+    static func songChangeAnimation(duration: TimeInterval) -> Animation {
+        .easeOut(duration: duration)
+    }
+
     static let scrubberMinimumWidth: CGFloat = 180
     /// The scrubber under the controls stops growing here, as Music's and
     /// Spotify's do: in a wide window it stays a reach of the hand under the
@@ -732,7 +742,7 @@ struct PlaybackControlsView: View {
             .font(.headline)
             .lineLimit(1)
             .contentTransition(.opacity)
-            .animation(.smooth(duration: 0.28), value: title)
+            .animation(PlaybackTransportLayoutPolicy.songChangeAnimation(duration: 0.28), value: title)
             // A narrow bar truncates the title; hovering shows it whole.
             .help(title)
     }
@@ -774,7 +784,9 @@ struct PlaybackControlsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .contentTransition(.opacity)
-                        .animation(.smooth(duration: 0.28), value: summarySubtitle)
+                        .animation(
+                            PlaybackTransportLayoutPolicy.songChangeAnimation(duration: 0.28), value: summarySubtitle
+                        )
                         .help(viewModel.refusedPlayPause?.message ?? summarySubtitle)
                 } else {
                     artistLine
@@ -814,11 +826,16 @@ struct PlaybackControlsView: View {
         ZStack {
             if let item = nowPlaying {
                 if showsLyricsButton {
+                    // Only the artwork takes the song's identity. The lyrics button over it stays
+                    // the same view from song to song: rebuilding it (its tooltip, shortcut and
+                    // hit area) on every skip held the frame that names the new song back (#704).
                     ZStack {
                         ArtworkView(
                             url: item.albumArtURL,
                             size: PlaybackTransportLayoutPolicy.nowPlayingArtworkSize
                         )
+                        .id("artwork:\(item.uri ?? item.name)")
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         withLyricsPresented { presented in
                             PlaybackTransportButton(
                                 accessibilityLabel: presented
@@ -840,7 +857,6 @@ struct PlaybackControlsView: View {
                         width: PlaybackTransportLayoutPolicy.nowPlayingArtworkSize,
                         height: PlaybackTransportLayoutPolicy.nowPlayingArtworkSize
                     )
-                    .id("artwork:\(item.uri ?? item.name)")
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else {
                     ArtworkView(
@@ -861,7 +877,10 @@ struct PlaybackControlsView: View {
                     .accessibilityHidden(true)
             }
         }
-        .animation(.smooth(duration: 0.32), value: nowPlaying?.uri ?? "no-uri:\(stateIcon)")
+        .animation(
+            PlaybackTransportLayoutPolicy.songChangeAnimation(duration: 0.32),
+            value: nowPlaying?.uri ?? "no-uri:\(stateIcon)"
+        )
     }
 
     private var artistLine: some View {
@@ -871,7 +890,7 @@ struct PlaybackControlsView: View {
             openArtist: openArtist
         )
         .contentTransition(.opacity)
-        .animation(.smooth(duration: 0.28), value: subtitle)
+        .animation(PlaybackTransportLayoutPolicy.songChangeAnimation(duration: 0.28), value: subtitle)
     }
 
     private var centerScrubberGroup: some View {
@@ -1678,7 +1697,7 @@ private struct PlaybackArtistLine: View {
             }
         }
         .animation(
-            reduceMotion || isUserInteracting ? nil : .smooth(duration: 0.28),
+            reduceMotion || isUserInteracting ? nil : PlaybackTransportLayoutPolicy.songChangeAnimation(duration: 0.28),
             value: resetID
         )
         .onScrollGeometryChange(

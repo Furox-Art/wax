@@ -1105,6 +1105,35 @@ final class PlaybackChromeViewsTests: XCTestCase {
         )
     }
 
+    /// A skip changes the song in the bar, and the bar is laid out again: its size is asked for,
+    /// then it is placed at that width. Working out where the parts go measures the song's title
+    /// and artists several ways, and placing the bar must not do all of that again: in a trace of
+    /// ⇧⌘← that was a quarter of the time before the new song showed (#704). Each width the bar
+    /// is offered is worked out once per pass, so no part is measured twice the same way in it.
+    func testTheBarMeasuresEachPartOncePerWidthWhenASongChanges() {
+        let probe = BarPartProbe()
+        let measured = MeasureLog()
+        _ = ViewTestHost.host(
+            BarPartProbeView(probe: probe, summaryMeasured: measured), size: CGSize(width: 900, height: 120))
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { probe.controlsMinX != nil }), "the controls were never placed")
+
+        // A new song: the part that names it changes, so the bar measures it again.
+        measured.clear()
+        probe.summaryIdealWidth = 180
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { probe.summaryWidth == 180 }),
+            "the song's part never took its new width (\(probe.summaryWidth.map { "\($0)" } ?? "none"))"
+        )
+        let proposals = measured.proposals
+        XCTAssertFalse(proposals.isEmpty, "the song's part was never measured in the new pass")
+        let repeated = Dictionary(grouping: proposals, by: { $0 }).filter { $0.value.count > 1 }
+        XCTAssertTrue(
+            repeated.isEmpty,
+            "the song's part was measured again at the same width in one pass: \(repeated.mapValues(\.count))"
+        )
+    }
+
     func testPlaybackTransportLayoutAtWindowMinimumKeepsScrubberUsable() throws {
         for size in [CGSize(width: 520, height: 360), CGSize(width: 760, height: 500)] {
             let controller = ViewTestHost.host(
@@ -1780,7 +1809,33 @@ private final class SentSeeks: @unchecked Sendable {
 @MainActor
 private final class BarPartProbe: ObservableObject {
     @Published var controlsWidth: CGFloat = 40
+    @Published var summaryIdealWidth: CGFloat = 100
     var controlsMinX: CGFloat?
+    var summaryWidth: CGFloat?
+}
+
+/// Every size the bar asked of the part it holds, in order.
+@MainActor
+private final class MeasureLog {
+    private(set) var proposals: [String] = []
+    func record(_ proposal: ProposedViewSize) {
+        proposals.append("\(proposal.width.map { "\($0)" } ?? "nil")x\(proposal.height.map { "\($0)" } ?? "nil")")
+    }
+    func clear() { proposals = [] }
+}
+
+/// Passes one child through and logs each size it is asked for.
+private struct MeasureLoggingLayout: Layout {
+    let log: MeasureLog?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        MainActor.assumeIsolated { log?.record(proposal) }
+        return subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
 }
 
 /// The bar with a part that observes the probe itself: the bar's own body never runs again.
@@ -1812,11 +1867,15 @@ private struct GrowingBarPart: View {
 
 private struct BarPartProbeView: View {
     @ObservedObject var probe: BarPartProbe
+    var summaryMeasured: MeasureLog?
 
     var body: some View {
         PlaybackTransportArrangementLayout(spacing: 8, rowSpacing: 4) {
-            Color.clear.frame(width: 100, height: 20)
-                .layoutValue(key: PlaybackTransportArrangementLayout.PartKey.self, value: .summary)
+            MeasureLoggingLayout(log: summaryMeasured) {
+                Color.clear.frame(width: probe.summaryIdealWidth, height: 20)
+            }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { probe.summaryWidth = $0 }
+            .layoutValue(key: PlaybackTransportArrangementLayout.PartKey.self, value: .summary)
             Color.clear.frame(width: probe.controlsWidth, height: 20)
                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { probe.controlsMinX = $0 }
                 .layoutValue(key: PlaybackTransportArrangementLayout.PartKey.self, value: .controls)
