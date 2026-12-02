@@ -7,7 +7,10 @@ struct ImmersiveLyricsBackgroundLayer: View {
     let albumArtURL: URL?
 
     var body: some View {
-        Group {
+        #if DEBUG
+            ViewBodyTally.record("ImmersiveLyricsBackgroundLayer:\(albumArtURL?.absoluteString ?? "none")")
+        #endif
+        return Group {
             if reduceTransparency {
                 Color.black
             } else {

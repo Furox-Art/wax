@@ -147,12 +147,25 @@ private struct LyricsAreShowingKey: EnvironmentKey {
 extension EnvironmentValues {
     /// `false` while the lyrics in the main window are closed. They stay built under the page
     /// so they open within 50 ms (#674), and meanwhile they follow no playback position, load no
-    /// lyrics or queue, start no timing hold and take no keyboard focus. The backdrop still loads
-    /// each song's artwork, so it is there when they open.
+    /// lyrics or queue, start no timing hold and take no keyboard focus. They move to a new song
+    /// once the songs stop changing (``closedLyricsCatchUp``), so the backdrop's artwork is there
+    /// when they open without being built during every skip (#704).
     var lyricsAreShowing: Bool {
         get { self[LyricsAreShowingKey.self] }
         set { self[LyricsAreShowingKey.self] = newValue }
     }
+
+    /// How long closed lyrics wait after the song changed before they move to it (#704).
+    var closedLyricsCatchUp: Duration {
+        get { self[ClosedLyricsCatchUpKey.self] }
+        set { self[ClosedLyricsCatchUpKey.self] = newValue }
+    }
+}
+
+private struct ClosedLyricsCatchUpKey: EnvironmentKey {
+    /// Long enough that a run of skips doesn't build each song's backdrop and details behind the
+    /// page, short enough that the lyrics have the song before anyone opens them after a skip.
+    static let defaultValue: Duration = .seconds(1)
 }
 
 private struct LyricsListFocusModifier: ViewModifier {

@@ -13,6 +13,10 @@ struct ImmersiveLyricsLeftColumnView: View {
     /// Narrow layout: the lyrics share the column with this header, so it shrinks to a small
     /// cover beside the title and leaves Next in Queue to the queue panel (#438).
     var isCompact = false
+    /// Closed, the lyrics stay built (#674) but leave Next in Queue out: it follows the queue
+    /// and the player, and laying it out behind the page for every skip held the frame that
+    /// shows the skip back (#704). Opening loads the queue again anyway.
+    @Environment(\.lyricsAreShowing) private var isShowing
 
     var body: some View {
         if let track = currentTrack {
@@ -29,7 +33,7 @@ struct ImmersiveLyricsLeftColumnView: View {
 
                     trackDetails(track, titleFont: .title2.weight(.bold))
 
-                    if linksToLibrary {
+                    if linksToLibrary, isShowing {
                         ImmersiveLyricsNextInQueueSectionView(
                             queueViewModel: queueViewModel,
                             playbackViewModel: playbackViewModel,

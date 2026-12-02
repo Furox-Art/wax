@@ -242,6 +242,86 @@ final class ImmersiveLyricsViewsTests: XCTestCase {
         XCTAssertFalse(dismissed, "a playing song must keep the lyrics open")
     }
 
+    /// #704: the closed lyrics stay built (#674), and they followed every skip, building the new
+    /// song's blurred backdrop and details behind the page. That held the frame showing the skip
+    /// back by about 10 ms, so ⇧⌘← and ⇧⌘→ took a frame more than they needed. Closed, they keep
+    /// their song through a skip; opening them shows the song that plays now.
+    func testClosedLyricsKeepTheirSongThroughASkipAndOpeningShowsTheSongNow() async throws {
+        let (playback, show) = try await hostClosedLyrics(catchUp: .seconds(3_600))
+        let second = sampleTrack(
+            spotifyID: "skip-second-\(UUID().uuidString)", albumArtURL: URL(fileURLWithPath: "/no-such-cover-2.jpg"))
+        ViewBodyTally.counts = [:]
+        playback.handle(.stateChanged(second, isPaused: false, nextTracks: []))
+        await AppKitTestSupport.settle(passes: 5)
+        XCTAssertNil(
+            ViewBodyTally.counts?[Self.backdrop(second)],
+            "the closed lyrics built the new song's backdrop during the skip")
+
+        show.isShowing = true
+        let showsTheSongNow = await AppKitTestSupport.settle(until: {
+            ViewBodyTally.counts?[Self.backdrop(second)] != nil
+        })
+        XCTAssertTrue(showsTheSongNow, "opening the lyrics didn't show the song that plays now")
+    }
+
+    /// #704: closed, the lyrics move to the new song once the songs stop changing, so they have
+    /// its backdrop when they open and opening stays within 50 ms (#674).
+    func testClosedLyricsMoveToTheNewSongOnceTheSongsStopChanging() async throws {
+        let (playback, _) = try await hostClosedLyrics(catchUp: .zero)
+        let second = sampleTrack(
+            spotifyID: "settle-second-\(UUID().uuidString)", albumArtURL: URL(fileURLWithPath: "/no-such-cover-3.jpg"))
+        ViewBodyTally.counts = [:]
+        playback.handle(.stateChanged(second, isPaused: false, nextTracks: []))
+        let caughtUp = await AppKitTestSupport.settle(until: { ViewBodyTally.counts?[Self.backdrop(second)] != nil })
+        XCTAssertTrue(caughtUp, "the closed lyrics never moved to the new song")
+    }
+
+    private static func backdrop(_ track: PlaybackNowPlaying) -> String {
+        "ImmersiveLyricsBackgroundLayer:\(track.albumArtURL?.absoluteString ?? "none")"
+    }
+
+    /// Closed lyrics on a playing song, as the main window keeps them (#674).
+    private func hostClosedLyrics(catchUp: Duration) async throws -> (PlaybackSessionViewModel, LyricsShowingFlag) {
+        addTeardownBlock { @MainActor in ViewBodyTally.counts = nil }
+        let settings = try ViewTestHost.makeSettingsStore()
+        let api = MockPlaybackAPI()
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: MockWebPlaybackCommander()))
+        let queue = QueueViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api),
+            playbackSession: playback,
+            pollIntervalNanoseconds: 60_000_000_000
+        )
+        playback.handle(.ready(deviceID: "device-1"))
+        let first = sampleTrack(
+            spotifyID: "closed-first-\(UUID().uuidString)", albumArtURL: URL(fileURLWithPath: "/no-such-cover-1.jpg"))
+        playback.handle(.stateChanged(first, isPaused: false, nextTracks: []))
+        let lyrics = ImmersiveLyricsViewModel { _ in .unsyncedPlain(["One", "Two", "Three"]) }
+        let showing = LyricsShowingFlag()
+        ViewBodyTally.counts = [:]
+        ViewTestHost.host(
+            ClosableLyrics(showing: showing) {
+                ImmersiveLyricsView(
+                    playbackViewModel: playback,
+                    queueViewModel: queue,
+                    lyricsModel: lyrics,
+                    navigateToArtist: { _ in },
+                    navigateToAlbum: { _, _, _ in },
+                    onDismiss: {}
+                )
+            }
+            .environment(\.closedLyricsCatchUp, catchUp)
+            .environmentObject(settings)
+            .frame(width: 800, height: 600),
+            size: CGSize(width: 800, height: 600)
+        )
+        let built = await AppKitTestSupport.settle(until: { ViewBodyTally.counts?[Self.backdrop(first)] != nil })
+        XCTAssertTrue(built, "the closed lyrics never showed the first song")
+        // The closed lyrics take their song in the frame after they are built.
+        await AppKitTestSupport.settle(passes: 3)
+        return (playback, showing)
+    }
+
     /// #674 with #599: closing the lyrics no longer takes them out of the window, so it must end a
     /// wait for the connection itself. Otherwise a song that failed offline loads behind the
     /// closed lyrics when the network comes back.
@@ -916,13 +996,13 @@ final class ImmersiveLyricsViewsTests: XCTestCase {
         .frame(width: 420, height: 500)
     }
 
-    private func sampleTrack(spotifyID: String = "lyricsViewTrack") -> PlaybackNowPlaying {
+    private func sampleTrack(spotifyID: String = "lyricsViewTrack", albumArtURL: URL? = nil) -> PlaybackNowPlaying {
         PlaybackNowPlaying(
             name: "Title",
             artists: ["Artist"],
             albumName: "Album",
             albumID: "album-1",
-            albumArtURL: nil,
+            albumArtURL: albumArtURL,
             durationMilliseconds: 180_000,
             positionMilliseconds: 12_000,
             uri: "spotify:track:\(spotifyID)"

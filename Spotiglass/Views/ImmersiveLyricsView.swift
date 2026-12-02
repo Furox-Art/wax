@@ -24,6 +24,11 @@ struct ImmersiveLyricsView: View {
     /// Closed, the lyrics stay built (#674): they load no lyrics or queue and leave the keyboard
     /// alone.
     @Environment(\.lyricsAreShowing) private var isShowing
+    /// The song the closed lyrics show. They move to a new one once the songs stop changing, not
+    /// with every skip: building each song's backdrop and details behind the page held the
+    /// frame that shows the skip back by about 10 ms (#704).
+    @State private var closedTrack: PlaybackNowPlaying?
+    @Environment(\.closedLyricsCatchUp) private var closedLyricsCatchUp
 
     /// Soft fade at scroll top/bottom; off when legibility or calm motion is preferred.
     private var usesLyricsScrollEdgeFade: Bool {
@@ -36,7 +41,7 @@ struct ImmersiveLyricsView: View {
 
     /// This song's lyric timing shift, in milliseconds.
     private var lyricsOffsetMs: Int {
-        timingStore.offsetMs(for: currentTrack?.uri)
+        timingStore.offsetMs(for: shownTrack?.uri)
     }
 
     private var loadedLyrics: FetchedLyrics? {
@@ -50,7 +55,7 @@ struct ImmersiveLyricsView: View {
 
             ImmersiveLyricsBackgroundLayer(
                 reduceTransparency: reduceTransparency,
-                albumArtURL: currentTrack?.albumArtURL
+                albumArtURL: shownTrack?.albumArtURL
             )
             .ignoresSafeArea()
 
@@ -63,7 +68,7 @@ struct ImmersiveLyricsView: View {
         // Right-click and hold anywhere on the lyrics to fix the song's timing (#640).
         .lyricsTimingHold(
             playbackViewModel: playbackViewModel,
-            songID: currentTrack?.uri,
+            songID: shownTrack?.uri,
             lyrics: loadedLyrics,
             textSize: lyricsTextSize,
             store: timingStore
@@ -84,6 +89,7 @@ struct ImmersiveLyricsView: View {
                 // Closed, they stay built (#674), so `onDisappear` doesn't run: stop waiting for
                 // the connection here, or a song that failed offline would load in the background.
                 lyricsModel.stopWaitingForConnection()
+                closedTrack = currentTrack
                 return
             }
             // Each open puts the keyboard in the lyrics, as when each open built them anew.
@@ -111,6 +117,16 @@ struct ImmersiveLyricsView: View {
             async let queuePrefetch: Void = queueViewModel.prefetchQueueForLyricsOverlay()
             await lyricsLoad
             await queuePrefetch
+        }
+        .task(id: closedCatchUpID) {
+            guard !isShowing else { return }
+            guard closedTrack != nil else {
+                closedTrack = currentTrack
+                return
+            }
+            // try?: it only throws when cancelled, by the next song or by opening the lyrics.
+            try? await Task.sleep(for: closedLyricsCatchUp)
+            if !Task.isCancelled, !isShowing { closedTrack = currentTrack }
         }
         .onDisappear { lyricsModel.stopWaitingForConnection() }
         .onExitCommand(perform: onDismiss)
@@ -159,6 +175,19 @@ struct ImmersiveLyricsView: View {
         playbackViewModel.currentLyricTrack
     }
 
+    /// The song on screen: the playing one while open, closed the one they last moved to.
+    private var shownTrack: PlaybackNowPlaying? {
+        isShowing ? currentTrack : (closedTrack ?? currentTrack)
+    }
+
+    /// Closed, a new song starts the wait before the lyrics move to it.
+    private var closedCatchUpID: String? {
+        isShowing ? Self.openCatchUpID : currentTrack?.uri
+    }
+
+    /// Not a song URI: open, the lyrics follow the song as it plays and nothing waits.
+    private static let openCatchUpID = "open"
+
     /// A play started on this player is on its way and nothing is loaded yet.
     private var isAwaitingSong: Bool {
         playbackViewModel.connectionState.currentTrack == nil
@@ -190,7 +219,7 @@ struct ImmersiveLyricsView: View {
             lyricsModel: lyricsModel,
             navigateToArtist: navigateToArtist,
             navigateToAlbum: navigateToAlbum,
-            currentTrack: currentTrack,
+            currentTrack: shownTrack,
             followsOtherService: followsOtherService,
             positionMs: positionMs,
             reduceMotion: reduceMotion,
