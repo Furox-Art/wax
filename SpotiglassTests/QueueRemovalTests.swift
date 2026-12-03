@@ -135,6 +135,10 @@ final class QueueRemovalTests: XCTestCase {
 
         await h.queue.undoRemoval(receipt)
         XCTAssertEqual(h.player.upcomingURIs, Array(long.dropFirst()))
+        // Apple Music puts the 39 songs back one at a time (#851): the log names the undo as
+        // asking for 39, so the sends read as asked for, not as a command repeating by itself.
+        let asked = try SpotiglassLogReader.lines(containing: "request put 39 removed songs back in the queue from")
+        XCTAssertFalse(asked.isEmpty, "the undo names itself in the playback log")
     }
 
     /// The panel was read, then a song ended before the listener's Remove reached the player:
