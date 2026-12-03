@@ -653,7 +653,8 @@ final class QueueAutoplay: ObservableObject {
                     }
                     SpotiglassLog.error(
                         .playback,
-                        "Autoplay couldn't add \(track.uri), trying the next suggestion: \(String(describing: error))")
+                        "Autoplay couldn't add \(track.uri), trying the next suggestion: \(SpotiglassLog.describe(error))"
+                    )
                     plainlyFailed = track
                 }
             }

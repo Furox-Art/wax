@@ -376,6 +376,33 @@ final class QueueAutoplayTests: XCTestCase {
         XCTAssertEqual(h.autoplay.status, .on)
     }
 
+    /// A song that fails to go in plainly, with an error carrying a MusicKit request that printed
+    /// its headers (#778): Autoplay's "couldn't add" line says what failed, without the user
+    /// token or the developer token.
+    func testAPlainAddFailureIsLoggedWithoutTheTokens() async throws {
+        let userToken = "AmUserTok778\(UUID().uuidString.prefix(8))"
+        let developerToken = "devTok778\(UUID().uuidString.prefix(8))"
+        let h = makeHarness()
+        try await h.provider.play(.items(uris: seeds, startURI: nil), deviceID: deviceID)
+        try await notePlaying(h)
+        // How MusicKitApplicationPlayer wraps a MusicKit failure: its print as the detail.
+        h.player.appendError = MusicPlaybackError(
+            service: .appleMusic, reason: .failed,
+            detail:
+                #"request failed: GET https://api.music.apple.com/v1/me/library ["Music-User-Token": "\#(userToken)", "Authorization": "Bearer \#(developerToken)", "Accept": "application/json"]"#
+        )
+        let before = try SpotiglassLogReader.lines(containing: "Autoplay couldn't add")
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+
+        let added = try SpotiglassLogReader.lines(containing: "Autoplay couldn't add").filter { !before.contains($0) }
+        let line = try XCTUnwrap(added.first, "the plain failure is logged")
+        XCTAssertTrue(line.contains("request failed"), line)
+        XCTAssertTrue(line.contains("Accept"), line)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: userToken).isEmpty, line)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: developerToken).isEmpty, line)
+    }
+
     /// A network outage over several songs still rules nothing out (#626): every round stops on
     /// the best suggestion, and once the network is back that song goes in.
     func testANetworkOutageOverSeveralSongsRulesNothingOut() async throws {

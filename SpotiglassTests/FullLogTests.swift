@@ -113,6 +113,25 @@ final class FullLogTests: XCTestCase {
         XCTAssertFalse(numeric.contains("987654"), numeric)
     }
 
+    /// A request print inside another error's string field comes out escaped, once or more often
+    /// (#778), and a token in a JSON body may carry an escaped slash: the whole value stays hidden.
+    func testEscapedHeaderValuesAreHidden() {
+        let inputs = [
+            #"(detail: "[\"Music-User-Token\": \"AmTokOne\", \"Accept\": \"application/json\"]")"#,
+            #"(detail: "outer(detail: \"[\\\"Music-User-Token\\\": \\\"AmTokTwo\\\", \\\"Accept\\\": \\\"x\\\"]\")")"#,
+            #"{"music-user-token":"AmTokThree\/restThree"}"#,
+        ]
+        for input in inputs {
+            let text = SpotiglassLog.redactSecrets(input)
+            for secret in ["AmTokOne", "AmTokTwo", "AmTokThree", "restThree"] {
+                XCTAssertFalse(text.contains(secret), "\(secret) is in \(text)")
+            }
+            XCTAssertTrue(text.contains("<hidden>"), text)
+        }
+        let once = SpotiglassLog.redactSecrets(inputs[0])
+        XCTAssertTrue(once.contains(#"\"Accept\": \"application/json\""#), once)
+    }
+
     /// MusicKit's request errors print the request with its headers as a dictionary: the user
     /// token in there stays out of the call's line, also when it is the error beneath another.
     func testAMusicKitErrorThatPrintsItsHeadersKeepsTheTokenOut() async throws {
