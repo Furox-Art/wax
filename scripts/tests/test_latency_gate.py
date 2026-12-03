@@ -152,5 +152,44 @@ class LongListTests(unittest.TestCase):
         self.assertEqual(failed, ["list.selectAll (listed at 93 ms for #694)"])
 
 
+
+class FadeFrameTests(unittest.TestCase):
+    """The slowest frame of the lyrics' fade after ⌥⌘L is held to one display refresh, not 50 ms
+    (#752), checked here against the real baseline file. The times are my Mac mini's Release runs
+    on 2026-12-03 at 60 Hz."""
+
+    with open(os.path.join(os.path.dirname(__file__), "..", "latency-baseline.json")) as file:
+        REAL = json.load(file)
+
+    def frames(self, times):
+        measurement = m("lyrics.toggle.frames", times)
+        measurement["budgetMilliseconds"] = 16.7
+        return measurement
+
+    def judge(self, mode, measurement, baseline=None):
+        return latency_gate.judge(report(measurement), baseline or self.REAL, mode)[1:]
+
+    # A run at a load average of 8-14: checked 18.3 ms, over one refresh though far under 50.
+    BUSY = [12.5, 12.9, 17.0, 17.4, 17.4, 17.6, 18.3, 29.9]
+
+    def test_a_frame_over_one_refresh_fails_unless_listed(self):
+        unlisted = {"known": {}, "ci": self.REAL["ci"]}
+        self.assertEqual(self.judge("mac", self.frames(self.BUSY), unlisted)[0],
+                         ["lyrics.toggle.frames (over its 16.7 ms)"])
+
+    def test_listed_for_933_it_passes_until_the_fade_is_as_slow_as_before_752(self):
+        self.assertEqual(self.judge("mac", self.frames(self.BUSY)), ([], []))
+        # As slow as before #752 (that run had a median of 40.9 ms and checked 42.0): over twice
+        # the 20 ms it is listed at.
+        before = [38.2, 39.5, 40.3, 40.8, 41.0, 41.6, 42.0, 44.7]
+        self.assertEqual(self.judge("mac", self.frames(before))[0],
+                         ["lyrics.toggle.frames (listed at 20 ms for #933)"])
+
+    def test_it_is_called_fixed_only_well_under_one_refresh(self):
+        # A quiet run: checked 16.0 ms, within one refresh, but too close to it to leave the list.
+        quiet = [9.7, 13.2, 13.7, 13.8, 13.9, 14.1, 16.0, 23.6]
+        self.assertEqual(self.judge("mac", self.frames(quiet)), ([], []))
+        self.assertEqual(self.judge("mac", self.frames([10.0] * 8))[1], ["lyrics.toggle.frames (#933)"])
+
 if __name__ == "__main__":
     unittest.main()

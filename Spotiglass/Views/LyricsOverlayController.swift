@@ -480,6 +480,8 @@ final class LyricsOverlayController: ObservableObject {
     /// How long the lyrics take to fade in or out.
     static let fadeSeconds = 0.22
     private var afterFade: Timer?
+    /// Counts toggles, so a toggle before the fade's first frame starts only its own wait.
+    private var fadeGeneration = 0
 
     /// Whether what changes while the lyrics fade has caught up with them opening or closing.
     var duringFadeIsSettled: Bool {
@@ -503,17 +505,25 @@ final class LyricsOverlayController: ObservableObject {
         if !presentation.isPresented { follow(coverPresentation) }
         follow(chromePresentation)
         afterFade?.invalidate()
-        let timer = Timer(timeInterval: Self.fadeSeconds, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.afterFade = nil
-                self.follow(self.toolbarPresentation, animated: true)
-                self.follow(self.coverPresentation)
-                self.follow(self.menuPresentation)
+        afterFade = nil
+        fadeGeneration += 1
+        let generation = fadeGeneration
+        // The fade starts with the frame that shows the lyrics, 30-40 ms after the press: counted
+        // from the press, the toolbar swapped during the fade's last two frames.
+        MainRunLoop.afterThisFrameIsCommitted { [weak self] in
+            guard let self, fadeGeneration == generation else { return }
+            let timer = Timer(timeInterval: Self.fadeSeconds, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.afterFade = nil
+                    self.follow(self.toolbarPresentation, animated: true)
+                    self.follow(self.coverPresentation)
+                    self.follow(self.menuPresentation)
+                }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            afterFade = timer
         }
-        RunLoop.main.add(timer, forMode: .common)
-        afterFade = timer
     }
 
     /// Brings `state` up to date with the lyrics right after the next frame that can take it.

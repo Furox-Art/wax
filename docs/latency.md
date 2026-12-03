@@ -56,7 +56,7 @@ stalls for a frame; a try that never showed within 3 s counts as the slowest. Th
 `build/latency/report.json`, with what the app showed for every try that went wrong. Run it on a
 quiet Mac: with builds or tests running next to it, times rise.
 
-Interactions that are over 50 ms on a Mac today are listed under `known` in
+Interactions that are over 50 ms on a Mac today (a `.frames` one: over one display refresh) are listed under `known` in
 [`scripts/latency-baseline.json`](../scripts/latency-baseline.json), with the issue that fixes
 each one and its time when it was listed. They're reported but don't fail the run, unless one gets
 more than twice as slow as that time or stops showing. Anything else over 50 ms fails it. When a
@@ -155,7 +155,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
-| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 15-16 | 42 → 15-18 | #752‖ |
+| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-17 | 42 → 15-34 | #752‖, listed for #933 |
 | `page.search` | ⌘F opens Search | 86 | 89 | #675 |
 | `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
 | `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
@@ -260,7 +260,13 @@ frame right after ⌥⌘L, now only the window's name and the bar's buttons, tak
 left come two or three frames in, where by their order the lyrics start following the song
 (opening) and the page draws again as it fades in (closing), 12-20 ms each, so on a busy Mac the
 fade can still skip a step there.
-`lyrics.toggle` itself stays at medians of 33-35 ms.
+`lyrics.toggle` itself stays at medians of 33-37 ms.
+The wait for the fade is counted from the frame that shows the lyrics, where the fade starts, not
+from the press 30-40 ms before it: counted from the press, the toolbar and the menus swapped during
+the fade's last two frames. Three more runs with that on 2026-12-03 at a load average of 8-20:
+medians 13.8-17.4 ms, checked 16.0, 34.2 and 18.3 ms. Over one refresh in two of three runs, so
+`lyrics.toggle.frames` is listed under `known` for #933 (the frames two or three in) at 20 ms: it
+fails once it is twice that, as slow as before #752.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state
