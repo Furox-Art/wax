@@ -313,6 +313,7 @@
 		EQSMFRAMEWORK00000000000001 /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EQSMFRAMEWORK00000000000002 /* ServiceManagement.framework */; };
 		86370D0FBE489A0D0A054DD9 /* ServiceNeutralBrowsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D387C17B543FD31C6C6E27 /* ServiceNeutralBrowsingTests.swift */; };
 		F796000000000000000000A1 /* SettingsChangeScopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F796000000000000000000A2 /* SettingsChangeScopeTests.swift */; };
+		F759000000000000000000A1 /* MainRunLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F759000000000000000000A2 /* MainRunLoopTests.swift */; };
 		515545A0C26A278485622323 /* SettingsLanguageSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D614C9B833214402B058244D /* SettingsLanguageSwitchTests.swift */; };
 		EQSECURITY000000000001 /* Security.framework in Helper Frameworks */ = {isa = PBXBuildFile; fileRef = EQSECURITY000000000002 /* Security.framework */; };
 		EQPOLICYTEST0000000000001 /* EqualizerDriverInstallPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EQPOLICYTEST0000000000002 /* EqualizerDriverInstallPolicyTests.swift */; };
@@ -1038,6 +1039,7 @@
 		EQSMFRAMEWORK00000000000002 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
 		86D387C17B543FD31C6C6E27 /* ServiceNeutralBrowsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceNeutralBrowsingTests.swift; sourceTree = "<group>"; };
 		F796000000000000000000A2 /* SettingsChangeScopeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsChangeScopeTests.swift; sourceTree = "<group>"; };
+		F759000000000000000000A2 /* MainRunLoopTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainRunLoopTests.swift; sourceTree = "<group>"; };
 		D614C9B833214402B058244D /* SettingsLanguageSwitchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLanguageSwitchTests.swift; sourceTree = "<group>"; };
 		EQSECURITY000000000002 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		EQPOLICYTEST0000000000002 /* EqualizerDriverInstallPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualizerDriverInstallPolicyTests.swift; sourceTree = "<group>"; };
@@ -1305,6 +1307,7 @@
 				TST00000000000000000800D1 /* ScrubberViewTests.swift */,
 				86D387C17B543FD31C6C6E27 /* ServiceNeutralBrowsingTests.swift */,
 				F796000000000000000000A2 /* SettingsChangeScopeTests.swift */,
+				F759000000000000000000A2 /* MainRunLoopTests.swift */,
 				D614C9B833214402B058244D /* SettingsLanguageSwitchTests.swift */,
 				TST00000000000000000800C1 /* MusicServiceStoreTests.swift */,
 				35406AC7882550669DD4911F /* PageChangeRenderScopeTests.swift */,
@@ -2232,6 +2235,7 @@
 				TST00000000000000000800D0 /* ScrubberViewTests.swift in Sources */,
 				86370D0FBE489A0D0A054DD9 /* ServiceNeutralBrowsingTests.swift in Sources */,
 				F796000000000000000000A1 /* SettingsChangeScopeTests.swift in Sources */,
+				F759000000000000000000A1 /* MainRunLoopTests.swift in Sources */,
 				515545A0C26A278485622323 /* SettingsLanguageSwitchTests.swift in Sources */,
 				TST00000000000000000800C0 /* MusicServiceStoreTests.swift in Sources */,
 				9E4547F812BDD58FD9621E1F /* PageChangeRenderScopeTests.swift in Sources */,
