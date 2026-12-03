@@ -734,3 +734,14 @@ extension SpotifyPlaybackProvider {
         self.init(playbackAPI: playbackAPI, webCommander: MockWebPlaybackCommander())
     }
 }
+
+extension SpotiglassPlaybackHost {
+    /// A Spotify player on stand-ins: no Web Playback SDK page, no MusicKit player and no
+    /// requests, so a view test sees the same thing with or without network (#731).
+    static func standIn() -> SpotiglassPlaybackHost {
+        SpotiglassPlaybackHost(
+            provider: SpotifyPlaybackProvider(
+                playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander()
+            ))
+    }
+}

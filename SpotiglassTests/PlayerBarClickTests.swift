@@ -46,13 +46,12 @@ final class PlayerBarClickTests: XCTestCase {
 
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
-        let tokens = PlayerBarTokenProvider()
-        let playbackHost = SpotiglassPlaybackHost(tokenProvider: tokens)
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let playback = playbackHost.playbackViewModel
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -91,11 +90,4 @@ final class PlayerBarClickTests: XCTestCase {
             views, ["PlaybackVolumeReader", "PlaybackVolumeControl"],
             "a new volume re-rendered more than the volume control")
     }
-}
-
-private final class PlayerBarTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "player-bar-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "player-bar-token" }
-    func accessToken() async throws -> String { "player-bar-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "player-bar-token" }
 }

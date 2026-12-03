@@ -38,12 +38,11 @@ final class SidebarToggleRenderScopeTests: XCTestCase {
         await browserVM.selectPlaylist(id: "p1")
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
-        let tokens = SidebarToggleTokenProvider()
         let palette = CommandPaletteManager()
         let view = PlaylistBrowserView(
             viewModel: browserVM,
-            playbackHost: SpotiglassPlaybackHost(tokenProvider: tokens),
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            playbackHost: SpotiglassPlaybackHost.standIn(),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: palette,
             signOut: {}
         )
@@ -175,11 +174,4 @@ final class SidebarToggleRenderScopeTests: XCTestCase {
         watch.cancel()
         XCTAssertEqual(announced, 0, "nothing else reads it, so nothing else re-renders")
     }
-}
-
-private final class SidebarToggleTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "sidebar-toggle-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "sidebar-toggle-token" }
-    func accessToken() async throws -> String { "sidebar-toggle-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "sidebar-toggle-token" }
 }

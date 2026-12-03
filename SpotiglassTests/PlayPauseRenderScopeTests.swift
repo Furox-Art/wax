@@ -78,14 +78,13 @@ final class PlayPauseRenderScopeTests: XCTestCase {
 
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
-        let tokens = RenderScopeTokenProvider()
         let playbackHost =
-            provider.map { SpotiglassPlaybackHost(provider: $0) } ?? SpotiglassPlaybackHost(tokenProvider: tokens)
+            provider.map { SpotiglassPlaybackHost(provider: $0) } ?? SpotiglassPlaybackHost.standIn()
         let playback = playbackHost.playbackViewModel
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -402,14 +401,6 @@ final class PlayPauseRenderScopeTests: XCTestCase {
         // reading through every test after this one.
         await playback.disconnect()
     }
-}
-
-@MainActor
-private final class RenderScopeTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "render-scope-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "render-scope-token" }
-    func accessToken() async throws -> String { "render-scope-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "render-scope-token" }
 }
 
 extension TrackRowPlaybackSource {

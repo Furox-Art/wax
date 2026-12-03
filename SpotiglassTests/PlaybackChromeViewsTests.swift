@@ -310,12 +310,7 @@ final class PlaybackChromeViewsTests: XCTestCase {
 
     func testRealizedTransportAccessibilityTreeExposesLabeledControls() throws {
         let playback = makePlayingPlayback(artists: ["M83", "The Weeknd"])
-        let playbackHost = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(
-                accessToken: "a",
-                refreshedAccessToken: "b"
-            )
-        )
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let view = ZStack {
             PlaybackControlsView(
                 viewModel: playback,
