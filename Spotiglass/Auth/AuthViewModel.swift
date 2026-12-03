@@ -234,6 +234,7 @@ final class AuthViewModel: ObservableObject {
             return
         }
         signInRestorePoint = nil
+        isOldGrantRefusedDuringReconnect = false
         currentSession = restorePoint.session
         switch restorePoint.state {
         case .signedIn:
@@ -497,6 +498,11 @@ final class AuthViewModel: ObservableObject {
     /// The reconnect isn't paused for it: only requests are answered with it.
     private var reconnectRefreshPause: SpotifySignInPause?
 
+    /// Set when Spotify refused the old grant during a reconnect's browser step: the rest of that
+    /// reconnect answers "unauthorized" without asking Spotify again with a grant it already
+    /// refused. A Cancel or a failed browser step settles it on the next refresh (#860).
+    private var isOldGrantRefusedDuringReconnect = false
+
     private func refreshAccessTokenSingleFlight(
         refreshToken: String,
         previousSession: AuthenticatedSession?,
@@ -576,6 +582,7 @@ final class AuthViewModel: ObservableObject {
         pausedRetryTask = nil
         refreshCooldownUntil = nil
         reconnectRefreshPause = nil
+        isOldGrantRefusedDuringReconnect = false
         temporaryFailureStreak = 0
         signInRestorePoint = nil
         return authTransitionGeneration
@@ -656,6 +663,7 @@ final class AuthViewModel: ObservableObject {
     private func settleRefreshFailureDuringReconnect(error: Error, previousSession: AuthenticatedSession?) -> Error {
         switch Self.refreshFailureKind(error) {
         case .deadGrant, .other:
+            isOldGrantRefusedDuringReconnect = true
             return SpotifyAPIError.unauthorized
         case .temporary(let reason, let retryAfter):
             if let refreshCooldownUntil, refreshCooldownUntil > now(), let reconnectRefreshPause {
@@ -893,6 +901,7 @@ extension AuthViewModel: PlaybackAccessTokenProviding {
         // the song going on the sign-in from before (#629), so its token is refreshed when it runs
         // out; the refresh keeps the reconnect and its fallback as they are (#593, #860).
         guard signInTask == nil || isRefreshingDuringReconnect else { throw SpotifyAPIError.unauthorized }
+        if isRefreshingDuringReconnect, isOldGrantRefusedDuringReconnect { throw SpotifyAPIError.unauthorized }
         guard
             let refreshToken = try loadSavedRefreshToken(
                 for: "The player's token refresh",

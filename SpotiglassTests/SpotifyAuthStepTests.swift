@@ -2041,6 +2041,17 @@ extension SpotifyAuthStepTests {
         XCTAssertEqual(cleaner.callCount, 0, "the library caches stay")
         XCTAssertFalse(flow.launch.wasCancelled)
 
+        // The library and the player keep asking while the browser step runs: Spotify already
+        // refused this grant, so they get "unauthorized" without another /api/token call.
+        for _ in 0..<3 {
+            let library = try? await viewModel.accessToken()
+            let player = try? await viewModel.refreshedPlaybackAccessToken()
+            XCTAssertNil(library)
+            XCTAssertNil(player)
+        }
+        XCTAssertEqual(http.requestCount, 1, "a refused grant isn't sent to Spotify again during the reconnect")
+        XCTAssertEqual(viewModel.state, .reconnecting(expiring))
+
         viewModel.cancelSignIn()
         await reconnect.finished.value
         XCTAssertEqual(viewModel.state, .signedIn(expiring))
