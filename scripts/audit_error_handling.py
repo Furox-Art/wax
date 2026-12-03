@@ -26,6 +26,9 @@ Rules (each finding prints as `path:line: [rule] message`):
                     *failure* in a file with a view, an ObservableObject or an
                     @Observable model: a failure on screen is a `DisplayError`
                     from `ErrorReporting.report`, which logs it (#608).
+                    Whatever its name, a text property in such a file also
+                    fails when it is set in a `catch` or next to an error log,
+                    or computed from a value that is (#772).
 
 Sites that existed when the audit went in are listed in
 scripts/error-handling-baseline.json by file, rule and line text (not line
@@ -346,6 +349,90 @@ STRING_ERROR = re.compile(
 UI_TYPE = re.compile(r':\s*(?:some\s+)?View\b|\bObservableObject\b|@Observable\b')
 
 
+# Any text property, whatever its name (#772). Same shape as STRING_ERROR.
+TEXT_PROPERTY = re.compile(
+    r'^[ \t]*(?:@\w+(?:\([^)\n]*\))?\s+)*'
+    r'(?:(?:private|fileprivate|internal|public)(?:\(set\))?\s+)*'
+    r'(?:var|let)\s+(\w+)\s*:\s*(?:String|LocalizedText)\b\??[ \t]*(\{)?',
+    re.M)
+TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+\w[^{}]*$')
+# `x = value`, `self.x = value`, `x += ...`, `x[k] = ...`, `x.append(...)`: a write to x.
+# A write of a plain literal (nil, false, [], 0) clears or flags, it carries nothing.
+WRITE = re.compile(
+    r'(?<![\w.])(?:self\.)?(\w+)\s*'
+    r'(?:\[[^\]\n]*\]\s*=(?!=)|\+=|=(?!=)|\.\s*(?:append|insert|formUnion|merge)\s*\()'
+    r'\s*([^\n]*)')
+EMPTY_VALUE = re.compile(r'\s*(?:nil|true|false|\[\s*:?\s*\]|\d+|"\s*")\s*$')
+FAILURE_LOG = re.compile(r'\b' + LOGGERS + r'\.(?:error|warning|fault|critical)\s*\(')
+COPY = re.compile(r'(?<![\w.])(?:self\.)?(\w+)\s*=(?!=)\s*(?:self\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
+MEMBER = re.compile(r'(?<![\w.])(?:var|let)\s+(\w+)\b')
+KEYWORDS = frozenset('let var if guard return self nil true false try await case'.split())
+
+
+def member_level(code, offset):
+    """True when `offset` sits directly in a type's body, not in a function or closure."""
+    depth, k = 0, offset - 1
+    while k >= 0:
+        ch = code[k]
+        if ch == '}':
+            depth += 1
+        elif ch == '{':
+            if depth == 0:
+                start = max(code.rfind('{', 0, k), code.rfind('}', 0, k), code.rfind(';', 0, k)) + 1
+                return bool(TYPE_HEADER.search(code[start:k]))
+            depth -= 1
+        k -= 1
+    return False
+
+
+# A value made in the failure path: text written there, or the error itself. Copying
+# other state there (`cachedQuery = query`) doesn't make that state a failure.
+FAILURE_VALUE = re.compile(r'"|\b(?:LocalizedText|String)\s*\(|\bSpotiglassL10n\.|\berror\b|\blocalizedDescription\b')
+
+
+def written_values(text):
+    for m in WRITE.finditer(text):
+        if m.group(1) in KEYWORDS:
+            continue
+        op = text[m.start():m.end() - len(m.group(2))]
+        # Collecting into a list (`unusable.append(row)`) is collecting failures.
+        if '=' not in op or op.rstrip().endswith('+='):
+            yield m.group(1)
+        elif FAILURE_VALUE.search(m.group(2)) and not EMPTY_VALUE.match(m.group(2)):
+            yield m.group(1)
+
+
+def failure_values(code):
+    """Names that end up holding a failure: written in a catch, or in the same block
+    as an error log, and whatever is then copied from them (`rows = unusable`)."""
+    tainted = set()
+    for _, pattern, brace, end in catch_blocks(code):
+        if re.fullmatch(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*', pattern):
+            continue
+        tainted.update(written_values(code[brace + 1:end]))
+    for m in FAILURE_LOG.finditer(code):
+        open_idx = code.rfind('{', 0, m.start())
+        while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
+            open_idx = code.rfind('{', 0, open_idx)
+        if open_idx == -1:
+            continue
+        block = list(code[open_idx + 1:matching(code, open_idx, '{', '}')])
+        # Only this block's own statements, not those of blocks nested in it.
+        for _, _, b, e in catch_blocks(''.join(block)):
+            for k in range(b, e + 1):
+                if block[k] != '\n':
+                    block[k] = ' '
+        tainted.update(written_values(''.join(block)))
+    grew = True
+    while grew:
+        grew = False
+        for m in COPY.finditer(code):
+            if m.group(2) in tainted and m.group(1) not in tainted and m.group(1) not in KEYWORDS:
+                tainted.add(m.group(1))
+                grew = True
+    return tainted
+
+
 def rule_string_error(code):
     if not UI_TYPE.search(code):
         return
@@ -353,6 +440,22 @@ def rule_string_error(code):
         if m.group(1) == 'errorDescription':
             continue
         yield line_of(code, m.start(1))
+    # Whatever its name (#772): a text property set from a catch or next to an error
+    # log, or computed from a value that is.
+    tainted = failure_values(code)
+    if not tainted:
+        return
+    members = {m.group(1) for m in MEMBER.finditer(code) if member_level(code, m.start(1))}
+    for m in TEXT_PROPERTY.finditer(code):
+        name = m.group(1)
+        if name == 'errorDescription' or not member_level(code, m.start(1)):
+            continue
+        if m.group(2):
+            getter = code[m.start(2) + 1:matching(code, m.start(2), '{', '}')]
+            if any(t != name and t in members and re.search(r'(?<![\w.])(?:self\.)?' + t + r'\b', getter) for t in tainted):
+                yield line_of(code, m.start(1))
+        elif name in tainted:
+            yield line_of(code, m.start(1))
 
 
 def rule_localized(code):

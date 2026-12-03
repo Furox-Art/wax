@@ -394,6 +394,89 @@ class RulesFailOnNewCode(Fixture):
             ''')
         self.assertClean()
 
+    def test_a_failure_held_as_text_under_any_name(self):
+        # The pins store and the shortcut rows before #770 (#772): neither name says error.
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        fileNotice = LocalizedText(SpotiglassL10n.string("browser.pinned.notSaved"), comparedByKey: "x")
+                    }
+                }
+            }
+            ''')
+        self.write('Spotiglass/CommandPalette/KeymapStore.swift', '''\
+            final class KeymapStore: ObservableObject {
+                @Published private(set) var unusableRows: [Row] = []
+                var unusableRowsText: LocalizedText? {
+                    guard !unusableRows.isEmpty else { return nil }
+                    return LocalizedText(SpotiglassL10n.format("keymap.unusableRows", unusableRows.count))
+                }
+                private func apply(_ rows: [Row]) {
+                    var unusable: [Row] = []
+                    for row in rows {
+                        do {
+                            try check(row)
+                        } catch {
+                            unusable.append(row)
+                        }
+                    }
+                    unusableRows = unusable
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/CommandPalette/KeymapStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_text_set_next_to_an_error_log_is_a_failure(self):
+        self.write('Spotiglass/Settings/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published private(set) var backupNotice: LocalizedText?
+                func save() {
+                    guard copied else {
+                        SpotiglassLog.error(.settings, "could not copy the file")
+                        backupNotice = LocalizedText(SpotiglassL10n.string("settings.notSaved"))
+                        return
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Settings/Store.swift', 2, 'string-error')
+
+    def test_plain_text_in_a_view_model_is_not_a_failure(self):
+        # A catch that also resets the query, and text shown next to an info log, are not
+        # failures (the palette's search keeps its query through a failed search).
+        self.write('Spotiglass/CommandPalette/Palette.swift', '''\
+            final class Palette: ObservableObject {
+                @Published var query: String = ""
+                private var cachedQuery: String?
+                @Published var title: String = ""
+                @Published var error: DisplayError?
+                var heading: String { cachedQuery ?? query }
+                func search(_ text: String) async {
+                    do {
+                        try await run(text)
+                        title = "Results"
+                        SpotiglassLog.info(.api, "searched")
+                    } catch {
+                        cachedQuery = text
+                        self.error = ErrorReporting.report(error, while: "searching", in: .browsing)
+                    }
+                }
+                func describe() -> String {
+                    let message: String = "x"
+                    return message
+                }
+            }
+            ''')
+        self.assertClean()
+
     def test_ignored_core_audio_status(self):
         self.write('SpotiglassEQDriver/SpotiglassEQPlugin.cpp', '''\
             static void sync() {
