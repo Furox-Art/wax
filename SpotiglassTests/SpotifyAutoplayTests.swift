@@ -152,6 +152,29 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.appended, [], "a seek back is no new song")
     }
 
+    /// Spotify's player may not report anything while a song just plays. The copy I queued
+    /// starting a song's length after the last report is still the song starting again, so a
+    /// song goes in after my repeat.
+    func testMyRepeatStartingCountsWithoutAReportWhileTheSongPlayed() async throws {
+        let h = makeHarness()
+        let song = Self.track("only", artist: "Seed Artist")
+        h.queue.play([song])
+        h.queue.queueByHand([song])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        XCTAssertEqual(h.queue.appended, [])
+        let lastReport = try XCTUnwrap(h.session.progressAnchor)
+
+        h.queue.advance()
+        h.autoplay.positionReported(
+            PlaybackProgressAnchor(
+                positionMilliseconds: 0, anchorDate: lastReport.anchorDate.addingTimeInterval(200),
+                durationMilliseconds: song.durationMilliseconds, isAdvancing: true))
+        await h.autoplay.settle()
+        XCTAssertEqual(h.queue.appended.count, 1, "my repeat is the last song: one song goes in after it")
+    }
+
     /// Turning Autoplay off stops the adds and leaves what it queued.
     func testTurningOffStopsAddingOnSpotify() async throws {
         let h = makeHarness()
@@ -339,12 +362,18 @@ final class SpotifyAutoplayTests: XCTestCase {
         let queue: SpotifyLikeQueue
         let autoplay: QueueAutoplay
         let clock: TestClock
+        /// The real session Autoplay follows: it hears only what the session publishes (#777).
+        let session: PlaybackSessionViewModel
 
-        /// The player reports the song playing, at `position` milliseconds into it, as the
-        /// session does on every change.
+        /// Spotify's player reports the song playing, at `position` milliseconds into it, as the
+        /// Web Playback SDK does, through the session.
         func notePlaying(at position: Int = 0) async throws {
-            autoplay.nowPlayingChanged(
-                queue.current.map { QueueAutoplaySeed(track: $0) }, positionMilliseconds: position)
+            let song = queue.current.map { track in
+                PlaybackNowPlaying(
+                    name: track.name, artists: track.artists, albumName: nil, albumID: nil, albumArtURL: nil,
+                    durationMilliseconds: track.durationMilliseconds, positionMilliseconds: position, uri: track.uri)
+            }
+            session.handle(.stateChanged(song, isPaused: false, nextTracks: []))
             await autoplay.settle()
         }
 
@@ -372,8 +401,12 @@ final class SpotifyAutoplayTests: XCTestCase {
             now: { clock.now },
             songCommandSent: { nil }
         )
+        let provider = SpotifyPlaybackProvider(playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander())
+        let session = PlaybackSessionViewModel(provider: provider, clock: ManualPlaybackClock())
+        session.handle(.ready(deviceID: "device-1"))
+        autoplay.follow(session, provider: provider)
         autoplay.player = queue
-        return Harness(queue: queue, autoplay: autoplay, clock: clock)
+        return Harness(queue: queue, autoplay: autoplay, clock: clock, session: session)
     }
 
     static func summary(_ id: String, snapshot: String) -> MusicPlaylistSummary {

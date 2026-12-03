@@ -299,6 +299,7 @@ final class QueueAutoplay: ObservableObject {
     /// The queue it reads and adds to. Holds the provider, never this object, so no cycle.
     var player: (any QueueAutoplayPlayer)?
     private var sessionChanges: AnyCancellable?
+    private var progressChanges: AnyCancellable?
     private let flag: StoredFlag
     /// Songs kept queued after the current one while Autoplay is on.
     let fillTarget: Int
@@ -331,8 +332,10 @@ final class QueueAutoplay: ObservableObject {
     private var removedKeys: Set<String> = []
     private var currentKeys: Set<String> = []
     private var currentSeed: QueueAutoplaySeed?
-    /// Where the song playing was at the last report, to tell it starting again from the top.
-    private var currentPosition: Int?
+    /// The player's last position report, to tell the song starting again from the top. The
+    /// session doesn't publish a report of the same song that only moves the position, so
+    /// that comes from ``positionReported(_:)`` (#777).
+    private var lastPosition: PlaybackProgressAnchor?
     /// The last queue read had another copy of the song playing next, queued on purpose (#777).
     /// That copy starting is no new song by identity, so it is told by the song starting again.
     private var copyOfCurrentAhead = false
@@ -446,6 +449,8 @@ final class QueueAutoplay: ObservableObject {
         }
         sessionChanges = session.connectionStatePublisher
             .sink { [weak self] state in self?.connectionChanged(state) }
+        progressChanges = session.progress.$anchor
+            .sink { [weak self] anchor in self?.positionReported(anchor) }
     }
 
     private func connectionChanged(_ state: PlaybackConnectionState) {
@@ -453,9 +458,7 @@ final class QueueAutoplay: ObservableObject {
         // Only a song that plays counts: a paused one (restored at launch, or skipped to while
         // paused) counts once it plays.
         case .playing(let item):
-            nowPlayingChanged(
-                QueueAutoplaySeed(uri: item.uri, title: item.name, artists: item.artists),
-                positionMilliseconds: item.positionMilliseconds)
+            nowPlayingChanged(QueueAutoplaySeed(uri: item.uri, title: item.name, artists: item.artists))
         case .disconnected, .unavailable:
             sessionEnded()
         case .connecting, .ready, .transferring, .paused, .error:
@@ -485,21 +488,10 @@ final class QueueAutoplay: ObservableObject {
     }
 
     /// The player moved to another song (it finished or was skipped) or to none.
-    /// `positionMilliseconds`, when known, tells a copy of the song queued next starting from
-    /// a report of the same song going on.
-    func nowPlayingChanged(_ seed: QueueAutoplaySeed?, positionMilliseconds: Int? = nil) {
+    func nowPlayingChanged(_ seed: QueueAutoplaySeed?) {
         guard let seed else { return }
         let keys = seed.identityKeys
-        let lastPosition = currentPosition
-        currentPosition = positionMilliseconds
-        guard keys.isDisjoint(with: currentKeys) else {
-            if let positionMilliseconds, let lastPosition,
-                positionMilliseconds < Self.restartWindow, lastPosition - positionMilliseconds > Self.restartWindow
-            {
-                songStartedAgain()
-            }
-            return
-        }
+        guard keys.isDisjoint(with: currentKeys) else { return }
         currentKeys = keys
         copyOfCurrentAhead = false
         currentRestarted = false
@@ -545,6 +537,22 @@ final class QueueAutoplay: ObservableObject {
         kick()
     }
 
+    /// The player reported where the song is. A jump back to its start from further in than
+    /// ``restartWindow`` is the song starting again: a copy of it queued next that started is
+    /// the same song by identity, so ``nowPlayingChanged(_:)`` doesn't hear of it (#777). A new
+    /// song starts from the top too, but the session reports that song first, and it clears
+    /// the copy ahead.
+    func positionReported(_ anchor: PlaybackProgressAnchor?) {
+        defer { lastPosition = anchor }
+        guard let anchor, let lastPosition else { return }
+        let expected = lastPosition.interpolatedPositionMs(at: anchor.anchorDate)
+        if anchor.positionMilliseconds < Self.restartWindow,
+            expected - anchor.positionMilliseconds > Self.restartWindow
+        {
+            songStartedAgain()
+        }
+    }
+
     /// The song playing started again from the top. When a copy of it was queued next, that copy
     /// is playing now and is no longer ahead, so Autoplay looks again (#777).
     private func songStartedAgain() {
@@ -577,7 +585,7 @@ final class QueueAutoplay: ObservableObject {
         removedKeys = []
         currentKeys = []
         currentSeed = nil
-        currentPosition = nil
+        lastPosition = nil
         copyOfCurrentAhead = false
         currentRestarted = false
         knownTracks = [:]
