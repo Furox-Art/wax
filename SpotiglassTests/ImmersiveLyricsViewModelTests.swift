@@ -887,6 +887,73 @@ final class ImmersiveLyricsViewModelTests: XCTestCase {
         XCTAssertEqual(fetchCount, 1)
     }
 
+    /// Lyrics open when a song starts: the prefetch and the load wait on the same request. One
+    /// 503 is one failure, so the song waits 60 s, not the 120 s of a second failure.
+    func testAPrefetchAndALoadSharingOneFailedRequestCountItOnce() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SpotiglassLyricsSharedFailure-\(UUID().uuidString)")
+        let disk = try LyricsDiskCache(directory: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gate = LyricsFetchTestGate()
+        var fetchCount = 0
+        let vm = ImmersiveLyricsViewModel(
+            fetchLyrics: { _ in
+                fetchCount += 1
+                await gate.markFetchStarted()
+                await gate.waitUntilRelease()
+                throw LrcLibClient.Failure.http(503)
+            },
+            diskCache: disk
+        )
+        let track = sampleTrack(spotifyID: "sharedFailedRequest")
+
+        let preloadTask = Task { await vm.preload(track: track) }
+        await gate.waitUntilFetchStarted()
+        let loadTask = Task { await vm.load(track: track) }
+        // `load` shows loading right before it joins the request, with nothing in between.
+        while vm.phase != .loading { await Task.yield() }
+        await gate.releaseFetch()
+        await preloadTask.value
+        await loadTask.value
+
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertEqual(failedMessage(vm), SpotiglassL10n.string("lyrics.error.http"))
+        let metadata = try XCTUnwrap(disk.loadTrackBackoffMetadata(trackKey: "sharedFailedRequest"))
+        XCTAssertEqual(metadata.failureCount, 1, "One failed request was counted twice.")
+        XCTAssertEqual(metadata.nextEligibleFetchAt.timeIntervalSinceNow, 60, accuracy: 5)
+    }
+
+    /// The prefetch that started the request was cancelled; the load waiting on the same request
+    /// still records what LRCLIB answered.
+    func testALoadStillRecordsTheFailureWhenThePrefetchThatAskedWasCancelled() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SpotiglassLyricsCancelledPrefetch-\(UUID().uuidString)")
+        let disk = try LyricsDiskCache(directory: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gate = LyricsFetchTestGate()
+        let vm = ImmersiveLyricsViewModel(
+            fetchLyrics: { _ in
+                await gate.markFetchStarted()
+                await gate.waitUntilRelease()
+                throw LrcLibClient.Failure.http(503)
+            },
+            diskCache: disk
+        )
+        let track = sampleTrack(spotifyID: "cancelledPrefetch")
+
+        let preloadTask = Task { await vm.preload(track: track) }
+        await gate.waitUntilFetchStarted()
+        let loadTask = Task { await vm.load(track: track) }
+        while vm.phase != .loading { await Task.yield() }
+        preloadTask.cancel()
+        await gate.releaseFetch()
+        await preloadTask.value
+        await loadTask.value
+
+        let metadata = try XCTUnwrap(disk.loadTrackBackoffMetadata(trackKey: "cancelledPrefetch"))
+        XCTAssertEqual(metadata.failureCount, 1)
+    }
+
     /// The browser window the view tests host makes its lyrics model with `init()`, and
     /// `PlayPauseRenderScopeTests` play songs in it: that prefetch went to the real LRCLIB.
     func testTheTestHostsOwnLyricsModelSendsNoRequestToLRCLIB() async {
