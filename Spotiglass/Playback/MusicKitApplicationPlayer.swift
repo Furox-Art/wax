@@ -253,6 +253,25 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
                 book.markAdded(start: currentIndex + 1, count: carried.count)
             }
         }
+        // An Add to Queue that finished while the start ran went into a book the start then
+        // replaced: the song stays next, so it stays in the added run too (#743).
+        noteOwnAhead()
+    }
+
+    /// Counts the songs I put right after the current one since the start began, and that the
+    /// book lost, as added again (#743).
+    private func noteOwnAhead() {
+        guard !ownSinceStart.isEmpty else { return }
+        let entries = Array(player.queue.entries)
+        guard let current = player.queue.currentEntry,
+            let currentIndex = entries.firstIndex(where: { $0.id == current.id })
+        else { return }
+        book.noteOwnAhead(titles: entries.map(\.title), currentIndex: currentIndex, own: ownSinceStart) { index in
+            let entry = entries[index]
+            return Self.keys(entry).lazy.compactMap({ self.uriByEntryKey[$0] }).first.map {
+                AppleMusicQueueBook.Row(uri: $0, title: entry.title)
+            }
+        }
     }
 
     /// MusicKit fills a started queue in after it plays (#736), so whether it took every song
@@ -460,8 +479,11 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
                 throw error
             }
         }
-        book.finishAdd(plan)
-        if !atEnd { ownSinceStart.append(entry.title) }
+        let recorded = book.finishAdd(plan)
+        guard !atEnd else { return }
+        ownSinceStart.append(entry.title)
+        // Planned against a book a start replaced meanwhile: the song may still sit next (#743).
+        if !recorded { noteOwnAhead() }
     }
 
     func readState() -> AppleMusicPlayerState {
@@ -1187,7 +1209,7 @@ final class AppleMusicQueueStarts<Rows> {
         }
         var holds = asked - missing.count
         guard !missing.isEmpty else { return Fill(holds: holds, asked: asked) }
-        let ownAhead = Self.ownAhead(held, own: own())
+        let ownAhead = AppleMusicQueueBook.ownAhead(held.map(\.title), own: own())
         guard let afterCurrent = Self.placeForMissing(started, held: held.dropFirst(ownAhead)) else {
             SpotiglassLog.error(
                 .playback,
@@ -1244,17 +1266,6 @@ final class AppleMusicQueueStarts<Rows> {
         guard Set(rest).isDisjoint(with: asked.dropFirst(inOrder)) else { return nil }
         if rest.isEmpty { return false }
         return inOrder == 0 ? true : nil
-    }
-
-    /// How many of the entries `held` starts with are songs I put there myself (`own`, by
-    /// title, in any order: shuffle and the adds' timing decide it).
-    private static func ownAhead(_ held: ArraySlice<MusicPlayer.Queue.Entry>, own: [String]) -> Int {
-        var ownLeft = Dictionary(own.map { ($0, 1) }, uniquingKeysWith: +)
-        return held.prefix { entry in
-            guard let count = ownLeft[entry.title], count > 0 else { return false }
-            ownLeft[entry.title] = count - 1
-            return true
-        }.count
     }
 
     /// What the player holds after its current entry; `nil` when it has none.

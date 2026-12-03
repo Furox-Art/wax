@@ -433,6 +433,70 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(book.planAdd(Self.row("b"), currentIndex: 0, entryCount: 2).index, 1)
     }
 
+    /// #743, as `play` runs it with shuffle off: an Add to Queue finishes while the start runs,
+    /// MusicKit refuses the queue and the start sets it again from the pressed song, so the
+    /// book goes back to the album's own, moved up. My song still sits right after the pressed
+    /// one, and the book counts it as added again: the next add goes behind it and its row
+    /// stays where it is.
+    func testASongAddedWhileARefusedStartRanStaysInTheAddedRun() {
+        let album = (1...20).map { Self.row("t\($0)") }
+        var book = Book()
+        book.replace(with: album, carryingAdded: 0, after: 12)
+        let startedBook = book
+        var queue = album
+        Self.add(Self.row("added"), to: &queue, current: 12, book: &book)
+        book = startedBook
+        book.dropFirst(12)
+        let titles = ["t13", "added"] + (14...20).map { "t\($0)" }
+
+        book.noteOwnAhead(titles: titles, currentIndex: 0, own: ["added"]) { $0 == 1 ? Self.row("added") : nil }
+
+        XCTAssertEqual(book.addedAhead(of: 0), 1..<2)
+        XCTAssertEqual(book.rows.map(\.title), titles)
+        XCTAssertEqual(book.rowURI(at: 1, title: "added"), Self.row("added").uri)
+        XCTAssertEqual(book.planAdd(Self.row("b"), currentIndex: 0, entryCount: titles.count).index, 2)
+    }
+
+    /// When the book already holds the add (MusicKit took the queue at once), counting again
+    /// changes nothing.
+    func testCountingSongsAddedDuringAStartTwiceChangesNothing() {
+        var book = Book()
+        book.replace(with: ["p", "1", "2"].map { Self.row($0) })
+        var queue = ["p", "1", "2"].map { Self.row($0) }
+        Self.add(Self.row("added"), to: &queue, current: 0, book: &book)
+        let recorded = book
+
+        book.noteOwnAhead(titles: queue.map(\.title), currentIndex: 0, own: ["added"]) { _ in nil }
+
+        XCTAssertEqual(book, recorded)
+    }
+
+    /// Songs carried into the new queue lead the run; a song added during the start sits behind
+    /// them and joins the same run.
+    func testASongAddedDuringAStartJoinsTheCarriedSongsRun() {
+        var book = Book()
+        book.replace(with: ["p", "c1", "c2", "1"].map { Self.row($0) }, carryingAdded: 2, after: 0)
+
+        book.noteOwnAhead(titles: ["p", "c1", "c2", "added", "1"], currentIndex: 0, own: ["added"]) {
+            $0 == 3 ? Self.row("added") : nil
+        }
+
+        XCTAssertEqual(book.addedAhead(of: 0), 1..<4)
+        XCTAssertEqual(book.rows.map(\.title), ["p", "c1", "c2", "added", "1"])
+    }
+
+    /// A song I added that no longer sits right after the current one (it went into the queue
+    /// the start replaced) isn't counted: an album song with another title is next.
+    func testASongAddedDuringAStartThatIsGoneIsNotCounted() {
+        var book = Book()
+        book.replace(with: ["p", "1", "2"].map { Self.row($0) })
+        let before = book
+
+        book.noteOwnAhead(titles: ["p", "1", "2"], currentIndex: 0, own: ["added"]) { _ in nil }
+
+        XCTAssertEqual(book, before)
+    }
+
     /// A slow play (a long playlist's lookup) that finishes after a newer play must not take
     /// the queue back.
     func testAnOlderPlayFinishingLateDoesNotReplaceTheNewerOne() async throws {

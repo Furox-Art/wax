@@ -583,6 +583,42 @@ struct AppleMusicQueueBook: Equatable {
         added = count > 0 ? AddedRun(start: start, count: count) : nil
     }
 
+    /// How many of the entries `titles` starts with are songs I put there myself (`own`, by
+    /// title, in any order: shuffle and the adds' timing decide it).
+    static func ownAhead<Titles: Collection<String>>(_ titles: Titles, own: [String]) -> Int {
+        var ownLeft = Dictionary(own.map { ($0, 1) }, uniquingKeysWith: +)
+        return titles.prefix { title in
+            guard let count = ownLeft[title], count > 0 else { return false }
+            ownLeft[title] = count - 1
+            return true
+        }.count
+    }
+
+    /// Songs I put right after the current one while a start ran (`own`, by title) that the
+    /// book doesn't count as added: their add finished into a book the start replaced
+    /// afterwards, or was planned against one it replaced. They join the added run, so the next
+    /// Add to Queue goes behind them and the next play carries them (#743). `titles` is the
+    /// queue in order; `row` gives the row of an entry the player remembers.
+    mutating func noteOwnAhead(titles: [String], currentIndex: Int, own: [String], row: (Int) -> Row?) {
+        let first = currentIndex + 1
+        guard first <= titles.count else { return }
+        let ahead = addedAhead(of: currentIndex)
+        // The run the book still knows has to start right after the current song to be extended.
+        let from = ahead.flatMap { $0.lowerBound == first ? $0.upperBound : nil } ?? first
+        guard from <= titles.count else { return }
+        let count = Self.ownAhead(titles[from...], own: own)
+        guard count > 0 else { return }
+        let newRows = (from..<from + count).compactMap(row)
+        if rows.count + count == titles.count, newRows.count == count, from <= rows.count {
+            rows.insert(contentsOf: newRows, at: from)
+        } else {
+            rows = []
+        }
+        added = AddedRun(start: first, count: from + count - first)
+        // An add still planned against the run before this one would write a stale run.
+        generation &+= 1
+    }
+
     /// Shuffle reorders what plays next, so the positions kept so far no longer hold.
     mutating func forgetPositions() {
         rows = []
@@ -636,20 +672,22 @@ struct AppleMusicQueueBook: Equatable {
         )
     }
 
-    /// Records an add MusicKit made as planned. Ignored when the queue was replaced or
+    /// Records an add MusicKit made as planned. Ignored (`false`) when the queue was replaced or
     /// reordered while the add was waiting for MusicKit.
-    mutating func finishAdd(_ plan: AddPlan) {
-        guard plan.generation == generation else { return }
+    @discardableResult
+    mutating func finishAdd(_ plan: AddPlan) -> Bool {
+        guard plan.generation == generation else { return false }
         added = plan.added
         guard let index = plan.index else {
             rows = plan.entryCount == 0 ? [plan.row] : []
-            return
+            return true
         }
         if plan.rowsMatchQueue {
             rows.insert(plan.row, at: min(index, rows.count))
         } else {
             rows = []
         }
+        return true
     }
 
     /// What the book held for the entries a removal took out, so ``restore(_:)`` puts it back.
