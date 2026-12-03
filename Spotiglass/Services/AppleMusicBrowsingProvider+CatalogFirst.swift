@@ -326,22 +326,22 @@ extension AppleMusicBrowsingProvider {
                 addNext()
             }
         }
-        // A "Show more" that could read none of its albums fails, so the section stays as it was
-        // and the button asks for the same albums again instead of passing over them (#690). When
-        // it only asked again for albums that failed before, it counts as one more try instead,
-        // so the button doesn't stay for them forever (#889).
-        if albumsFrom > 0, !albums.isEmpty, failedReads.count == albums.count,
-            failedReads.contains(where: { retrying[albums[$0.index].id.rawValue] == nil }),
-            let error = failedReads.first?.error
-        {
-            throw error
-        }
         // Albums that failed this time, for the next read; one tried too often is left out.
         var unreadAlbums: [String: Int] = [:]
         for failed in failedReads {
             let id = albums[failed.index].id.rawValue
             let attempts = (retrying[id] ?? 0) + 1
             if attempts < Self.libraryAlbumReadAttempts { unreadAlbums[id] = attempts }
+        }
+        // A "Show more" that could read none of its albums fails, so the section stays as it was
+        // and the button asks for the same albums again instead of passing over them (#690). When
+        // it only asked again for albums that failed before, it still fails but counts as one
+        // more try, so the button doesn't stay for them forever (#889).
+        if albumsFrom > 0, !albums.isEmpty, failedReads.count == albums.count, let error = failedReads.first?.error {
+            guard failedReads.allSatisfy({ retrying[albums[$0.index].id.rawValue] != nil }) else { throw error }
+            let next = MusicArtistLibraryContinuation(
+                albumsRead: albumsFrom, hasMoreAlbums: hasMoreAlbums, unreadAlbums: unreadAlbums)
+            throw MusicArtistLibraryRetryFailure(underlying: error, next: next.hasAlbumsToRead ? next : nil)
         }
         // Only songs in the library: a saved album also lists songs that are only in a playlist
         // (#401), and an album with none of them isn't saved. MusicKit files a whole saved

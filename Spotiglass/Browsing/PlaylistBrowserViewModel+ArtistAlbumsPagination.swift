@@ -147,10 +147,20 @@ extension PlaylistBrowserViewModel {
                 current.appendingLibrary(page), artistID: artistID, isLoading: false,
                 dropsBanner: { $0.id == libraryBanner })
         } catch {
-            guard session == detailSession, let shown = shownArtistDetail(artistID: artistID) else { return }
-            // The section stays as it was and its button can ask again.
+            guard session == detailSession else { return }
+            // The section stays as it was and its button can ask again, unless the read only asked
+            // again for albums that failed before: those tries count (#889).
+            var failure = error
+            if let retry = error as? MusicArtistLibraryRetryFailure,
+                var counted = shownArtistDetail(artistID: artistID)?.extras
+            {
+                counted.libraryMore = retry.next
+                showArtistLibrary(counted, artistID: artistID, isLoading: false)
+                failure = retry.underlying
+            }
+            guard let shown = shownArtistDetail(artistID: artistID) else { return }
             let banner = Self.reportedError(
-                error,
+                failure,
                 while: "loading more of an artist's library section",
                 context: [.private("artist", artistID)]
             )

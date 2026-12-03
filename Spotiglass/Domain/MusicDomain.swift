@@ -429,6 +429,14 @@ struct MusicArtistLibraryContinuation: Equatable {
     var hasUnshownTracks: Bool { !unshownTracks.isEmpty }
 }
 
+/// A "Show more" that only asked again for saved albums whose read failed before, and failed
+/// again (#889): the try still counts, so the section moves on to `next` (`nil` once every album
+/// was tried too often) while the banner says why nothing came.
+struct MusicArtistLibraryRetryFailure: Error {
+    let underlying: Error
+    let next: MusicArtistLibraryContinuation?
+}
+
 extension MusicArtistPageExtras {
     /// The section with `page` (what came after `libraryMore`) added under it: songs and albums
     /// it already lists aren't listed twice.

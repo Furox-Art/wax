@@ -4971,12 +4971,22 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
 
         var more: MusicArtistLibraryContinuation? = opened
         var presses = 0
+        var failedRetries = 0
         while let next = more {
             presses += 1
             XCTAssertLessThan(presses, 10, "Show more never ends")
-            more = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: next).libraryMore
+            do {
+                more = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: next).libraryMore
+            } catch let retry as MusicArtistLibraryRetryFailure {
+                // A press that only asked again and read nothing still fails, for the banner,
+                // and the try counts.
+                failedRetries += 1
+                XCTAssertEqual(retry.underlying as? URLError, URLError(.timedOut))
+                more = retry.next
+            }
         }
         XCTAssertEqual(presses, AppleMusicBrowsingProvider.libraryAlbumReadAttempts)
+        XCTAssertEqual(failedRetries, AppleMusicBrowsingProvider.libraryAlbumReadAttempts - 1)
         XCTAssertEqual(source.calls.filter { $0 == broken }.count, AppleMusicBrowsingProvider.libraryAlbumReadAttempts)
     }
 
