@@ -88,6 +88,33 @@ final class QueueAutoplayTests: XCTestCase {
         XCTAssertEqual(Set(asked.compactMap(\.uri)), Set(seeds))
     }
 
+    /// I queued the song playing again right after it (#777). Apple Music's queue is read from
+    /// the player, so that copy counts as one of the songs ahead and Autoplay fills up to eight
+    /// with it, not to nine. Once the copy plays, Autoplay tops the queue up again.
+    func testASongQueuedAgainCountsAsAheadOnAppleMusic() async throws {
+        let h = makeHarness()
+        try await h.provider.play(.items(uris: [seeds[0], seeds[0], seeds[1]], startURI: nil), deviceID: deviceID)
+        try await notePlaying(h)
+
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        let queue = try await upcoming(h)
+        XCTAssertEqual(queue.count, 8, "my repeat is one of the eight songs ahead")
+        XCTAssertEqual(Array(queue.prefix(2)), [seeds[0], seeds[1]], "my repeat stays next")
+
+        try await h.provider.skipToNext(deviceID: deviceID)
+        h.player.advance(by: 1)
+        h.autoplay.positionReported(
+            PlaybackProgressAnchor(
+                positionMilliseconds: 150_000, anchorDate: Date(), durationMilliseconds: 200_000, isAdvancing: true))
+        h.autoplay.positionReported(
+            PlaybackProgressAnchor(
+                positionMilliseconds: 0, anchorDate: Date(), durationMilliseconds: 200_000, isAdvancing: true))
+        await h.autoplay.settle()
+        let afterCopy = try await upcoming(h)
+        XCTAssertEqual(afterCopy.count, 8, "the copy started: one song goes in after the rest")
+    }
+
     /// A long session: 40 songs finish one after another. The queue never runs dry, each new
     /// song adds exactly one, and no song is ever added twice or after it was heard.
     func testLongSessionNeverRunsDryAndNeverRepeats() async throws {

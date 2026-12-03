@@ -152,6 +152,28 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.appended, [], "a seek back is no new song")
     }
 
+    /// I queue the album's last song twice by hand, so it plays three times in a row. Each copy
+    /// that starts leaves the ones after it ahead, so nothing goes in before the album's copy,
+    /// and one song goes in after it.
+    func testSongsQueuedAgainTwiceInARowAllCountAsAhead() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.queue.queueByHand([last, last])
+
+        try await h.next()
+        try await h.next()
+        XCTAssertEqual(h.queue.current?.uri, "spotify:track:album-2")
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead after my second one starts")
+
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
+    }
+
     /// Spotify's player may not report anything while a song just plays. The copy I queued
     /// starting a song's length after the last report is still the song starting again, so a
     /// song goes in after my repeat.
