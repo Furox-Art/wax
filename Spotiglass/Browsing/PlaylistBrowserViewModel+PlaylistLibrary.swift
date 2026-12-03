@@ -189,8 +189,12 @@ extension PlaylistBrowserViewModel {
     /// Coming back to Wax, or an account change: Sync Library may have been turned on or off in
     /// Music meanwhile.
     func readAgainIfSyncLibraryChanged() async {
-        await readAgainIfSyncLibraryWasOff()
+        // A read still in flight learns of the change at once (#866).
+        syncLibraryChanges += 1
+        // The local check first: turned back on, the looks at a departing library stop before the
+        // iCloud checks and reads below, which can take a while.
         await readAgainIfSyncLibraryTurnedOff()
+        await readAgainIfSyncLibraryWasOff()
     }
 
     /// Looks at a library that is still listed after Sync Library was turned off. Music took it

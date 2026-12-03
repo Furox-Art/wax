@@ -2934,8 +2934,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
     }
 
     /// #882, the order seen on a real Mac: the library is on screen, the user turns Sync Library
-    /// off in Music, which takes the library off this Mac and sends no account change, then comes
-    /// back to Wax. The sidebar and Liked Songs say Sync Library is off instead of keeping the
+    /// off in Music, which takes the library off this Mac, then comes back to Wax before the
+    /// account change arrives. The sidebar and Liked Songs say Sync Library is off instead of keeping the
     /// playlists that are gone.
     @MainActor
     func testTurningSyncLibraryOffAndComingBackSaysItIsOff() async throws {
@@ -3058,6 +3058,41 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertNil(viewModel.libraryDepartureTask, "the pending look is called off")
         XCTAssertEqual(pending?.isCancelled, true)
         XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
+    }
+
+    /// Sync Library turned off: the sidebar already says so while Liked Songs is still listed and
+    /// looked at. Turned back on, the looks stop before the slower iCloud check for the sidebar.
+    @MainActor
+    func testTurningSyncLibraryBackOnStopsTheLooksBeforeTheICloudCheck() async throws {
+        let source = MockAppleMusicSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        source.librarySongCount = 2
+        source.cloudLibraryParts = [.playlists, .songs]
+        let viewModel = browser(source, clock: ManualPlaybackClock())
+        await viewModel.refreshPlaylists()
+        await viewModel.selectSidebar(.likedSongs)
+        await waitUntil("Liked Songs shows the songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 2
+        }
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+
+        source.syncsLibrary = false
+        source.playlists = []
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState, .empty(LocalizedText.syncLibraryOff))
+        let pending = try XCTUnwrap(viewModel.libraryDepartureTask, "Liked Songs is still listed")
+
+        source.syncsLibrary = true
+        source.holdsCloudCheck = true
+        var held = source.heldCloudChecks.stream.makeAsyncIterator()
+        let comingBack = Task { await viewModel.readAgainIfSyncLibraryChanged() }
+        _ = await held.next()
+        XCTAssertTrue(pending.isCancelled, "the looks stop before the iCloud check answers")
+        XCTAssertNil(viewModel.libraryDepartureTask)
+        source.holdsCloudCheck = false
+        source.answerCloudCheck()
+        await comingBack.value
     }
 
     /// Sync Library stays off and the Mac has playlists of its own: coming back reads them again
