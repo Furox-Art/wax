@@ -297,7 +297,7 @@ struct CatalogSearchView: View {
                     .trackStackSelectable(track.id, in: order, selection: $trackSelection)
                     .modifier(
                         PreparesTrackMenu(
-                            track: track, rowsOnScreen: trackRowsOnScreen,
+                            track: { track }, rowsOnScreen: trackRowsOnScreen,
                             prepareMenus: { viewModel.prepareTrackMenus(for: $0) }))
                 }
             }

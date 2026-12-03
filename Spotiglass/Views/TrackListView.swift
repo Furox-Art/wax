@@ -372,14 +372,16 @@ final class TrackListTableFocus {
 /// its table (#728). A menu is built when it opens, and an answer that arrives after that
 /// doesn't reach it.
 struct PreparesTrackMenu: ViewModifier {
-    let track: TrackRowViewModel
+    /// Made only when the row comes on or goes off screen, not each time the list draws: the
+    /// queue would otherwise build a row for each of its songs on every update.
+    let track: () -> TrackRowViewModel
     let rowsOnScreen: TrackListRealizedRows
     let prepareMenus: (@MainActor ([TrackRowViewModel]) -> Void)?
 
     func body(content: Content) -> some View {
         content
-            .onAppear { rowsOnScreen.setRow(track, onScreen: true, prepareMenus: prepareMenus) }
-            .onDisappear { rowsOnScreen.setRow(track, onScreen: false, prepareMenus: prepareMenus) }
+            .onAppear { rowsOnScreen.setRow(track(), onScreen: true, prepareMenus: prepareMenus) }
+            .onDisappear { rowsOnScreen.setRow(track(), onScreen: false, prepareMenus: prepareMenus) }
     }
 }
 
