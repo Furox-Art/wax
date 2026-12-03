@@ -353,6 +353,9 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
     ) async throws -> MusicSavedTracksResult {
         let pageSize = max(limit, Self.librarySongsPageSize)
         let cap = maxPages.map { min(Self.maxLibrarySongs, max(1, $0) * max(1, limit)) } ?? Self.maxLibrarySongs
+        // Songs of an album saved moments ago that couldn't be read then (#760), read alongside
+        // the library and in place before the first page is shown.
+        async let albumSongsShown: Void = editor.showSongsOfSavedAlbums()
         var songs: [Song] = []
         var read = 0
         while read < cap {
@@ -366,6 +369,7 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
             if page.count < requested { break }
             if read == page.count, let firstPage {
                 // More pages follow: hand over what is read so far.
+                await albumSongsShown
                 await lookUpRatings(songs)
                 let shown = applyingPendingEdits(toLibrarySongs: songs, isComplete: false)
                 await firstPage(
@@ -373,6 +377,7 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
                         tracks: AppleMusicItemMapping.playlistItems(shown), totalAvailable: shown.count))
             }
         }
+        await albumSongsShown
         await lookUpRatings(songs)
         let tracks = applyingPendingEdits(toLibrarySongs: songs, isComplete: read < cap)
         return MusicSavedTracksResult(

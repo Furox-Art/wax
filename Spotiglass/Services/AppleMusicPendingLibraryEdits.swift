@@ -277,6 +277,9 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     private var removedSongs: [Set<String>: Date] = [:]
     private var savedAlbums: [String: Date] = [:]
     private var removedAlbums: [String: Date] = [:]
+    /// Catalog albums saved moments ago whose songs could not be read yet, with when the save
+    /// went out: the next Liked Songs read tries again (#760).
+    private var albumsAwaitingSongs: [String: (requestedAt: Date, at: Date)] = [:]
     private var createdPlaylists: [(summary: MusicPlaylistSummary, existingIDsWithSameName: Set<String>, at: Date)] = []
     /// The playlists (ID and name as sent) the last library read listed, for a create whose own
     /// read fails: those are the playlists it knows were there (#596).
@@ -326,6 +329,7 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             removedSongs = [:]
             savedAlbums = [:]
             removedAlbums = [:]
+            albumsAwaitingSongs = [:]
             createdPlaylists = []
             lastListedPlaylists = nil
             forgottenListings += 1
@@ -404,6 +408,35 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             savedAlbums[id] = now()
             trim(&savedAlbums)
         }
+    }
+
+    /// A saved album whose songs could not be read: they go into Liked Songs once a later read
+    /// finds them (#760).
+    func recordAlbumAwaitingSongs(catalogID: String, requestedAt: Date) {
+        locked {
+            albumsAwaitingSongs[catalogID] = (requestedAt, now())
+            if albumsAwaitingSongs.count > Self.maxEntries {
+                for (key, _) in albumsAwaitingSongs.sorted(by: { $0.value.at < $1.value.at })
+                    .prefix(albumsAwaitingSongs.count - Self.maxEntries)
+                {
+                    albumsAwaitingSongs[key] = nil
+                }
+            }
+        }
+    }
+
+    /// The saved albums whose songs are still to be read, by catalog ID, with when each save
+    /// went out.
+    var albumsAwaitingSongsByCatalogID: [String: Date] {
+        locked {
+            expire()
+            return albumsAwaitingSongs.mapValues(\.requestedAt)
+        }
+    }
+
+    /// The album's songs were read, or the album was removed again.
+    func forgetAlbumAwaitingSongs(catalogID: String) {
+        locked { albumsAwaitingSongs[catalogID] = nil }
     }
 
     func recordRemovedAlbum(_ id: String) {
@@ -777,14 +810,9 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
                 let shownIDs = Set(playlists.map(\.id))
                 lastListedPlaylists = playlists.map { ($0.id, $0.nameAsSent) }
                 deletedPlaylists = deletedPlaylists.filter { shownIDs.contains($0.key) }
-                // Names as sent, not the stand-in two different names may both show (#547).
-                createdPlaylists.removeAll { created in
-                    shownIDs.contains(created.summary.id)
-                        || playlists.contains { playlist in
-                            AppleMusicLibraryEditor.isSamePlaylistName(playlist.nameAsSent, created.summary.nameAsSent)
-                                && !created.existingIDsWithSameName.contains(playlist.id)
-                        }
-                }
+                let ended = Self.endedCreates(
+                    createdPlaylists.map { ($0.summary, $0.existingIDsWithSameName) }, by: playlists)
+                createdPlaylists.removeAll { ended.contains($0.summary.id) }
                 for playlist in playlists where renamedPlaylists[playlist.id]?.name == playlist.nameAsSent {
                     renamedPlaylists[playlist.id] = nil
                 }
@@ -1166,6 +1194,31 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
 
     // MARK: - Helpers
 
+    /// The created playlists (newest first, as recorded) a read shows: one listed under its own
+    /// ID, or a new playlist with its name (names as sent, not the stand-in two different names
+    /// may both show, #547). A new namesake shows one create, the oldest still pending: a second
+    /// "Mix" created before the first was listed counts the first as already there, so the
+    /// first showing up doesn't end the second's row (#760).
+    static func endedCreates(
+        _ created: [(summary: MusicPlaylistSummary, existingIDsWithSameName: Set<String>)],
+        by playlists: [MusicPlaylistSummary]
+    ) -> Set<String> {
+        let shownIDs = Set(playlists.map(\.id))
+        var ended = Set(created.map(\.summary.id).filter(shownIDs.contains))
+        var claimed = ended
+        for entry in created.reversed() where !ended.contains(entry.summary.id) {
+            let match = playlists.first { playlist in
+                !claimed.contains(playlist.id)
+                    && AppleMusicLibraryEditor.isSamePlaylistName(playlist.nameAsSent, entry.summary.nameAsSent)
+                    && !entry.existingIDsWithSameName.contains(playlist.id)
+            }
+            guard let match else { continue }
+            claimed.insert(match.id)
+            ended.insert(entry.summary.id)
+        }
+        return ended
+    }
+
     /// Title and first artist, as a last way to recognise a saved or added song in a read: the
     /// library may list it under an ID this Mac learns only later (a playlist entry's persistent
     /// ID, or a new cloud library ID). Used to end a pending edit and to tell which rows of a
@@ -1190,6 +1243,7 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         removedSongs = removedSongs.filter { $0.value >= cutoff }
         savedAlbums = savedAlbums.filter { $0.value >= cutoff }
         removedAlbums = removedAlbums.filter { $0.value >= cutoff }
+        albumsAwaitingSongs = albumsAwaitingSongs.filter { $0.value.at >= cutoff }
         createdPlaylists.removeAll { $0.at < cutoff }
         renamedPlaylists = renamedPlaylists.filter { $0.value.at >= cutoff }
         deletedPlaylists = deletedPlaylists.filter { $0.value >= cutoff }
