@@ -471,7 +471,8 @@ final class LyricsOverlayController: ObservableObject {
     let coverPresentation = LyricsPresentationState()
     /// The toolbar's items (Close Lyrics and Pop Out for Refresh, Back and Disconnect, #438)
     /// swap once the fade has played: the window's toolbar laying out its items again takes
-    /// about 20 ms, which made the fade skip a step (#752).
+    /// about 20 ms, which made the fade skip a step (#752). They swap at once, as a Mac toolbar
+    /// does: an animation of their own would be cut short by the cover and the menus after them.
     let toolbarPresentation = LyricsPresentationState()
     /// What the menu bar reads (Show/Hide Lyrics, the items dimmed while they are open, #438)
     /// follows last, once the fade has played: the app's scenes and the menu bar rebuilding took
@@ -519,7 +520,7 @@ final class LyricsOverlayController: ObservableObject {
                     self.afterFade = nil
                     // Only for this toggle: if the lyrics toggle again before these frames,
                     // its own fade is playing and its own wait brings them up to date.
-                    self.follow(self.toolbarPresentation, animated: true, onlyFor: generation)
+                    self.follow(self.toolbarPresentation, onlyFor: generation)
                     self.follow(self.coverPresentation, onlyFor: generation)
                     self.follow(self.menuPresentation, onlyFor: generation)
                 }

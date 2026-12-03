@@ -251,7 +251,7 @@ on the window's toolbar laying out its items again (about 20 ms) and the page's 
 Now work left for after a frame runs one piece per frame (`AfterThisFrame`), and the toolbar, the
 cover (opening; closing it comes back while the page fades in, so the page is usable as it shows)
 and the menu bar follow once the fade has played, where a long frame no longer lands in it. The
-toolbar's items swap with an animation of their own, which those frames may still cut short. For those
+toolbar's items swap at once there, so there is no animation of theirs to cut short. For those
 0.22 s the menus keep the old Show/Hide Lyrics title and dimming (until #752, about three frames):
 ⌥⌘L itself reads the lyrics' state when pressed, and a page shortcut like ⌘F in that moment opens
 its page and closes the lyrics, as it does once they are closed. Four Release runs of
@@ -268,11 +268,15 @@ the fade's last two frames. Three more runs with that on 2026-12-03 at a load av
 medians 13.8-17.4 ms, checked 16.0, 34.2 and 18.3 ms. Over one refresh in two of three runs, so
 `lyrics.toggle.frames` is listed under `known` for #933 (the frames two or three in) at 20 ms: it
 fails once it is twice that, as slow as before #752. A frame counts when it starts during the fade,
-so one that stalls across its end counts too. Work left over from a toggle (the toolbar, the cover
+so one that stalls across its end counts too, however long. It times run loop passes, which Core Animation
+commits on, not display refreshes: two short passes that share one refresh count as two frames
+(#937). Work left over from a toggle (the toolbar, the cover
 and the menus, a frame each after the fade) is dropped once the lyrics toggle again, so it never
 lands in the next fade. Four runs with those, and the bar's buttons changing with the fade again, at
 a load average of 7-80: `lyrics.toggle` medians 34.7-37.5 ms, `lyrics.toggle.frames` medians
-13.6-21.1 ms, checked 15.4, 18.1, 24.7 and 27.6 ms.
+13.6-21.1 ms, checked 15.4, 18.1, 24.7 and 27.6 ms. Three runs of the toolbar swapping at once, at a
+load average of 6-19: `lyrics.toggle` medians 31.1-37.1 ms, `lyrics.toggle.frames` medians
+14.4-16.0 ms, checked 15.5, 19.8 and 20.8 ms.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state
