@@ -354,8 +354,9 @@ extension QueueItem {
     /// Builds a minimal ``PlaybackNowPlaying`` for LRCLIB prefetch (album title is unknown from queue rows).
     func playbackNowPlayingForLyricsPrefetch() -> PlaybackNowPlaying? {
         guard let uri else { return nil }
-        // A row made without the names keeps its subtitle whole, never cut at a comma that may
-        // belong to a name; no artist stays none, as on the now-playing item.
+        // Every row the app builds carries its names (episodes never prefetch). A row built
+        // directly without them, as in tests, keeps its subtitle whole, never cut at a comma that
+        // may belong to a name; no artist stays none, as on the now-playing item.
         let trimmed = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let artists = artistNames ?? (trimmed.isEmpty ? [] : [trimmed])
         let nowPlaying = PlaybackNowPlaying(
