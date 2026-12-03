@@ -321,6 +321,7 @@ final class AuthViewModel: ObservableObject {
             // or put its session back on screen (#860).
             inFlightRefreshTask?.cancel()
             inFlightRefreshTask = nil
+            savedGrantGeneration &+= 1
             isCommittingSignIn = true
             defer { isCommittingSignIn = false }
             if switchesAccount {
@@ -498,10 +499,22 @@ final class AuthViewModel: ObservableObject {
     /// The reconnect isn't paused for it: only requests are answered with it.
     private var reconnectRefreshPause: SpotifySignInPause?
 
-    /// Set when Spotify refused the old grant during a reconnect's browser step: the rest of that
-    /// reconnect answers "unauthorized" without asking Spotify again with a grant it already
+    /// Set when Spotify called the old grant dead during a reconnect's browser step: the rest of
+    /// that reconnect answers "unauthorized" without asking Spotify again with a grant it already
     /// refused. A Cancel or a failed browser step settles it on the next refresh (#860).
     private var isOldGrantRefusedDuringReconnect = false
+
+    /// Goes up each time a sign-in saves a new grant. A refresh of the grant from before can end
+    /// just before the save while the request waiting on it only gets its answer after: that
+    /// answer is about a grant that is gone, and settling it then would delete the new one (#860).
+    private var savedGrantGeneration = 0
+
+    /// What a request gets when the refresh it waited on was for a grant a sign-in has replaced
+    /// since: the new sign-in's token once it is in place, otherwise the request is dropped.
+    private func tokenAfterTheGrantWasReplaced() throws -> String {
+        if let currentSession, !currentSession.expires(within: 60) { return currentSession.accessToken }
+        throw CancellationError()
+    }
 
     private func refreshAccessTokenSingleFlight(
         refreshToken: String,
@@ -564,7 +577,9 @@ final class AuthViewModel: ObservableObject {
 
         inFlightRefreshTask = task
         defer {
-            if authTransitionGeneration == generation {
+            // A sign-in that saved its grant meanwhile let go of this task; a refresh started since
+            // is another one and stays.
+            if authTransitionGeneration == generation, inFlightRefreshTask == task {
                 inFlightRefreshTask = nil
             }
         }
@@ -662,8 +677,10 @@ final class AuthViewModel: ObservableObject {
     /// cancelled, the next refresh of that grant settles it the usual way (#860).
     private func settleRefreshFailureDuringReconnect(error: Error, previousSession: AuthenticatedSession?) -> Error {
         switch Self.refreshFailureKind(error) {
-        case .deadGrant, .other:
+        case .deadGrant:
             isOldGrantRefusedDuringReconnect = true
+            return SpotifyAPIError.unauthorized
+        case .other:
             return SpotifyAPIError.unauthorized
         case .temporary(let reason, let retryAfter):
             if let refreshCooldownUntil, refreshCooldownUntil > now(), let reconnectRefreshPause {
@@ -778,7 +795,8 @@ final class AuthViewModel: ObservableObject {
     ) -> String {
         if duringReconnect {
             return switch refreshFailureKind(error) {
-            case .deadGrant: "Spotify rejected the saved sign-in: kept it while the reconnect waits for the browser"
+            case .deadGrant:
+                "Spotify rejected the saved sign-in: kept it while the reconnect waits for the browser, and not asked again"
             case .temporary: "kept the sign-in; the reconnect goes on"
             case .other: "kept the saved sign-in; the reconnect goes on"
             }
@@ -912,16 +930,20 @@ extension AuthViewModel: PlaybackAccessTokenProviding {
         }
         let previousSession = currentSession ?? state.pausedOrLiveSession
         let generation = authTransitionGeneration
+        let grantGeneration = savedGrantGeneration
         do {
-            return try await refreshAccessTokenSingleFlight(
+            let token = try await refreshAccessTokenSingleFlight(
                 refreshToken: refreshToken,
                 previousSession: previousSession,
                 generation: generation
             )
+            guard grantGeneration == savedGrantGeneration else { return try tokenAfterTheGrantWasReplaced() }
+            return token
         } catch {
             guard generation == authTransitionGeneration else {
                 throw CancellationError()
             }
+            guard grantGeneration == savedGrantGeneration else { return try tokenAfterTheGrantWasReplaced() }
             // The same settling as restoreSessionIfAvailable, so browsing and playback agree.
             // A temporary failure throws the calm "offline" / "Spotify is busy" error, not
             // "session expired" (#593).

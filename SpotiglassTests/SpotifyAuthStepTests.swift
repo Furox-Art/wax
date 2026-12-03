@@ -2163,6 +2163,75 @@ extension SpotifyAuthStepTests {
         XCTAssertEqual(token, "new-sign-in")
     }
 
+    /// The old grant's refresh ends with a dead-grant answer just before the reconnect saves its new
+    /// grant, but the request that waited on it only gets that answer after the save. It must not
+    /// settle the dead grant then: that deleted the new sign-in a moment after it was saved.
+    ///
+    /// The main thread is held while both answers arrive, so its queue runs them in exactly that
+    /// order: the refresh ends, the new grant is saved, then the waiting request resumes.
+    @MainActor
+    func testOldGrantRefusedJustBeforeTheReconnectSavesKeepsTheNewSignIn() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("old-refresh-token")
+        let http = GatedFirstRequestTokenHTTPClient(
+            first: #"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#,
+            firstStatusCode: 400,
+            then: Self.grantJSON("new-sign-in", refreshToken: "new-refresh-token")
+        )
+        let redirect = URL(string: "http://127.0.0.1:43824/callback")!
+        let codeVerifier = try PKCE.makeCodeVerifier()
+        let flow = GatedAuthorizationFlow(
+            code: SpotifyAuthorizationCode(code: "auth-code", codeVerifier: codeVerifier, redirectURI: redirect))
+        let account = GatedAccountLookup()
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in },
+            spotifyAccountID: { _ in await account.lookUp() }
+        )
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+        let request = Task { @MainActor in try await viewModel.accessToken() }
+        await http.firstRequestArrived.wait()
+        // The browser step ends and the reconnect waits on the account check, right before its save.
+        flow.release.signal()
+        await account.bothAsked.wait()
+
+        // Held: the old refresh's answer goes into the main queue first, then the account check's.
+        http.releaseFirst.signal()
+        while !http.hasAnsweredFirst { Thread.sleep(forTimeInterval: 0.001) }
+        Thread.sleep(forTimeInterval: 0.05)
+        account.release.signal()
+        while !account.hasAnsweredBoth { Thread.sleep(forTimeInterval: 0.001) }
+        Thread.sleep(forTimeInterval: 0.05)
+
+        await reconnect.finished.value
+        let answer = await request.result
+
+        XCTAssertEqual(try store.loadRefreshToken(), "new-refresh-token", "the new sign-in was deleted")
+        XCTAssertEqual(cleaner.callCount, 0, "the library caches stay")
+        guard case .signedIn(let session) = viewModel.state else {
+            return XCTFail("Expected signed in, got \(viewModel.state)")
+        }
+        XCTAssertEqual(session.accessToken, "new-sign-in")
+        if case .success(let token) = answer {
+            XCTAssertEqual(token, "new-sign-in", "the request that waited gets the new sign-in's token")
+        }
+        let token = try await viewModel.accessToken()
+        XCTAssertEqual(token, "new-sign-in")
+    }
+
     /// While Spotify is busy, the library's requests are cancelled whenever a screen reloads. A
     /// cancelled request must leave the pause alone: it used to turn it into "failed", after which
     /// the next request ignored the Retry-After and asked Spotify again, over and over.
@@ -2395,14 +2464,20 @@ private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sen
     let firstRequestArrived = AsyncSignal()
     let releaseFirst = AsyncSignal()
     private let first: String
+    private let firstStatusCode: Int
     private let then: String
     private let lock = NSLock()
     private var count = 0
+    private var answeredFirst = false
 
-    init(first: String, then: String) {
+    init(first: String, firstStatusCode: Int = 200, then: String) {
         self.first = first
+        self.firstStatusCode = firstStatusCode
         self.then = then
     }
+
+    /// Whether the first request got its answer, which the token client reads next.
+    var hasAnsweredFirst: Bool { lock.withLock { answeredFirst } }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let number = lock.withLock {
@@ -2412,11 +2487,37 @@ private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sen
         if number == 1 {
             firstRequestArrived.signal()
             await releaseFirst.wait()
+            lock.withLock { answeredFirst = true }
         }
         return (
             Data((number == 1 ? first : then).utf8),
-            HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+            HTTPURLResponse(
+                url: request.url!, statusCode: number == 1 ? firstStatusCode : 200, httpVersion: nil,
+                headerFields: [:])!
         )
+    }
+}
+
+/// The account check a reconnect makes before it saves: both lookups wait until the test lets them go.
+private final class GatedAccountLookup: @unchecked Sendable {
+    let bothAsked = AsyncSignal()
+    let release = AsyncSignal()
+    private let lock = NSLock()
+    private var asked = 0
+    private var answered = 0
+
+    var hasAnsweredBoth: Bool { lock.withLock { answered == 2 } }
+
+    func lookUp() async -> String {
+        if lock.withLock({
+            asked += 1
+            return asked == 2
+        }) {
+            bothAsked.signal()
+        }
+        await release.wait()
+        lock.withLock { answered += 1 }
+        return "same-user"
     }
 }
 
