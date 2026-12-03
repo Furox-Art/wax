@@ -2059,14 +2059,133 @@ extension SpotifyAuthStepTests {
             cleaner.callCount, 1, "The library cached for the sign-in before must not show under the new one.")
     }
 
-    /// While Reconnect waits in the browser, a request that needs a new token must not refresh the
-    /// old grant: that put the library back on screen mid-sign-in and left Cancel nothing to undo.
+    /// The issue's replay (#860): Reconnect while a song plays, and the old token runs out while the
+    /// browser step waits. The library's and the player's next request gets a refreshed token, the
+    /// reconnect goes on, and a Cancel afterwards goes back to the refreshed sign-in.
     @MainActor
-    func testRequestDuringReconnectDoesNotRefreshTheOldGrant() async throws {
+    func testOldTokenThatRunsOutDuringReconnectIsRefreshedAndTheReconnectGoesOn() async throws {
         let store = InMemoryRefreshTokenStore()
         try store.saveRefreshToken("good-refresh-token")
         let http = ScriptedTokenHTTPClient()
-        http.enqueue(.json(Self.grantJSON("refreshed-mid-sign-in")))
+        http.enqueue(.json(Self.grantJSON("refreshed-mid-sign-in", refreshToken: "rotated-refresh-token")))
+        let flow = HangUntilCancelledAuthorizationFlow()
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+        let hosts = playingHosts(following: viewModel)
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+
+        let libraryToken = try await viewModel.accessToken()
+        let playerToken = try await viewModel.refreshedPlaybackAccessToken(afterRejecting: "expiring")
+
+        XCTAssertEqual(libraryToken, "refreshed-mid-sign-in", "the library keeps working on a refreshed token")
+        XCTAssertEqual(playerToken, "refreshed-mid-sign-in", "the player keeps working on the same token")
+        XCTAssertEqual(http.requestCount, 1, "one refresh serves both")
+        guard case .reconnecting(let refreshed?) = viewModel.state else {
+            return XCTFail("The refresh ended the reconnect: \(viewModel.state)")
+        }
+        XCTAssertEqual(refreshed.accessToken, "refreshed-mid-sign-in")
+        XCTAssertTrue(viewModel.state.isSigningIn, "Cancel still shows while the browser step waits")
+        XCTAssertEqual(try store.loadRefreshToken(), "rotated-refresh-token", "Spotify's rotated token is kept")
+        assertStillPlaying(hosts, "after the refresh during the browser step")
+        XCTAssertFalse(flow.launch.wasCancelled, "the refresh must not cancel the browser step")
+
+        viewModel.cancelSignIn()
+        await reconnect.finished.value
+
+        XCTAssertEqual(viewModel.state, .signedIn(refreshed), "Cancel goes back to the refreshed sign-in")
+        let afterCancel = try await viewModel.accessToken()
+        XCTAssertEqual(afterCancel, "refreshed-mid-sign-in")
+        XCTAssertEqual(http.requestCount, 1, "nothing is refreshed again after Cancel")
+        XCTAssertEqual(cleaner.callCount, 0)
+        assertStillPlaying(hosts, "after Cancel")
+    }
+
+    /// Spotify calls the old grant dead while the reconnect waits in the browser. The request that
+    /// asked is told so, but the reconnect goes on and the saved sign-in it falls back to stays
+    /// until the reconnect ends: then the next refresh settles it the usual way (#860).
+    @MainActor
+    func testDeadGrantDuringReconnectKeepsTheSavedSignInUntilTheReconnectEnds() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(#"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#, statusCode: 400))
+        let flow = HangUntilCancelledAuthorizationFlow()
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+
+        do {
+            _ = try await viewModel.accessToken()
+            XCTFail("A dead grant gives no token")
+        } catch let error as SpotifyAPIError {
+            guard case .unauthorized = error else { return XCTFail("Expected unauthorized, got \(error)") }
+        }
+        XCTAssertEqual(viewModel.state, .reconnecting(expiring), "the reconnect goes on")
+        XCTAssertEqual(try store.loadRefreshToken(), "good-refresh-token", "the fallback is not deleted")
+        XCTAssertEqual(cleaner.callCount, 0, "the library caches stay")
+        XCTAssertFalse(flow.launch.wasCancelled)
+
+        // The library and the player keep asking while the browser step runs: Spotify already
+        // refused this grant, so they get "unauthorized" without another /api/token call.
+        for _ in 0..<3 {
+            let library = try? await viewModel.accessToken()
+            let player = try? await viewModel.refreshedPlaybackAccessToken()
+            XCTAssertNil(library)
+            XCTAssertNil(player)
+        }
+        XCTAssertEqual(http.requestCount, 1, "a refused grant isn't sent to Spotify again during the reconnect")
+        XCTAssertEqual(viewModel.state, .reconnecting(expiring))
+
+        viewModel.cancelSignIn()
+        await reconnect.finished.value
+        XCTAssertEqual(viewModel.state, .signedIn(expiring))
+        XCTAssertEqual(try store.loadRefreshToken(), "good-refresh-token")
+
+        // Nothing is left to fall back to: the dead grant is settled now.
+        http.enqueue(.json(#"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#, statusCode: 400))
+        _ = try? await viewModel.accessToken()
+        guard case .failed = viewModel.state else { return XCTFail("Expected failed, got \(viewModel.state)") }
+        XCTAssertNil(try store.loadRefreshToken())
+    }
+
+    /// Offline while the reconnect waits in the browser: the request gets the calm offline answer,
+    /// the reconnect isn't turned into a pause, and requests meanwhile don't ask Spotify again.
+    @MainActor
+    func testOfflineRefreshDuringReconnectKeepsTheReconnect() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.failure(URLError(.notConnectedToInternet)), count: 3)
         let flow = HangUntilCancelledAuthorizationFlow()
         let expiring = AuthenticatedSession(
             accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
@@ -2080,25 +2199,134 @@ extension SpotifyAuthStepTests {
             signOutDataCleaner: {},
             artworkCacheClearer: {},
             initialState: .signedIn(expiring),
+            sleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
             recoverySignals: AsyncStream { _ in }
         )
 
         let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
         guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
 
-        do {
-            _ = try await viewModel.accessToken()
-            XCTFail("A request during the browser step must not get a refreshed token")
-        } catch let error as SpotifyAPIError {
-            guard case .unauthorized = error else { return XCTFail("Expected unauthorized, got \(error)") }
+        for attempt in 1...2 {
+            do {
+                _ = try await viewModel.accessToken()
+                XCTFail("Request \(attempt): offline gives no token")
+            } catch let error as SpotifySignInPausedError {
+                XCTAssertEqual(error.pause.reason, .offline)
+            }
         }
-        XCTAssertEqual(http.requestCount, 0, "The old grant is not refreshed while the sign-in runs.")
-        XCTAssertEqual(viewModel.state, .reconnecting(expiring))
+        let asked = http.requestCount
+        XCTAssertGreaterThan(asked, 0)
+        XCTAssertEqual(viewModel.state, .reconnecting(expiring), "the reconnect is not turned into a pause")
+        XCTAssertEqual(try store.loadRefreshToken(), "good-refresh-token")
 
         viewModel.cancelSignIn()
         await reconnect.finished.value
         XCTAssertEqual(viewModel.state, .signedIn(expiring))
-        XCTAssertEqual(try store.loadRefreshToken(), "good-refresh-token")
+        XCTAssertEqual(http.requestCount, asked, "the second request waited out the cooldown")
+    }
+
+    /// The reconnect's new grant is saved while a refresh of the old one is still on its way. The
+    /// old refresh must not save its token over the new one or put the old session back (#860).
+    @MainActor
+    func testReconnectSavedDuringAnOldGrantRefreshKeepsTheNewSignIn() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("old-refresh-token")
+        let http = GatedFirstRequestTokenHTTPClient(
+            first: Self.grantJSON("old-refreshed", refreshToken: "old-rotated-token"),
+            then: Self.grantJSON("new-sign-in", refreshToken: "new-refresh-token")
+        )
+        let redirect = URL(string: "http://127.0.0.1:43824/callback")!
+        let codeVerifier = try PKCE.makeCodeVerifier()
+        let flow = GatedAuthorizationFlow(
+            code: SpotifyAuthorizationCode(code: "auth-code", codeVerifier: codeVerifier, redirectURI: redirect))
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: {},
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in },
+            spotifyAccountID: { _ in "same-user" }
+        )
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+        let request = Task { @MainActor in try await viewModel.accessToken() }
+        await http.firstRequestArrived.wait()
+
+        flow.release.signal()
+        await reconnect.finished.value
+        http.releaseFirst.signal()
+        let answer = await request.result
+
+        guard case .signedIn(let session) = viewModel.state else {
+            return XCTFail("Expected signed in, got \(viewModel.state)")
+        }
+        XCTAssertEqual(session.accessToken, "new-sign-in")
+        XCTAssertEqual(try store.loadRefreshToken(), "new-refresh-token", "the old refresh saved over the new sign-in")
+        XCTAssertEqual(
+            try? answer.get(), "new-sign-in",
+            "the request that waited gets the new sign-in's token, not the old grant's or nothing")
+        let token = try await viewModel.accessToken()
+        XCTAssertEqual(token, "new-sign-in")
+    }
+
+    /// The old grant's refresh gets its dead-grant answer only after the reconnect saved its new
+    /// grant. The request that waited on it must neither settle that answer (it would delete the
+    /// new sign-in) nor be dropped: it gets the new sign-in's token.
+    @MainActor
+    func testOldGrantRefusedAfterTheReconnectSavedGivesTheWaitingRequestTheNewSignIn() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("old-refresh-token")
+        let http = GatedFirstRequestTokenHTTPClient(
+            first: #"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#,
+            firstStatusCode: 400,
+            then: Self.grantJSON("new-sign-in", refreshToken: "new-refresh-token")
+        )
+        let redirect = URL(string: "http://127.0.0.1:43824/callback")!
+        let codeVerifier = try PKCE.makeCodeVerifier()
+        let flow = GatedAuthorizationFlow(
+            code: SpotifyAuthorizationCode(code: "auth-code", codeVerifier: codeVerifier, redirectURI: redirect))
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in },
+            spotifyAccountID: { _ in "same-user" }
+        )
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+        let request = Task { @MainActor in try await viewModel.accessToken() }
+        await http.firstRequestArrived.wait()
+
+        flow.release.signal()
+        await reconnect.finished.value
+        http.releaseFirst.signal()
+        let answer = await request.result
+
+        XCTAssertEqual(try store.loadRefreshToken(), "new-refresh-token", "the new sign-in was deleted")
+        XCTAssertEqual(cleaner.callCount, 0, "the library caches stay")
+        guard case .signedIn(let session) = viewModel.state else {
+            return XCTFail("Expected signed in, got \(viewModel.state)")
+        }
+        XCTAssertEqual(session.accessToken, "new-sign-in")
+        XCTAssertEqual(try? answer.get(), "new-sign-in", "the request that waited gets the new sign-in's token")
     }
 
     /// While Spotify is busy, the library's requests are cancelled whenever a screen reloads. A
@@ -2324,6 +2552,54 @@ private actor ManualSleeper {
         let waiting = sleepers
         sleepers.removeAll()
         for waiter in waiting { waiter.resume() }
+    }
+}
+
+/// /api/token whose first request (a refresh) waits until the test releases it; later requests
+/// answer at once.
+private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sendable {
+    let firstRequestArrived = AsyncSignal()
+    let releaseFirst = AsyncSignal()
+    private let first: String
+    private let firstStatusCode: Int
+    private let then: String
+    private let lock = NSLock()
+    private var count = 0
+
+    init(first: String, firstStatusCode: Int = 200, then: String) {
+        self.first = first
+        self.firstStatusCode = firstStatusCode
+        self.then = then
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let number = lock.withLock {
+            count += 1
+            return count
+        }
+        if number == 1 {
+            firstRequestArrived.signal()
+            await releaseFirst.wait()
+        }
+        return (
+            Data((number == 1 ? first : then).utf8),
+            HTTPURLResponse(
+                url: request.url!, statusCode: number == 1 ? firstStatusCode : 200, httpVersion: nil,
+                headerFields: [:])!
+        )
+    }
+}
+
+/// A browser sign-in that finishes when the test says so.
+private struct GatedAuthorizationFlow: SpotifyAuthorizationFlowing {
+    let started = AsyncSignal()
+    let release = AsyncSignal()
+    let code: SpotifyAuthorizationCode
+
+    func requestAuthorizationCode(clientID: String, timeout: TimeInterval) async throws -> SpotifyAuthorizationCode {
+        started.signal()
+        await release.wait()
+        return code
     }
 }
 
