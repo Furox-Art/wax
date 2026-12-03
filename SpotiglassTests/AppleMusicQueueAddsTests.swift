@@ -340,23 +340,56 @@ final class AppleMusicQueueAddsTests: XCTestCase {
         XCTAssertEqual(queueWhenAddWentIn, [current, "i.first", "i.second", "i.third", "i.after"])
     }
 
-    /// A song of the undo that can't go back in (nothing plays any more) stops the rest, and
-    /// doesn't hold up the next add.
+    /// A song of the undo that can't go back in (nothing plays any more) stops the rest, keeps
+    /// the ones already back, and doesn't hold up the next add.
     func testAnUndoThatFailsPartwayStopsAndDoesNotHoldUpTheNext() async throws {
         let queue = Queue([current])
         let adds = AppleMusicQueueAdds(changes: queue.changes(clock: ManualPlaybackClock()))
         var tried: [Int] = []
-        do {
+        let undo = await started {
             try await adds.addInTurn(3) { offset in
                 tried.append(offset)
-                throw CancellationError()
+                guard offset == 0 else { throw CancellationError() }
+                let standIn = queue.insertStandIn(at: 1)
+                // MusicKit takes the first song in once the undo has gone on to wait for it.
+                Task { @MainActor in queue.takeIn(standIn, as: "i.first") }
             }
-            XCTFail("the insert threw")
+        }
+        do {
+            try await undo.value
+            XCTFail("the second song's insert threw")
         } catch is CancellationError {}
-        XCTAssertEqual(tried, [0])
+        XCTAssertEqual(tried, [0, 1], "the third song was tried after the second failed")
+        XCTAssertEqual(queue.ids, [current, "i.first"], "the song already back stays")
 
         var next = false
         try await adds.add(waitingForIt: false) { next = true }
         XCTAssertTrue(next)
+    }
+
+    /// A new album or playlist started while an undo put its songs back: the songs that weren't
+    /// back yet belonged to the queue the start replaced, so they stay out of the new one.
+    func testAStartDuringAnUndoKeepsTheRestOutOfTheNewQueue() async throws {
+        let queue = Queue([current, "i.after"])
+        let adds = AppleMusicQueueAdds(changes: queue.changes(clock: ManualPlaybackClock()))
+        var standIns: [String] = []
+        let undo = await started {
+            try await adds.addInTurn(3) { offset in
+                standIns.append(queue.insertStandIn(at: 1 + offset))
+            }
+        }
+        XCTAssertEqual(standIns.count, 1, "the second song went in while the first still had its stand-in id")
+
+        queue.replace(with: ["i.new"])
+        do {
+            try await undo.value
+            XCTFail("the undo went on into the new queue")
+        } catch is CancellationError {}
+        XCTAssertEqual(standIns.count, 1, "a song of the old queue went into the new one")
+        XCTAssertEqual(queue.ids, ["i.new"])
+
+        var next = false
+        try await adds.add(waitingForIt: false) { next = true }
+        XCTAssertTrue(next, "the stopped undo held up the next add")
     }
 }

@@ -189,9 +189,16 @@ final class AppleMusicQueueAdds {
     /// before it, like separate adds: undo of a removal put its songs back in a row without a
     /// wait, the pattern that stopped the playing song in #613 (#851). Returns once the last
     /// one went in; the add after it waits until MusicKit took that one in.
+    ///
+    /// The songs belong to the queue that held them when this began: once a start replaced it,
+    /// the rest stay out (CancellationError) instead of landing in the new album or playlist.
     func addInTurn(_ count: Int, _ insert: @MainActor (_ offset: Int) async throws -> Void) async throws {
+        let queue = changes.queueNumber()
         for offset in 0..<count {
-            try await add(waitingForIt: false) { try await insert(offset) }
+            try await add(waitingForIt: false) {
+                guard changes.queueNumber() == queue else { throw CancellationError() }
+                try await insert(offset)
+            }
         }
     }
 

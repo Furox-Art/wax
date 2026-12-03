@@ -605,6 +605,8 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         let removal = removals.remove(at: found)
         let songs = Array(zip(receipt.positions, AppleMusicQueueStarts<RestorePoint>.fresh(removal.entries)))
         var indices: [Int] = []
+        // Also when it stops partway: the songs already back are in the queue.
+        defer { PlaybackTrace.shared.command("restoreToQueue", "\(indices.count) of \(songs.count) at \(indices)") }
         // Ascending, so each song lands where it was with the ones before it back in place. Each
         // one waits until MusicKit took in the one before it, like Add to Queue (#851).
         try await adds.addInTurn(songs.count) { offset in
@@ -626,7 +628,6 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
             book.restore(removal.book.song(offset), at: [index], entryCount: entries.count)
             indices.append(index)
         }
-        PlaybackTrace.shared.command("restoreToQueue", "\(indices.count) at \(indices)")
     }
 
     // MARK: - Mapping
