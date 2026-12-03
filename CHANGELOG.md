@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.165] - 2026-12-03
+
+### Fixed
+
+- Pressing ⌥⌘L to show or hide the lyrics made the fade stutter. The toolbar, window title, player bar buttons and menu bar were redrawn in the middle of the fade, so it skipped steps. Those parts now update after the fade has played, so the fade runs in smooth steps on a quiet Mac. ([#752](https://github.com/isaaclins/wax/issues/752), [#933](https://github.com/isaaclins/wax/issues/933), [#929](https://github.com/isaaclins/wax/pull/929))
+
 ## [0.8.164] - 2026-12-03
 
 ### Improved
