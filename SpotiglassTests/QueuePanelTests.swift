@@ -1723,3 +1723,138 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
         locked { $0.actions.append(action) }
     }
 }
+
+// MARK: - Menus looked up before they open (#728)
+
+extension QueuePanelTests {
+    /// The first right-click on a liked song in the queue showed "Add to Liked Songs" greyed out:
+    /// the menu asked whether the song was liked only as it opened, and the answer came after the
+    /// menu was showing. The queue's rows on screen are now looked up once they settle, in one
+    /// request for all of them, so the menu knows when it is built.
+    func testQueueRowsOnScreenAreLookedUpBeforeAMenuOpens() async throws {
+        let menuClock = ManualPlaybackClock()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in ids.map { $0 == "liked" } })
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache(), menuPreparationClock: menuClock)
+        let playbackAPI = MockPlaybackAPI()
+        let session = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI, webCommander: MockWebPlaybackCommander()))
+        let queue = QueueViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI), playbackSession: session,
+            pollIntervalNanoseconds: 60_000_000_000)
+        let liked = QueueItem(
+            id: "queue:rest:occurrence:0", name: "Liked", subtitle: "Artist", albumArtURL: nil,
+            durationMilliseconds: 1, uri: "spotify:track:liked")
+        let other = QueueItem(
+            id: "queue:rest:occurrence:1", name: "Other", subtitle: "Artist", albumArtURL: nil,
+            durationMilliseconds: 1, uri: "spotify:track:other")
+        queue.upcomingItems = [liked, other]
+        let view = QueuePanelView(
+            queueViewModel: queue, playbackViewModel: session, openArtist: { _ in },
+            prepareMenus: { browser.prepareTrackMenus(for: $0, on: .queue) })
+        let window = try XCTUnwrap(ViewTestHost.host(view, size: CGSize(width: 420, height: 640)).view.window)
+        // In the window list, as a real window is: rows off it never come on screen.
+        window.orderFrontRegardless()
+        // The window starts at the list's ideal size, which has no rows; a real panel has its
+        // height, and the rows come on screen.
+        window.setContentSize(NSSize(width: 420, height: 640))
+        await AppKitTestSupport.settle()
+
+        let armed = await menuClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "the queue's rows on screen never waited to have their menus prepared")
+        XCTAssertEqual(api.savedTrackStatusesCalls, [], "nothing is asked before the rows settle")
+        menuClock.advance(by: PlaylistBrowserViewModel.menuPreparationSettle)
+        let lookedUp = await AppKitTestSupport.settle(until: { browser.savedTrackState(for: "liked") != nil })
+        XCTAssertTrue(lookedUp, "the queue's rows on screen weren't looked up")
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 1, "one request for the rows on screen, not one per row")
+        XCTAssertEqual(Set(api.savedTrackStatusesCalls.flatMap { $0 }), ["liked", "other"])
+
+        // The menu as a first right-click builds it: it offers to remove the liked song.
+        let menu = TrackOpsMenuItems(targets: [TrackRowViewModel(queueItem: liked)], browserViewModel: browser)
+            .pinnedItemsStore(PinnedItemsStore(cache: InMemoryPinnedItemsCache()))
+        let remove = SpotiglassL10n.format(
+            "playlist.detail.likedSongs.remove", SpotiglassL10n.format("playlist.mutation.trackLabel", Int64(1)))
+        XCTAssertNoThrow(try menu.inspect().find(text: remove))
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 1, "the menu didn't need to ask again")
+    }
+
+    /// The queue sits beside the playlist and scrolls on its own. Both used to share one wait, so
+    /// rows coming into the queue called off the lookup the playlist's rows were waiting for.
+    func testQueueRowsDoNotCallOffTheLookupOfThePageBesideIt() async {
+        let menuClock = ManualPlaybackClock()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } })
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache(), menuPreparationClock: menuClock)
+        let pageRow = TrackRowViewModel.numberedPlaylistRows([PlaylistBrowsingTestFixtures.track(id: "page")])[0]
+        let queueRow = TrackRowViewModel(
+            queueItem: QueueItem(
+                id: "queue:rest:occurrence:0", name: "Queued", subtitle: "Artist", albumArtURL: nil,
+                durationMilliseconds: 1, uri: "spotify:track:queued"))
+
+        browser.prepareTrackMenus(for: [pageRow])
+        browser.prepareTrackMenus(for: [queueRow], on: .queue)
+        let armed = await menuClock.waitForSleepers(2)
+        XCTAssertTrue(armed, "the page's and the queue's rows each wait to settle")
+        menuClock.advance(by: PlaylistBrowserViewModel.menuPreparationSettle)
+        let lookedUp = await AppKitTestSupport.settle(until: {
+            browser.savedTrackState(for: "page") != nil && browser.savedTrackState(for: "queued") != nil
+        })
+        XCTAssertTrue(lookedUp, "the queue's rows called off the page's lookup")
+    }
+
+    /// A Spotify queue row is named by its place in the queue. When another album starts, the
+    /// rows on screen stay and get new songs, so none of them comes on screen again; the new
+    /// songs are looked up all the same, and the first right-click on a liked one offers to
+    /// remove it.
+    func testNewSongsInTheQueueRowsOnScreenAreLookedUpToo() async throws {
+        let menuClock = ManualPlaybackClock()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in ids.map { $0 == "newLiked" } })
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache(), menuPreparationClock: menuClock)
+        let playbackAPI = MockPlaybackAPI()
+        let session = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI, webCommander: MockWebPlaybackCommander()))
+        let queue = QueueViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI), playbackSession: session,
+            pollIntervalNanoseconds: 60_000_000_000)
+        func item(_ index: Int, _ trackID: String) -> QueueItem {
+            QueueItem(
+                id: "queue:rest:occurrence:\(index)", name: trackID, subtitle: "Artist", albumArtURL: nil,
+                durationMilliseconds: 1, uri: "spotify:track:\(trackID)")
+        }
+        queue.upcomingItems = [item(0, "old0"), item(1, "old1")]
+        let view = QueuePanelView(
+            queueViewModel: queue, playbackViewModel: session, openArtist: { _ in },
+            prepareMenus: { browser.prepareTrackMenus(for: $0, on: .queue) })
+        let window = try XCTUnwrap(ViewTestHost.host(view, size: CGSize(width: 420, height: 640)).view.window)
+        window.orderFrontRegardless()
+        window.setContentSize(NSSize(width: 420, height: 640))
+        await AppKitTestSupport.settle()
+        let armed = await menuClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "the queue's first songs never waited to be looked up")
+        menuClock.advance(by: PlaylistBrowserViewModel.menuPreparationSettle)
+        let firstLookedUp = await AppKitTestSupport.settle(until: { browser.savedTrackState(for: "old0") != nil })
+        XCTAssertTrue(firstLookedUp, "the queue's first songs weren't looked up")
+
+        // Another album starts: the same two places, other songs.
+        let newLiked = item(0, "newLiked")
+        queue.upcomingItems = [newLiked, item(1, "new1")]
+        await AppKitTestSupport.settle()
+        let rearmed = await menuClock.waitForSleepers(1)
+        XCTAssertTrue(rearmed, "the new songs in the queue's rows never waited to be looked up")
+        menuClock.advance(by: PlaylistBrowserViewModel.menuPreparationSettle)
+        let lookedUp = await AppKitTestSupport.settle(until: { browser.savedTrackState(for: "newLiked") != nil })
+        XCTAssertTrue(lookedUp, "the new songs in the queue's rows weren't looked up")
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 2, "one request for the first songs, one for the new ones")
+        XCTAssertEqual(Set(api.savedTrackStatusesCalls.last ?? []), ["newLiked", "new1"])
+
+        let menu = TrackOpsMenuItems(targets: [TrackRowViewModel(queueItem: newLiked)], browserViewModel: browser)
+            .pinnedItemsStore(PinnedItemsStore(cache: InMemoryPinnedItemsCache()))
+        let remove = SpotiglassL10n.format(
+            "playlist.detail.likedSongs.remove", SpotiglassL10n.format("playlist.mutation.trackLabel", Int64(1)))
+        XCTAssertNoThrow(try menu.inspect().find(text: remove))
+    }
+}

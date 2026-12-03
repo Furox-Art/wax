@@ -125,6 +125,15 @@ extension PlaylistBrowserViewModel {
 
     static let menuPreparationSettle: Duration = .milliseconds(250)
 
+    /// A list whose rows on screen ``prepareTrackMenus(for:on:)`` looks up. Each waits for its own
+    /// rows to settle.
+    enum TrackMenuSurface: Hashable {
+        /// The page in the middle: a playlist, Home, an artist, the search results.
+        case detail
+        /// The queue panel beside it.
+        case queue
+    }
+
     /// Throws the saved states away, and with them the answers of lookups still on their way.
     func forgetSavedTrackStates() {
         savedTrackStates = [:]
@@ -136,13 +145,13 @@ extension PlaylistBrowserViewModel {
     /// show (#689). Only once the rows on screen stop changing for a moment: a scroll of any
     /// kind (trackpad, mouse wheel, arrow keys) brings new rows nearly every frame, and asking
     /// each time would be a request per frame.
-    func prepareTrackMenus(for rows: [TrackRowViewModel]) {
-        menuPreparationTask?.cancel()
+    func prepareTrackMenus(for rows: [TrackRowViewModel], on surface: TrackMenuSurface = .detail) {
+        menuPreparationTasks[surface]?.cancel()
         let rows = likedSongsMutationRows(for: rows)
         guard !rows.isEmpty else { return }
         let clock = menuPreparationClock
         let deadline = clock.now.advanced(by: Self.menuPreparationSettle)
-        menuPreparationTask = Task { [weak self] in
+        menuPreparationTasks[surface] = Task { [weak self] in
             // try?: the wait only fails when it's cancelled, because newer rows came on screen and wait instead.
             try? await clock.sleep(until: deadline, tolerance: nil)
             guard let self, !Task.isCancelled else { return }

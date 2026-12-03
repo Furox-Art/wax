@@ -179,8 +179,10 @@ final class PlaylistBrowserViewModel: ObservableObject {
     let libraryArrivalClock: any PlaybackClock
     /// Menu preparation waits on this clock for the rows on screen to settle (a test steps it).
     let menuPreparationClock: any PlaybackClock
-    /// The lookup for the rows on screen, waiting for them to settle (#689).
-    var menuPreparationTask: Task<Void, Never>?
+    /// The lookup for the rows on screen of each list, waiting for them to settle (#689). One per
+    /// list: the queue beside a playlist scrolls on its own, and its rows mustn't call off the
+    /// playlist's lookup (#728).
+    var menuPreparationTasks: [TrackMenuSurface: Task<Void, Never>] = [:]
     /// The next read of a library that is still arriving (#654).
     var libraryArrivalTask: Task<Void, Never>?
     /// Reads made since the library was first seen still arriving; bounded by
@@ -371,8 +373,8 @@ final class PlaylistBrowserViewModel: ObservableObject {
         completeRowsOnScreen = nil
         likedSongsMutationGeneration += 1
         lastLikedSongsRevalidationAt = nil
-        menuPreparationTask?.cancel()
-        menuPreparationTask = nil
+        for task in menuPreparationTasks.values { task.cancel() }
+        menuPreparationTasks = [:]
         forgetSavedTrackStates()
         savedAlbumStates = [:]
         playlistPendingDeletion = nil
