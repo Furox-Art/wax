@@ -181,12 +181,17 @@ struct CommandPaletteView: View {
     /// SwiftUI on macOS often ignores immediate `@FocusState` updates in `onAppear`; deferring fixes typing-at-open.
     /// A palette closed in between (⌘K then esc at once) doesn't take focus back from the page
     /// it just handed it to (#501).
+    ///
+    /// The second try is for when SwiftUI ignored the first, so it goes in before SwiftUI's next
+    /// update, where both count as one. A frame later SwiftUI has moved the keyboard already but
+    /// not yet noted it, takes the second try as new and moves it again on a later update: after
+    /// an esc in between, that took the keyboard back from the page (#759).
     private func scheduleSearchFieldFocus() {
         let viewModel = viewModel
         MainRunLoop.afterThisFrame {
             guard viewModel.isPresented else { return }
             focusedField = .query
-            MainRunLoop.afterThisFrame {
+            DispatchQueue.main.async {
                 guard viewModel.isPresented else { return }
                 focusedField = .query
             }
