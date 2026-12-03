@@ -597,8 +597,9 @@ final class DetailSurfaceRegressionTests: XCTestCase {
                         togglePlayPause: {}, isCurrent: false, isPlaying: false,
                         openArtist: { record.openedArtists.append($0.id) },
                         drawsRowHighlights: false, isKeyboardFocusable: false, handlesClicks: false,
-                        // As with the pointer on t2: hover follows the real pointer.
-                        showsPlayButton: row.id == "t2"
+                        // As with the pointer on the rows the test clicks: hover follows the real
+                        // pointer, and a row's play button and artist links show only under it.
+                        showsHoverControls: ["t2", "t3", "t4"].contains(row.id)
                     )
                 },
                 rowActions: TrackListRowActions(
@@ -636,7 +637,8 @@ final class DetailSurfaceRegressionTests: XCTestCase {
             XCTAssertGreaterThan(frame.width, 0, "row \(index)'s button area is empty")
             return NSPoint(x: frame.midX, y: frame.midY)
         }
-        func artistPoint(_ index: Int) throws -> NSPoint { try buttonPoint(index) }
+        /// The artist's name: right of the row's play button.
+        func artistPoint(_ index: Int) throws -> NSPoint { try buttonPoint(index, 1) }
         func titlePoint(_ index: Int) -> NSPoint {
             let rect = table.rect(ofRow: index)
             return table.convert(NSPoint(x: rect.minX + rect.width * 0.4, y: rect.minY + rect.height * 0.3), to: nil)

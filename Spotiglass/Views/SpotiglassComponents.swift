@@ -319,6 +319,9 @@ private struct SpotiglassTextLinkLabel: View {
     @State private var isHovering = false
 
     var body: some View {
+        #if DEBUG
+            let _ = ViewBodyTally.record("SpotiglassTextLink")
+        #endif
         configuration.label
             .underline(isHovering)
             .opacity(configuration.isPressed ? 0.6 : 1)
