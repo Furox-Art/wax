@@ -361,7 +361,7 @@ TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+\w[^{}]*$')
 WRITE = re.compile(
     r'(?<![\w.])(?:self\.)?(\w+)\s*'
     r'(?:\[[^\]\n]*\]\s*=(?!=)|\+=|=(?!=)|\.\s*(?:append|insert|formUnion|merge)\s*\()'
-    r'\s*([^\n]*)')
+    r'([^\n]*)')
 EMPTY_VALUE = re.compile(r'\s*(?:nil|true|false|\[\s*:?\s*\]|\d+|"\s*")\s*$')
 FAILURE_LOG = re.compile(r'\b' + LOGGERS + r'\.(?:error|warning|fault|critical)\s*\(')
 COPY = re.compile(r'(?<![\w.])(?:self\.)?(\w+)\s*=(?!=)\s*(?:self\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
@@ -388,41 +388,57 @@ def member_level(code, offset):
 # A value made in the failure path: text written there, or the error itself. Copying
 # other state there (`cachedQuery = query`) doesn't make that state a failure.
 FAILURE_VALUE = re.compile(r'"|\b(?:LocalizedText|String)\s*\(|\bSpotiglassL10n\.|\berror\b|\blocalizedDescription\b')
+# The DisplayError the rule asks for: holding it is the fix, not a failure held as text.
+REPORT_CALL = re.compile(r'\s*(?:try\s+)?ErrorReporting\.report\s*\(')
 
 
-def written_values(text):
+def is_report_call(value):
+    m = REPORT_CALL.match(value)
+    return bool(m) and value[matching(value, m.end() - 1, '(', ')') + 1:].strip() == ''
+
+
+def without_comments(src, comments):
+    """`src` with comments blanked and string literals kept, aligned with `code`."""
+    return ''.join(' ' if c not in ' \n' else s for s, c in zip(src, comments))
+
+
+def written_values(text, values):
+    """Names written in `text` (stripped code). `values` is the same span with string
+    literals kept, so a literal (`notice = "Couldn't save"`) counts as text."""
     for m in WRITE.finditer(text):
         if m.group(1) in KEYWORDS:
             continue
         op = text[m.start():m.end() - len(m.group(2))]
+        value = values[m.start(2):m.end(2)]
         # Collecting into a list (`unusable.append(row)`) is collecting failures.
         if '=' not in op or op.rstrip().endswith('+='):
             yield m.group(1)
-        elif FAILURE_VALUE.search(m.group(2)) and not EMPTY_VALUE.match(m.group(2)):
+        elif FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value) and not is_report_call(value):
             yield m.group(1)
 
 
-def failure_values(code):
+def failure_values(code, values):
     """Names that end up holding a failure: written in a catch, or in the same block
     as an error log, and whatever is then copied from them (`rows = unusable`)."""
     tainted = set()
     for _, pattern, brace, end in catch_blocks(code):
         if re.fullmatch(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*', pattern):
             continue
-        tainted.update(written_values(code[brace + 1:end]))
+        tainted.update(written_values(code[brace + 1:end], values[brace + 1:end]))
     for m in FAILURE_LOG.finditer(code):
         open_idx = code.rfind('{', 0, m.start())
         while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
             open_idx = code.rfind('{', 0, open_idx)
         if open_idx == -1:
             continue
-        block = list(code[open_idx + 1:matching(code, open_idx, '{', '}')])
+        close = matching(code, open_idx, '{', '}')
+        block = list(code[open_idx + 1:close])
         # Only this block's own statements, not those of blocks nested in it.
         for _, _, b, e in catch_blocks(''.join(block)):
             for k in range(b, e + 1):
                 if block[k] != '\n':
                     block[k] = ' '
-        tainted.update(written_values(''.join(block)))
+        tainted.update(written_values(''.join(block), values[open_idx + 1:close]))
     grew = True
     while grew:
         grew = False
@@ -433,7 +449,7 @@ def failure_values(code):
     return tainted
 
 
-def rule_string_error(code):
+def rule_string_error(code, values):
     if not UI_TYPE.search(code):
         return
     for m in STRING_ERROR.finditer(code):
@@ -442,7 +458,7 @@ def rule_string_error(code):
         yield line_of(code, m.start(1))
     # Whatever its name (#772): a text property set from a catch or next to an error
     # log, or computed from a value that is.
-    tainted = failure_values(code)
+    tainted = failure_values(code, values)
     if not tainted:
         return
     members = {m.group(1) for m in MEMBER.finditer(code) if member_level(code, m.start(1))}
@@ -560,7 +576,7 @@ def scan(root):
             if top == APP_DIR:
                 add('blocking-wait', relp, raw_lines, rule_blocking(code))
                 add('localized-text', relp, raw_lines, rule_localized(code))
-                add('string-error', relp, raw_lines, rule_string_error(code))
+                add('string-error', relp, raw_lines, rule_string_error(code, without_comments(src, comments)))
 
     for relp, path in files_under(root, DRIVER_DIR, C_SUFFIXES):
         src = path.read_text(encoding='utf-8', errors='replace')

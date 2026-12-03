@@ -449,6 +449,44 @@ class RulesFailOnNewCode(Fixture):
             ''')
         self.assertFinding('Spotiglass/Settings/Store.swift', 2, 'string-error')
 
+    def test_a_plain_literal_set_in_a_catch_is_a_failure(self):
+        # LocalizedText takes a string literal; the literal is the failure's text.
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                @Published private(set) var lastFile: String = ""
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        lastFile = ""  // cleared, "nothing" to show
+                        fileNotice = "Couldn't read the pins"
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
+    def test_text_read_from_a_display_error_is_not_a_failure(self):
+        # Holding the DisplayError is what the rule asks for; text read from it is fine.
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var error: DisplayError?
+                var bannerTitle: String? { error?.title }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
     def test_plain_text_in_a_view_model_is_not_a_failure(self):
         # A catch that also resets the query, and text shown next to an info log, are not
         # failures (the palette's search keeps its query through a failed search).
