@@ -2862,6 +2862,64 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         }
     }
 
+    /// #866: the first read of an empty library asks whether Sync Library is on, gets "off", and
+    /// the account change for turning it on arrives before that answer is shown. The sidebar is
+    /// still loading then, so the change alone reads nothing; the read itself asks again and shows
+    /// the library arriving instead of "Sync Library is off".
+    @MainActor
+    func testSyncLibraryTurnedOnDuringTheFirstReadStillShowsTheLibraryArriving() async throws {
+        let source = MockAppleMusicSource()
+        source.cloudLibraryParts = [.playlists]
+        source.syncsLibrary = false
+        source.holdsSyncLibraryCheck = true
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        viewModel.playlistState = .loading
+        let firstRead = Task { await viewModel.refreshPlaylists() }
+        var held = source.heldSyncLibraryChecks.stream.makeAsyncIterator()
+        _ = await held.next()
+
+        source.syncsLibrary = true
+        await viewModel.readAgainIfSyncLibraryWasOff()
+        XCTAssertEqual(viewModel.playlistState, .loading, "the change finds the read in flight")
+        source.answerSyncLibraryCheck()
+        await firstRead.value
+        XCTAssertEqual(viewModel.playlistState, .loading, "not \"Sync Library is off\"")
+        XCTAssertNotNil(viewModel.libraryArrivalTask)
+
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        await nextLook(viewModel, clock)
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
+    }
+
+    /// #866 on Liked Songs: the same order while its first read asks about Sync Library.
+    @MainActor
+    func testSyncLibraryTurnedOnDuringTheFirstLikedSongsReadStillShowsThemArriving() async throws {
+        let source = MockAppleMusicSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        source.cloudLibraryParts = [.songs]
+        source.syncsLibrary = false
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        source.holdsSyncLibraryCheck = true
+        var held = source.heldSyncLibraryChecks.stream.makeAsyncIterator()
+        let firstRead = Task { await viewModel.selectSidebar(.likedSongs) }
+        _ = await held.next()
+
+        source.syncsLibrary = true
+        await viewModel.readAgainIfSyncLibraryWasOff()
+        source.answerSyncLibraryCheck()
+        await firstRead.value
+        await waitUntil("Liked Songs is loading", changes: viewModel.$detailState) { viewModel.detailState == .loading }
+
+        source.librarySongCount = 2
+        await nextLook(viewModel, clock)
+        await waitUntil("the songs show", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 2
+        }
+    }
+
     /// Only the parts that say Sync Library is off are read again on coming back: a library that
     /// is simply empty is not read on every switch back to Wax.
     @MainActor
@@ -3376,8 +3434,23 @@ private final class MockAppleMusicSource: AppleMusicContentSource, @unchecked Se
     /// Sync Library in Music › Settings › General (#661); `nil` reads as a failed check.
     var syncsLibrary: Bool? = true
 
+    /// Holds the Sync Library check after it read the setting, until `answerSyncLibraryCheck()`,
+    /// and yields on `heldSyncLibraryChecks` as it starts waiting: the setting can change before
+    /// the answer arrives.
+    var holdsSyncLibraryCheck = false
+    let heldSyncLibraryChecks = AsyncStream<Void>.makeStream()
+    private let syncLibraryAnswers = AsyncStream<Void>.makeStream()
+
+    func answerSyncLibraryCheck() { syncLibraryAnswers.continuation.yield() }
+
     func syncsLibraryToThisMac() async throws -> Bool {
         record("syncsLibraryToThisMac")
+        let syncsLibrary = syncsLibrary
+        if holdsSyncLibraryCheck {
+            holdsSyncLibraryCheck = false
+            heldSyncLibraryChecks.continuation.yield()
+            for await _ in syncLibraryAnswers.stream { break }
+        }
         guard let syncsLibrary else { throw URLError(.notConnectedToInternet) }
         return syncsLibrary
     }

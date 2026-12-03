@@ -142,7 +142,16 @@ extension PlaylistBrowserViewModel {
     /// Wax after turning it on reads again (``readAgainIfSyncLibraryWasOff()``).
     func whyReadEmpty(_ part: MusicLibraryPart) async -> MusicLibraryEmptyRead {
         let generation = libraryArrivalGeneration
+        var changes = syncLibraryChanges
         var why = await api.whyLibraryReadEmpty(part)
+        // Sync Library may have been turned on while it was asked: the answer is the setting from
+        // before, and the change found this part still loading, so it is asked again (#866).
+        while why == .syncLibraryOff, changes != syncLibraryChanges, generation == libraryArrivalGeneration {
+            changes = syncLibraryChanges
+            why = await api.whyLibraryReadEmpty(part)
+            // Like turning it on afterwards: a new arrival, with its own bound on looking again.
+            if why == .stillArriving { libraryArrivalReads = 0 }
+        }
         // An answer about an account that left meanwhile starts no looks.
         guard generation == libraryArrivalGeneration else { return .empty }
         if why == .syncLibraryUnknown { why = .stillArriving }
@@ -154,6 +163,8 @@ extension PlaylistBrowserViewModel {
     /// it may be on now, so those parts are read again. Then the library is on its way, which
     /// shows as loading until it is here (#654).
     func readAgainIfSyncLibraryWasOff() async {
+        // A read still in flight learns of the change from this (``whyReadEmpty(_:)``).
+        syncLibraryChanges += 1
         let playlistsSayOff = playlistState == .empty(.syncLibraryOff)
         let likedSongsSayOff = showsLikedSongs && detailState == .empty(.syncLibraryOff)
         guard playlistsSayOff || likedSongsSayOff else { return }
