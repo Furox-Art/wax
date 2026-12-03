@@ -117,6 +117,25 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertEqual(ranAfterCommit, ranAfterCommit.sorted(), "the work ran out of order")
     }
 
+    /// #953: a test that opened or closed the lyrics and ended before their follow-ups ran left
+    /// them in the after-frame queue, and the next test's own work, the lyrics taking the
+    /// keyboard, waited behind them, one piece per frame, while its checks ran. The test bundle
+    /// drops what a finished test left before the next one starts, so new work runs after the
+    /// first frame, and nothing a finished test left runs at all.
+    func testWorkAnEarlierTestLeftForAFrameDoesNotHoldUpTheNextTest() {
+        var leftoversRan = 0
+        for _ in 0..<20 { AfterThisFrame.run { leftoversRan += 1 } }
+
+        TestLeftoversObserver.shared.testCaseWillStart(self)
+        var ran = false
+        AfterThisFrame.run { ran = true }
+        AppKitTestSupport.settle(passes: 1)
+
+        XCTAssertTrue(ran, "new work waited behind work an earlier test left")
+        AppKitTestSupport.settle()
+        XCTAssertEqual(leftoversRan, 0, "work a finished test left still ran")
+    }
+
     /// What changes while the lyrics fade is light: the window's name and the bar's buttons, and,
     /// closing, the page coming back for the keyboard and VoiceOver as it fades in. The toolbar
     /// laying out its items again (about 20 ms), switching the covered page off (about 15 ms) and

@@ -20,6 +20,7 @@ final class SpotiglassTestsPrincipal: NSObject {
     override init() {
         super.init()
         SpotifyNetworkGuard.install()
+        XCTestObservationCenter.shared.addTestObserver(TestLeftoversObserver.shared)
     }
 }
 
