@@ -1119,6 +1119,86 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
+    /// Starts `body` and returns once it has run up to where it waits: the test runs on the main
+    /// actor too, so it only goes on once the task has stopped running.
+    private static func running<T>(_ body: @escaping @MainActor () async throws -> T) async -> Task<T, Error> {
+        let running = AsyncSignal()
+        let task = Task { @MainActor in
+            running.signal()
+            return try await body()
+        }
+        await running.wait()
+        return task
+    }
+
+    /// #872: Autoplay fills the one-song queue while the start settles, and adds again while
+    /// MusicKit takes the album's missing songs in. The fill-in waits in the same line as
+    /// Autoplay's adds: it goes in only once MusicKit took Autoplay's song in, and is placed then,
+    /// right after the pressed song; Autoplay's next song waits until the album was taken in and
+    /// goes behind it. No insert lands right next to another, so the song keeps playing (#613),
+    /// and the album plays before both Autoplay songs.
+    func testAnAutoplayAddDuringTheFillInNeitherLandsNextToItNorAheadOfTheAlbum() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        player.takesInAddsWhenTold = true
+        let starts = Starts(player: player)
+        let adds = AppleMusicQueueAdds(changes: player.changes(clock: ManualPlaybackClock()))
+        let started = try await Self.press(starts, try Self.album(20), at: 12, rows: "album")
+        XCTAssertEqual(player.entries.map(\.title), ["Track 13"], "what MusicKit held in #736's log")
+        let sentBefore = player.commands.count
+        let addsSent = { player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") } }
+
+        // Autoplay adds while the start settles; MusicKit hasn't taken its song in yet.
+        let autoplayA = await Self.running {
+            try await adds.add(waitingForIt: true) {
+                try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
+            }
+        }
+        let filledIn = AsyncSignal()
+        let fillIn = await Self.running {
+            await starts.fillIn(started) { insert in
+                try await adds.add(waitingForIt: false) {
+                    try await insert()
+                    filledIn.signal()
+                }
+            }
+        }
+        XCTAssertEqual(addsSent(), ["add 1 at the end"], "the album went in while Autoplay's song was being taken in")
+
+        player.takeInAdds()
+        await filledIn.wait()
+        try await autoplayA.value
+        XCTAssertEqual(addsSent(), ["add 1 at the end", "add 7 after current"])
+        XCTAssertEqual(player.entries.map(\.title), (13...20).map { "Track \($0)" } + ["Autoplay A"])
+
+        // Autoplay adds again while MusicKit takes the album in.
+        var queueWhenBWentIn: [String]?
+        let bWentIn = AsyncSignal()
+        let autoplayB = await Self.running {
+            try await adds.add(waitingForIt: true) {
+                queueWhenBWentIn = player.entries.map(\.title)
+                try await player.insertEntries([try Self.otherSong("Autoplay BB")], afterCurrent: false)
+                bWentIn.signal()
+            }
+        }
+        XCTAssertNil(queueWhenBWentIn, "went in while the album's songs were still being taken in")
+
+        player.takeInAdds()
+        let fill = try await fillIn.value
+        await bWentIn.wait()
+        XCTAssertEqual(queueWhenBWentIn, (13...20).map { "Track \($0)" } + ["Autoplay A"])
+        player.takeInAdds()
+        try await autoplayB.value
+
+        XCTAssertEqual(
+            player.entries.map(\.title), (13...20).map { "Track \($0)" } + ["Autoplay A", "Autoplay BB"],
+            "the album plays before both Autoplay songs")
+        XCTAssertEqual(addsSent(), ["add 1 at the end", "add 7 after current", "add 1 at the end"])
+        XCTAssertTrue(player.isPlaying, "no insert landed right next to another")
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
     /// #847: shuffle on, an album starts while three songs I added with Add to Queue haven't
     /// played. They go in right after the pressed song as one insert, in the order I added
     /// them, and the pressed song keeps playing. Sent one by one, back to back, the second
@@ -3080,6 +3160,40 @@ final class RefusingQueueStarter: AppleMusicQueueStarting {
     var stopsOnBackToBackInserts = false
     private var insertsNotTakenIn = 0
     private var lastPlayRefused = false
+    /// MusicKit on macOS 27 (#389): an added song keeps a stand-in id until MusicKit takes it in,
+    /// here only on ``takeInAdds()``. An insert sent while one waits stops the playing song (#613).
+    var takesInAddsWhenTold = false
+    /// The stand-in id of each added entry MusicKit hasn't taken in yet.
+    private var standIns: [String: String] = [:]
+    private var queueObservers: [UUID: @MainActor () -> Void] = [:]
+
+    /// MusicKit takes in every song added so far and announces the change.
+    func takeInAdds() {
+        standIns = [:]
+        for observer in queueObservers.values { observer() }
+    }
+
+    /// The queue as ``AppleMusicQueueAdds`` sees it.
+    func changes(clock: ManualPlaybackClock) -> AppleMusicQueueChanges {
+        AppleMusicQueueChanges(
+            entryIDs: { self.entries.map { self.standIns[$0.id] ?? "i.\($0.id)" } },
+            queueNumber: { 0 },
+            observe: { changed in
+                let key = UUID()
+                self.queueObservers[key] = changed
+                return AnyCancellable { [weak self] in
+                    MainActor.assumeIsolated { _ = self?.queueObservers.removeValue(forKey: key) }
+                }
+            },
+            clock: clock
+        )
+    }
+
+    private func added(_ entries: [MusicPlayer.Queue.Entry]) {
+        guard takesInAddsWhenTold else { return }
+        if !standIns.isEmpty { isPlaying = false }
+        for entry in entries { standIns[entry.id] = UUID().uuidString }
+    }
 
     func settle(until done: @escaping @MainActor () -> Bool) async {
         commands.append("settle")
@@ -3102,12 +3216,14 @@ final class RefusingQueueStarter: AppleMusicQueueStarting {
             ? currentEntry.flatMap { current in self.entries.firstIndex { $0.id == current.id } }.map { $0 + 1 } ?? 0
             : self.entries.count
         self.entries.insert(contentsOf: entries, at: index)
+        added(entries)
     }
 
     func insertEntries(_ entries: [MusicPlayer.Queue.Entry], after count: Int) {
         commands.append("add \(entries.count) after current and \(count) more")
         let currentIndex = currentEntry.flatMap { current in self.entries.firstIndex { $0.id == current.id } }
         self.entries.insert(contentsOf: entries, at: min((currentIndex ?? -1) + 1 + count, self.entries.count))
+        added(entries)
     }
 
     /// Holds every play and prepare until ``releasePlay()``, like MusicKit working on it, so a
