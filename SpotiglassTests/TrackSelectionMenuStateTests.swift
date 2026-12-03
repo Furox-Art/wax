@@ -212,6 +212,35 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         XCTAssertTrue(viewModel.savedTrackLookupsInFlight.isEmpty)
     }
 
+    /// The menu offers Add while the lookup for the rows on screen is still on its way (#784).
+    /// Pressing it saves them; when that older lookup comes back with "not liked", it doesn't
+    /// overwrite the save, or every menu after it would keep offering Add for liked songs.
+    func testALookupOnItsWayDoesNotOverwriteALikeMadeMeanwhile() async {
+        let asked = AsyncSignal()
+        let answer = AsyncSignal()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in
+                asked.signal()
+                await answer.wait()
+                return ids.map { _ in false }
+            })
+        let viewModel = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let rows = [makeRow(id: "t1", playable: true), makeRow(id: "t2", playable: true)]
+        let lookup = Task { await viewModel.loadSavedTrackStates(for: rows) }
+        await asked.wait()
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: rows, sourcePlaylistID: "p1"), .add)
+
+        await viewModel.favoriteRows(rows)
+        answer.signal()
+        await lookup.value
+
+        XCTAssertEqual(api.saveTracksCalls, [["t1", "t2"]])
+        XCTAssertEqual(viewModel.savedTrackStates, ["t1": true, "t2": true], "the older lookup overwrote the like")
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: rows, sourcePlaylistID: "p1"), .remove)
+        XCTAssertTrue(viewModel.savedTrackLookupsInFlight.isEmpty)
+    }
+
     /// The answers come in on their own time, for the rows on screen, at moments like a
     /// play/pause. Only a song menu reads them, when it opens, so they don't draw the browser
     /// again: published, each one drew the sidebar and the detail column (#689).
