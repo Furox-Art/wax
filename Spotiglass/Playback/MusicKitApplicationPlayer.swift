@@ -231,19 +231,16 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         }
         applyModesToNewQueue()
         if shuffleWanted, !carried.isEmpty {
-            // Each goes right after the current song, so inserting the last first keeps the
-            // order they were added in.
+            // All in one insert right after the current song, in the order they were added
+            // (#847).
             ownAdds.carried(carried.map(\.entry.title))
-            for item in carried.reversed() {
-                guard starts.holdsQueue(started) else { return }
-                PlaybackTrace.shared.command(
-                    "addToQueue", "after current (carried into a shuffled queue)", planned: carried.count
-                )
-                try await Self.mapped("player queue.insert after current (carried)") {
-                    try await self.player.queue.insert(item.entry, position: .afterCurrentEntry)
-                }
+            let stillHeld: Bool
+            do {
+                stillHeld = try await starts.insertCarried(carried.map(\.entry), into: started)
+            } catch {
+                throw Self.mappedError(error)
             }
-            guard starts.holdsQueue(started) else { return }
+            guard stillHeld else { return }
             let entries = player.queue.entries
             if let current = player.queue.currentEntry,
                 let currentIndex = entries.firstIndex(where: { $0.id == current.id })
@@ -936,14 +933,22 @@ protocol AppleMusicQueueStarting: AnyObject {
     func setQueue(_ entries: [MusicPlayer.Queue.Entry], startingAt entry: MusicPlayer.Queue.Entry?)
     func play() async throws
     func prepareToPlay() async throws
-    /// Adds `entries`, in their order, right after the current entry or after everything queued.
-    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool) async throws
+    /// Adds `entries`, in their order, right after the current entry or after everything queued,
+    /// in one insert. `why` names them in the logs.
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool, why: String) async throws
     /// Adds `entries`, in their order, after the current entry and the `count` entries behind it.
     func insertEntries(_ entries: [MusicPlayer.Queue.Entry], after count: Int)
     /// Waits until `done`, or until MusicKit has had long enough to fill a started queue in.
     func settle(until done: @escaping @MainActor () -> Bool) async
     func pause()
     func stop()
+}
+
+extension AppleMusicQueueStarting {
+    /// Adds songs a started queue was missing (#736).
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool) async throws {
+        try await insertEntries(entries, afterCurrent: afterCurrent, why: "the started queue was missing")
+    }
 }
 
 /// Starts a new queue at the pressed song, and gives back what was there when MusicKit refuses.
@@ -1051,6 +1056,17 @@ final class AppleMusicQueueStarts<Rows> {
     /// Whether the queue of `started` is still the player's.
     func holdsQueue(_ started: Started) -> Bool {
         started.queueSerial == queueSerial
+    }
+
+    /// Puts the songs added with Add to Queue that a shuffled start carries over right after the
+    /// song it started, in their order, once it plays. They go in as one insert: inserts sent
+    /// back to back stopped the playing song (#613, #847). `false` when another queue or a stop
+    /// replaced this one before or while they went in.
+    func insertCarried(_ entries: [MusicPlayer.Queue.Entry], into started: Started) async throws -> Bool {
+        guard holdsQueue(started) else { return false }
+        guard !entries.isEmpty else { return true }
+        try await player.insertEntries(entries, afterCurrent: true, why: "carried into a shuffled queue")
+        return holdsQueue(started)
     }
 
     /// The player plays what it holds (a resume, a skip, or a media key that went straight to
@@ -1549,13 +1565,14 @@ final class MusicKitQueueStarter: AppleMusicQueueStarting {
         { try await player.prepareToPlay() }
     }
 
-    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool) async throws {
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool, why: String) async throws {
         PlaybackTrace.shared.command(
             "addToQueue",
-            "\(entries.count) songs the started queue was missing, \(afterCurrent ? "after current" : "at the end")"
+            "\(entries.count) songs \(why), \(afterCurrent ? "after current" : "at the end")"
         )
         try await CallLog.run(
-            .musicKit, "player queue.insert \(afterCurrent ? "after current" : "at end") (missing songs)",
+            .musicKit,
+            "player queue.insert \(afterCurrent ? "after current" : "at end") (\(entries.count) songs \(why))",
             describe: MusicKitContentSource.describe
         ) { try await player.queue.insert(entries, position: afterCurrent ? .afterCurrentEntry : .tail) }
     }

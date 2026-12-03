@@ -1105,8 +1105,8 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         let started = try await starts.start(
             album, at: 12, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
         let carried = [try Self.otherSong("Mine A"), try Self.otherSong("Mine BB")]
-        // As the player inserts carried songs: each right after the current one, the last first.
-        for song in carried.reversed() { try await player.insertEntries([song], afterCurrent: true) }
+        let held = try await starts.insertCarried(carried, into: started)
+        XCTAssertTrue(held)
         try await player.insertEntries([try Self.otherSong("Autoplay CCC")], afterCurrent: false)
         let sentBefore = player.commands.count
         let fill = await starts.fillIn(started) { ["Mine A", "Mine BB"] }
@@ -1117,6 +1117,48 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(
             player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 after current and 2 more"])
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
+    /// #847: shuffle on, an album starts while three songs I added with Add to Queue haven't
+    /// played. They go in right after the pressed song as one insert, in the order I added
+    /// them, and the pressed song keeps playing. Sent one by one, back to back, the second
+    /// insert stopped it (#613).
+    func testSongsCarriedIntoAShuffledQueueGoInAsOneInsertAndTheSongKeepsPlaying() async throws {
+        let player = RefusingQueueStarter()
+        player.stopsOnBackToBackInserts = true
+        let starts = Starts(player: player)
+        let album = try Self.album(10)
+
+        let started = try await starts.start(
+            album, at: 3, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
+        XCTAssertTrue(player.isPlaying)
+        let carried = [try Self.otherSong("Mine A"), try Self.otherSong("Mine BB"), try Self.otherSong("Mine CCC")]
+        let sentBefore = player.commands.count
+
+        let held = try await starts.insertCarried(carried, into: started)
+        XCTAssertTrue(held)
+
+        XCTAssertEqual(player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 3 after current"])
+        XCTAssertEqual(player.currentEntry?.title, "Track 4")
+        XCTAssertTrue(player.isPlaying, "the started song keeps playing")
+        let current = try XCTUnwrap(player.entries.firstIndex { $0.title == "Track 4" })
+        XCTAssertEqual(player.entries[(current + 1)...(current + 3)].map(\.title), ["Mine A", "Mine BB", "Mine CCC"])
+    }
+
+    /// #847: a newer play or a stop replaced the shuffled queue before its carried songs went in:
+    /// they stay out of the queue that replaced it.
+    func testCarriedSongsStayOutOfAQueueThatReplacedTheirs() async throws {
+        let player = RefusingQueueStarter()
+        let starts = Starts(player: player)
+
+        let started = try await starts.start(
+            try Self.album(5), at: 0, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
+        starts.stop()
+        let sentBefore = player.commands.count
+
+        let held = try await starts.insertCarried([try Self.otherSong("Mine A")], into: started)
+        XCTAssertFalse(held)
+        XCTAssertTrue(player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }.isEmpty)
     }
 
     /// #743: a song I add with Add to Queue while the start still waits for MusicKit goes right
@@ -3025,18 +3067,27 @@ final class RefusingQueueStarter: AppleMusicQueueStarting {
     private var filledInLater: [MusicPlayer.Queue.Entry]?
     /// Every add fails.
     var refusesAdds = false
+    /// MusicKit on #613: an insert sent right behind another, before it took that one in (a
+    /// settle), stops the playing song.
+    var stopsOnBackToBackInserts = false
+    private var insertsNotTakenIn = 0
     private var lastPlayRefused = false
 
     func settle(until done: @escaping @MainActor () -> Bool) async {
         commands.append("settle")
+        insertsNotTakenIn = 0
         if let filledInLater {
             entries = filledInLater
             self.filledInLater = nil
         }
     }
 
-    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool) async throws {
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool, why: String) async throws {
         commands.append("add \(entries.count) \(afterCurrent ? "after current" : "at the end")")
+        // MusicKit on #613: an insert sent before it has taken in the one before stops the
+        // playing song.
+        if stopsOnBackToBackInserts, insertsNotTakenIn > 0 { isPlaying = false }
+        insertsNotTakenIn += 1
         if refusesAdds { throw NSError(domain: "MPMusicPlayerControllerErrorDomain", code: 1) }
         let index =
             afterCurrent
