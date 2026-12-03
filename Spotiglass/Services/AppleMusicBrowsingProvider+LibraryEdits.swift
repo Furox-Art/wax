@@ -66,7 +66,7 @@ extension AppleMusicBrowsingProvider {
     /// playlist's row, #596): the last read's are used, and with none nothing is created.
     private func playlistIDs(named name: String) async throws -> Set<String> {
         do {
-            let existing = try await libraryPlaylists(limit: 100)
+            let existing = try await currentAccountsPlaylists()
             return Set(existing.filter { AppleMusicLibraryEditor.isSamePlaylistName($0.nameAsSent, name) }.map(\.id))
         } catch {
             guard let listed = editor.pending.lastListedPlaylistIDs(named: name) else {
@@ -82,6 +82,20 @@ extension AppleMusicBrowsingProvider {
             )
             return listed
         }
+    }
+
+    /// The library's playlists from a read that began after the last account ended. A read that
+    /// was running when Music signed out or switched Apple Accounts may list the old account's,
+    /// whose namesakes would let one in the new library end the new playlist's row (#896): such a
+    /// read is done again once, and a second one cut short the same way counts as a failed read.
+    private func currentAccountsPlaylists() async throws -> [MusicPlaylistSummary] {
+        for _ in 0..<2 {
+            let mark = editor.pending.playlistsReadMark
+            let playlists = try await libraryPlaylists(limit: 100)
+            if editor.pending.playlistsReadMark == mark { return playlists }
+            SpotiglassLog.info(.browsing, "The Apple Music account changed during a playlists read before a create")
+        }
+        throw AppleMusicLibraryEditError.requestFailed
     }
 
     func knownSavedTrackStatus(id: String) -> Bool? {

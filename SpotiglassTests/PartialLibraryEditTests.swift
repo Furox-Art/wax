@@ -578,6 +578,40 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(listed.map(\.id), ["p.new"], "the new Mix stays until the new library lists it")
     }
 
+    /// I create a "Mix" and Music switches to another Apple Account while the create reads my
+    /// playlists for namesakes. The old account had a "Mix", the new one has its own: the new
+    /// account's "Mix" must not count as the new playlist arriving (#896).
+    func testACreateWhoseNameCheckRunsAcrossASignOutReadsTheNewAccountsPlaylists() async throws {
+        let (editor, _, cloud) = appleMusicEditor()
+        cloud.createdPlaylistID = "p.new"
+        let source = EditTestContentSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "-1", name: "Mix")]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let gate = LibraryEditsGate()
+        let started = LibraryEditsGate()
+        source.libraryPlaylistsGate = gate
+        source.onLibraryPlaylists = { started.open() }
+        let creating = Task {
+            try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+        }
+        await started.wait()
+        source.libraryPlaylistsGate = nil
+        source.onLibraryPlaylists = nil
+
+        let authorization = AccountMusicAuthorization()
+        authorization.signedIn = false
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        XCTAssertEqual(session.state, .signedOut)
+        source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Mix")]
+        gate.open()
+        _ = try await creating.value
+
+        let listed = try await provider.libraryPlaylists(limit: 100)
+        XCTAssertEqual(
+            listed.map(\.id), ["p.new", "-2"], "the new Mix stays until the new library lists a second one")
+    }
+
     /// Wax showed Spotify while Music switched to another Apple Account, so no account change
     /// reached Apple Music's window. Following changes again forgets the playlists read before.
     func testFollowingAccountChangesAgainForgetsTheEarlierRead() async throws {
