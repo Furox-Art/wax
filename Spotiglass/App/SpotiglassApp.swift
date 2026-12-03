@@ -98,6 +98,9 @@ struct SpotiglassApp: App {
         _authViewModel = StateObject(wrappedValue: authVM)
         let services = MusicServiceStore.live()
         services.followSpotifySignIn(authVM.$state)
+        // A reconnect tells the same account by the user ID the pins were bound to, which still
+        // works when the old token has run out (#861).
+        authVM.knownSpotifyAccountID = { [weak services] in services?.lastPinnedUserID[.spotify] }
         _serviceStore = StateObject(wrappedValue: services)
 
         let equalizer = AudioEqualizerEngine()
