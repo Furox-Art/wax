@@ -111,6 +111,19 @@ extension PlaylistBrowserViewModel {
         savedTrackStates[id] ?? api.knownSavedTrackStatus(id: id)
     }
 
+    /// What a song menu's Liked Songs item does for `rows` (#784): from the answers already in,
+    /// without waiting for the ones still on their way (see
+    /// ``PlaylistBrowserView/trackSelectionLikedState(for:savedState:)``).
+    func likedSongsMenuState(for rows: [TrackRowViewModel], sourcePlaylistID: String?) -> TrackSelectionLikedState {
+        let rows = likedSongsMutationRows(for: rows)
+        if sourcePlaylistID == SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID {
+            // Every catalog track displayed by Liked Songs is saved already;
+            // do not turn a locally-known fact into a `/contains` request.
+            return PlaylistBrowserView.trackSelectionLikedState(for: rows, savedState: { _ in true })
+        }
+        return PlaylistBrowserView.trackSelectionLikedState(for: rows, savedState: { savedTrackState(for: $0) })
+    }
+
     /// A provider can know one song under several IDs (Apple Music: a playlist row's persistent
     /// ID, search's catalog ID). After a like or unlike, a cached answer the provider now answers
     /// differently is for another ID of the same song, so it goes and the row reads the

@@ -59,16 +59,35 @@ extension PlaylistBrowserView {
         return items.allSatisfy { isPinned($0.id) } ? .unpin : .pin
     }
 
-    /// Unsave only when every catalog track in the selection is already saved.
+    /// Unsave only when every catalog track in the selection is known to be saved.
     /// A mixed selection offers Add, so one command cannot both save and unsave
     /// tracks in a single press.
+    ///
+    /// `savedState` is `nil` for a song whose answer hasn't come in yet. The rows looked up ahead
+    /// are the ones on screen, so a selection reaching past the screen (shift-click far down,
+    /// ⌘A) has songs nobody asked about yet when the menu opens, and waiting for all of them
+    /// greyed the item out the first time (#784). One known unsaved song already makes it Add.
+    /// Otherwise a selection of several still offers Add: songs already in Liked Songs stay
+    /// there, the way a mixed selection's Add saves them again. Only a single song whose answer
+    /// is on its way stays unavailable, since Add could be the wrong item for it.
     static func trackSelectionLikedState(
         for rows: [TrackRowViewModel],
-        isSaved: (String) -> Bool
+        savedState: (String) -> Bool?
     ) -> TrackSelectionLikedState {
+        var seen: Set<String> = []
         let ids = rows.compactMap { LibraryEditableTrackURI.trackID($0.playableURI) }
+            .filter { seen.insert($0).inserted }
         guard !ids.isEmpty else { return .unavailable }
-        return ids.allSatisfy(isSaved) ? .remove : .add
+        var allKnown = true
+        for id in ids {
+            switch savedState(id) {
+            case false: return .add
+            case nil: allKnown = false
+            case true: continue
+            }
+        }
+        if allKnown { return .remove }
+        return ids.count > 1 ? .add : .unavailable
     }
 
     func syncLibraryRowOrder() {
