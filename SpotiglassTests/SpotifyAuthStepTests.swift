@@ -1267,6 +1267,38 @@ extension SpotifyAuthStepTests {
         assertStillPlaying(hosts, "after reconnecting with an out-of-date known account")
     }
 
+    /// With every window closed, Settings › Reconnect goes to another account and then back to the
+    /// first: the second reconnect is a switch too. The account the pins were bound to is forgotten
+    /// with the first switch even though no window is open to do it (#861).
+    @MainActor
+    func testReconnectingBackToTheFirstAccountWithoutAWindowStillSwitches() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("first-account-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("second-account", refreshToken: "second-account-token")))
+        http.enqueue(.json(Self.grantJSON("first-account", refreshToken: "first-account-token-2")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { token in token == "second-account" ? "second-user" : "first-user" }
+        )
+        let services = MusicServiceStore(
+            storage: InMemoryMusicServiceSelectionStorage(services: [.spotify], active: .spotify)
+        )
+        services.followSpotifySignIn(viewModel.$state)
+        services.followSpotifyAccountSwitches(viewModel.$spotifyAccountSwitches)
+        services.lastPinnedUserID[.spotify] = "first-user"
+        viewModel.knownSpotifyAccountID = { services.lastPinnedUserID[.spotify] }
+
+        await viewModel.signIn()
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 1)
+        XCTAssertNil(services.lastPinnedUserID[.spotify], "the first account's ID is out of date")
+
+        await viewModel.signIn()
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 2, "back to the first account is a switch too")
+        XCTAssertEqual(cleaner.callCount, 2)
+    }
+
     /// Another account (or one that can't be told apart) switches the player over, and only once
     /// its sign-in is saved: during the browser step and the account check the song still plays.
     /// The switch is announced with the new token in place: the library made afresh for it loads

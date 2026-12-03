@@ -552,6 +552,35 @@ final class MusicServiceStoreTests: XCTestCase {
         XCTAssertEqual(store.active, .appleMusic)
     }
 
+    /// The Spotify account the pins were bound to is forgotten when Spotify is signed out or a
+    /// reconnect switches accounts, without a window having to notice (#861).
+    func testTheKnownSpotifyAccountIsForgottenOnSignOutAndOnASwitch() {
+        let session = AuthenticatedSession(
+            accessToken: "a", tokenType: "Bearer", scope: "", expiresAt: .distantFuture
+        )
+        let states = CurrentValueSubject<AppConnectionState, Never>(.signedIn(session))
+        let switches = CurrentValueSubject<Int, Never>(0)
+        let store = MusicServiceStore(
+            storage: InMemoryMusicServiceSelectionStorage(services: [.spotify], active: .spotify)
+        )
+        store.followSpotifySignIn(states)
+        store.followSpotifyAccountSwitches(switches)
+
+        store.lastPinnedUserID[.spotify] = "first-user"
+        states.send(.reconnecting(session))
+        states.send(.signedIn(session))
+        XCTAssertEqual(store.lastPinnedUserID[.spotify], "first-user", "a same-account reconnect keeps it")
+
+        switches.send(1)
+        XCTAssertNil(store.lastPinnedUserID[.spotify])
+
+        store.lastPinnedUserID[.spotify] = "second-user"
+        store.lastPinnedUserID[.appleMusic] = "library"
+        states.send(.signedOut)
+        XCTAssertNil(store.lastPinnedUserID[.spotify])
+        XCTAssertEqual(store.lastPinnedUserID[.appleMusic], "library", "Apple Music's stays")
+    }
+
     /// Signing out again doesn't add anything back, and a failed or cancelled sign-in adds nothing.
     func testOnlyASuccessfulSpotifySignInAddsSpotify() {
         let states = PassthroughSubject<AppConnectionState, Never>()
