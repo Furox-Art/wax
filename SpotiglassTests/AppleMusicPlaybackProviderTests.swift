@@ -1043,6 +1043,29 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
+    /// #743, shuffle off: a song I add while the start runs sits right after the pressed song,
+    /// and Autoplay appends one behind it during the wait. The album goes between the two, so
+    /// my song still plays next and Autoplay's waits until the album is done.
+    func testASongAddedWhileTheStartRunsStaysAheadOfTheMissingSongsWithAutoplayBehindIt() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+
+        let started = try await Self.press(starts, try Self.album(20), at: 12, rows: "album")
+        try await player.insertEntries([try Self.otherSong("Added")], afterCurrent: true)
+        try await player.insertEntries([try Self.otherSong("Autoplay CCC")], afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started) { ["Added"] }
+
+        XCTAssertEqual(
+            player.entries.map(\.title),
+            ["Track 13", "Added"] + (14...20).map { "Track \($0)" } + ["Autoplay CCC"])
+        XCTAssertEqual(
+            player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 after current and 1 more"])
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
     /// A player that holds some of the asked-for songs with another song behind them, or holds
     /// them out of order, is left alone: MusicKit's insert can only put the rest at the end or
     /// right after the current song, and either would play them out of order.
