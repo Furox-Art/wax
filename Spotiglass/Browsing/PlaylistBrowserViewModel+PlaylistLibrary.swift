@@ -186,6 +186,58 @@ extension PlaylistBrowserViewModel {
         }
     }
 
+    /// Coming back to Wax, or an account change: Sync Library may have been turned on or off in
+    /// Music meanwhile.
+    func readAgainIfSyncLibraryChanged() async {
+        await readAgainIfSyncLibraryWasOff()
+        await readAgainIfSyncLibraryTurnedOff()
+    }
+
+    /// Looks at a library that is still listed after Sync Library was turned off. Music took it
+    /// off this Mac at once when idle, but while it was busy syncing it stayed listed for several
+    /// seconds (#882). A minute of looks; after that, what is read stays: the Mac's own music.
+    static let maxLibraryDepartureLooks = 12
+
+    /// The user turned Sync Library off in Music while Wax showed the library. Music takes the
+    /// library off this Mac, and the sidebar kept the playlists that were gone (#882). When Sync
+    /// Library went from on to off, the parts on screen are read again, and again a few times
+    /// while Music still lists them; an empty read then says Sync Library is off (#661). Only on
+    /// that change: a library that stays off isn't read on every switch back, and an unknown
+    /// answer changes nothing.
+    private func readAgainIfSyncLibraryTurnedOff() async {
+        let generation = libraryArrivalGeneration
+        guard let on = await api.syncsLibraryToThisMac(), generation == libraryArrivalGeneration else { return }
+        let wasOn = syncLibraryLastSeenOn != false
+        syncLibraryLastSeenOn = on
+        guard !on, wasOn else { return }
+        libraryDepartureTask?.cancel()
+        libraryDepartureTask = nil
+        await lookAtDepartingLibrary(looksLeft: Self.maxLibraryDepartureLooks)
+    }
+
+    private func lookAtDepartingLibrary(looksLeft: Int) async {
+        let generation = libraryArrivalGeneration
+        let session = detailSession
+        if playlistState.currentValue != nil {
+            await refreshPlaylists(trigger: .automatic)
+        }
+        if session == detailSession, showsLikedSongs, detailState.currentValue != nil {
+            await refreshSelectedPlaylist()
+        }
+        let stillListed = playlistState.currentValue != nil || (showsLikedSongs && detailState.currentValue != nil)
+        // Turned back on meanwhile: the library is here to stay, nothing more to look at.
+        guard generation == libraryArrivalGeneration, syncLibraryLastSeenOn == false, stillListed, looksLeft > 1
+        else { return }
+        let clock = libraryArrivalClock
+        libraryDepartureTask = Task { [weak self] in
+            // try?: the wait only fails when cancelled (sign-out), which is checked right below.
+            try? await clock.sleep(until: clock.now.advanced(by: Self.libraryArrivalInterval), tolerance: nil)
+            guard let self, !Task.isCancelled, generation == self.libraryArrivalGeneration else { return }
+            self.libraryDepartureTask = nil
+            await self.lookAtDepartingLibrary(looksLeft: looksLeft - 1)
+        }
+    }
+
     /// Reads the parts still arriving again after a short wait. Each read fills in what arrived
     /// since; a read that still finds the part missing calls this again. Only what is waiting is
     /// read: a list already on screen is not replaced by a spinner every few seconds.
