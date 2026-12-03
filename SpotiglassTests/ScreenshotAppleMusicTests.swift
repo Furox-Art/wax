@@ -263,7 +263,11 @@ final class ScreenshotAppleMusicTests: XCTestCase {
     /// The stand-in tells the app when the song on now has played to its end, as MusicKit's
     /// player does, so the bar moves on without waiting for its next read.
     func testTheEndOfASongIsAnnounced() async throws {
-        let player = ScreenshotAppleMusicPlayer()
+        // Only the wait for a song that is at its end returns; the one for a song with minutes
+        // left holds until a seek replaces it.
+        let player = ScreenshotAppleMusicPlayer(sleep: { wait in
+            if wait > .seconds(1) { try await Task.sleep(for: .seconds(3600)) }
+        })
         let announced = expectation(description: "the song's end is announced")
         announced.assertForOverFulfill = false
         player.onPlayerChange = { announced.fulfill() }

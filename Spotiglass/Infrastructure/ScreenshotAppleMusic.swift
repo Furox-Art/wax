@@ -184,11 +184,16 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     /// Tells the app when the song on now has played to its end, as MusicKit's player does.
     private var songEnd: Task<Void, Never>?
 
-    /// The wall clock the position follows (a test steps it).
+    /// The wall clock the position follows, and the wait until a song's end (a test steps them).
     private let now: () -> Date
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    init(now: @escaping () -> Date = Date.init) {
+    init(
+        now: @escaping () -> Date = Date.init,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.now = now
+        self.sleep = sleep
         positionAnchor = now()
     }
 
@@ -332,9 +337,10 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
         songEnd?.cancel()
         guard playing, queue.indices.contains(index) else { return }
         let left = Double(Self.track(queue[index]).durationMilliseconds) / 1000 - position()
+        let sleep = sleep
         songEnd = Task { [weak self] in
             // try?: a cancelled wait is a pause, seek or skip that scheduled a new one.
-            try? await Task.sleep(for: .seconds(max(left, 0) + 0.05))
+            try? await sleep(.seconds(max(left, 0) + 0.05))
             guard !Task.isCancelled else { return }
             self?.onPlayerChange?()
         }

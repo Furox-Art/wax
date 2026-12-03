@@ -130,10 +130,10 @@ GitHub's macOS runners are 2-4 times slower than a Mac: play/pause takes about 8
 200-290 ms, so the 50 ms line can't be checked on them. Instead every interaction has its median
 on that runner under `ci` in the baseline file, and the job fails when its median gets more than
 twice that, when its checked time is over four times that (a few tries got far slower), when more
-than one try never shows, or when it is new and has no time there yet. A `ci` time of `null`
-means the step has no time there yet and isn't held to one: the job reports it and asks for its
-median once it shows. That catches a change like
-#645 (play/pause going from 50 to 610 ms with a long playlist open). Whether something is within 50 ms is what the run on a Mac says, and a PR
+than one try never shows, or when it is new and has no time there yet. That catches a change like
+#645 (play/pause going from 50 to 610 ms with a long playlist open). A `ci` time of `null` means
+the step has no time there yet and isn't held to one: the job reports it and asks for its median
+once it shows. Whether something is within 50 ms is what the run on a Mac says, and a PR
 that touches an interaction puts that run's times in its description.
 
 When a change makes an interaction faster, set its `ci` time from the job's uploaded report, so it
