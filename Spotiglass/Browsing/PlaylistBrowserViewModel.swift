@@ -199,6 +199,9 @@ final class PlaylistBrowserViewModel: ObservableObject {
     /// Bumped when the account is forgotten, so a look that was already reading stops there and
     /// sets up no further looks for the account that left.
     var libraryArrivalGeneration = 0
+    /// Bumped each time Sync Library may have changed (an account change, coming back to Wax), so
+    /// an empty read that asked about it before the change asks again (#866).
+    var syncLibraryChanges = 0
     var lastTracksRevalidationByID: [String: (snapshotID: String, at: Date)] = [:]
     var inFlightPlaylistListRefreshTask: Task<([MusicPlaylistSummary], MusicUserProfile?), Error>?
     /// The toast for a profile that didn't load was shown and the profile hasn't loaded since, so
