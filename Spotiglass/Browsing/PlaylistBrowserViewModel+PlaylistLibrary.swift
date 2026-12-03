@@ -203,13 +203,15 @@ extension PlaylistBrowserViewModel {
     /// Library went from on to off, the parts on screen are read again, and again a few times
     /// while Music still lists them; an empty read then says Sync Library is off (#661). Only on
     /// that change: a library that stays off isn't read on every switch back, and an unknown
-    /// answer changes nothing.
+    /// answer changes nothing. The first answer after launch or a sign-in is only noted: what is
+    /// on screen was read with it, and a Mac that keeps music of its own with Sync Library off
+    /// isn't read for a minute on the first switch back.
     private func readAgainIfSyncLibraryTurnedOff() async {
         let generation = libraryArrivalGeneration
         guard let on = await api.syncsLibraryToThisMac(), generation == libraryArrivalGeneration else { return }
-        let wasOn = syncLibraryLastSeenOn != false
+        let wasOn = syncLibraryLastSeenOn
         syncLibraryLastSeenOn = on
-        guard !on, wasOn else { return }
+        guard !on, wasOn == true else { return }
         libraryDepartureTask?.cancel()
         libraryDepartureTask = nil
         await lookAtDepartingLibrary(looksLeft: Self.maxLibraryDepartureLooks)

@@ -2984,6 +2984,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         let clock = ManualPlaybackClock()
         let viewModel = browser(source, clock: clock)
         await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
         await viewModel.selectSidebar(.likedSongs)
         await waitUntil("Liked Songs shows the songs", changes: viewModel.$detailState) {
             PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 2
@@ -3012,6 +3014,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         let clock = ManualPlaybackClock()
         let viewModel = browser(source, clock: clock)
         await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
 
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
@@ -3033,6 +3037,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         let clock = ManualPlaybackClock()
         let viewModel = browser(source, clock: clock)
         await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
 
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
@@ -3051,6 +3057,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
         let viewModel = browser(source, clock: ManualPlaybackClock())
         await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
 
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
@@ -3059,6 +3067,23 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
 
         await viewModel.readAgainIfSyncLibraryChanged()
         XCTAssertEqual(source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count, reads)
+    }
+
+    /// Wax opened with Sync Library already off and the Mac has playlists of its own: the first
+    /// switch back only notes it, it doesn't read the playlists again for a minute.
+    @MainActor
+    func testOpeningWithSyncLibraryOffDoesNotLookAtTheLocalLibrary() async throws {
+        let source = MockAppleMusicSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        source.syncsLibrary = false
+        let viewModel = browser(source, clock: ManualPlaybackClock())
+        await viewModel.refreshPlaylists()
+        let reads = source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count
+
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count, reads)
+        XCTAssertNil(viewModel.libraryDepartureTask)
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
     }
 
     /// Sync Library can't be read on coming back: that says nothing, so the library on screen
