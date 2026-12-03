@@ -101,6 +101,23 @@ final class QueueRemovalTests: XCTestCase {
         XCTAssertNil(h.queue.lastRemoval, "nothing left to undo")
     }
 
+    /// An undo that stops partway (#851): Apple Music puts the songs back one at a time, and the
+    /// first is back when the second fails. The listener asked for all of them again, so
+    /// Autoplay no longer keeps any of them out.
+    func testAnUndoThatStopsPartwayStillLetsAutoplayHaveTheSongsAgain() async throws {
+        let h = try await playing(songs)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [songs[2], songs[5]]))
+        let receipt = try XCTUnwrap(receiptResult)
+        XCTAssertFalse(h.queue.autoplay.removedKeys.isEmpty, "Autoplay keeps the removed songs out")
+        h.player.restoreFailsAfter = 1
+
+        await h.queue.undoRemoval(receipt)
+
+        XCTAssertTrue(h.player.upcomingURIs.contains(songs[2]), "the first song is back")
+        XCTAssertFalse(h.player.upcomingURIs.contains(songs[5]))
+        XCTAssertEqual(h.queue.autoplay.removedKeys, [], "Autoplay still keeps songs out the listener asked for again")
+    }
+
     /// Undo pressed twice for the same removal (#608): the second has nothing to put back. That
     /// failure is logged once, and the panel reads the queue again instead of guessing.
     func testASecondUndoOfTheSameRemovalIsLoggedAndTheQueueReadAgain() async throws {

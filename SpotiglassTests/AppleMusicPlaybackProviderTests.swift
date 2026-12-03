@@ -2959,6 +2959,10 @@ final class ScriptedAppleMusicPlayer: AppleMusicPlayerControlling {
         return receipt
     }
 
+    /// Undo puts this many songs back, then fails the way the live player does once nothing
+    /// plays any more. Nil: every song goes back.
+    var restoreFailsAfter: Int?
+
     func restoreUpcoming(_ receipt: QueueRemovalReceipt, isCurrent: @escaping @MainActor () -> Bool) async throws {
         guard let entry = removed.removeValue(forKey: receipt.id), queue.indices.contains(index) else {
             throw MusicPlaybackError(service: .appleMusic, reason: .notFound)
@@ -2967,6 +2971,10 @@ final class ScriptedAppleMusicPlayer: AppleMusicPlayerControlling {
         var indices: [Int] = []
         // One song at a time, like the live player (#851).
         for (offset, (position, uri)) in zip(receipt.positions, entry.uris).enumerated() {
+            if let restoreFailsAfter, offset >= restoreFailsAfter {
+                throw MusicPlaybackError(
+                    service: .appleMusic, reason: .notFound, detail: "Nothing plays to put the songs back after")
+            }
             let absolute = min(index + 1 + position, queue.count)
             book.restore(entry.book.song(offset), at: [absolute], entryCount: queue.count)
             queue.insert(uri, at: absolute)

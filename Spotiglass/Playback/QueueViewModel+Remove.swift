@@ -48,9 +48,11 @@ extension QueueViewModel {
         PlaybackTrace.shared.request(
             "put \(receipt.count) removed songs back in the queue", file: file, line: line, planned: receipt.count)
         if lastRemoval?.id == receipt.id { lastRemoval = nil }
+        // The listener wants these songs again, also when the undo stopped partway with some of
+        // them back (#851): Autoplay no longer keeps them out.
+        defer { autoplay.listenerRestored(receipt.tracks) }
         do {
             try await editing.restoreToQueue(receipt)
-            autoplay.listenerRestored(receipt.tracks)
             lastError = nil
         } catch is CancellationError {
             // The session ended meanwhile: there is no queue to put them back into.
