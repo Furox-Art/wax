@@ -572,6 +572,16 @@ final class QueueAutoplay: ObservableObject {
         kick()
     }
 
+    /// The listener queued a song in the app. A copy of the song playing counts as ahead at
+    /// once: the queue is read again only when another song starts, and the copy before it
+    /// starting must leave this one ahead (#777). Adds from other apps are #930.
+    func listenerQueued(uri: String) {
+        guard !currentKeys.isDisjoint(with: QueueAutoplayIdentity.keys(uri: uri, title: "", artists: [])) else {
+            return
+        }
+        copiesOfCurrentAhead += 1
+    }
+
     /// The listener took these songs out of the queue.
     func listenerRemoved(_ tracks: [MusicTrack]) {
         for track in tracks { removedKeys.formUnion(QueueAutoplayIdentity.keys(track)) }

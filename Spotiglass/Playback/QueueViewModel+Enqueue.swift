@@ -144,6 +144,7 @@ extension QueueViewModel {
         defer { inFlightEnqueueKeys.remove(key) }
         do {
             try await provider.enqueue(uri: uri, deviceID: deviceID)
+            autoplay.listenerQueued(uri: uri)
             lastError = nil
             enqueueSuccessCooldownUntil[key] = clock.now.advanced(by: enqueueSuccessCooldown)
             enqueueUnknownOutcomeUntil.removeValue(forKey: key)

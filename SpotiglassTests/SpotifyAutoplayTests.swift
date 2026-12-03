@@ -174,6 +174,28 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
     }
 
+    /// I queue the album's last song again while my first repeat of it plays. Autoplay heard the
+    /// add, so when the album's copy is all that's left after my second repeat starts, it still
+    /// counts as ahead and nothing goes in before it.
+    func testACopyIQueueWhileAnEarlierCopyPlaysCountsAsAhead() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.next()
+        try await h.queueByHand(last)
+        try await h.next()
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead after my second repeat starts")
+
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
+    }
+
     /// Spotify's player may not report anything while a song just plays. The copy I queued
     /// starting a song's length after the last report is still the song starting again, so a
     /// song goes in after my repeat.
@@ -386,6 +408,14 @@ final class SpotifyAutoplayTests: XCTestCase {
         let clock: TestClock
         /// The real session Autoplay follows: it hears only what the session publishes (#777).
         let session: PlaybackSessionViewModel
+        /// The app's queue, which tells Autoplay what I add.
+        let queuePanel: QueueViewModel
+
+        /// I add a song to the queue in the app; Spotify puts it after my other queued songs.
+        func queueByHand(_ track: MusicTrack) async throws {
+            await queuePanel.addToQueue(uri: track.uri)
+            queue.queueByHand([track])
+        }
 
         /// Spotify's player reports the song playing, at `position` milliseconds into it, as the
         /// Web Playback SDK does, through the session.
@@ -428,7 +458,11 @@ final class SpotifyAutoplayTests: XCTestCase {
         session.handle(.ready(deviceID: "device-1"))
         autoplay.follow(session, provider: provider)
         autoplay.player = queue
-        return Harness(queue: queue, autoplay: autoplay, clock: clock, session: session)
+        // No cooldown between adds of the same song: in the tests my second copy follows the first
+        // within milliseconds, not a song later.
+        let queuePanel = QueueViewModel(
+            provider: provider, playbackSession: session, enqueueSuccessCooldown: .zero, autoplay: autoplay)
+        return Harness(queue: queue, autoplay: autoplay, clock: clock, session: session, queuePanel: queuePanel)
     }
 
     static func summary(_ id: String, snapshot: String) -> MusicPlaylistSummary {
