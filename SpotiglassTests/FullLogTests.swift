@@ -67,7 +67,7 @@ final class FullLogTests: XCTestCase {
         FailingURLProtocol.outcome = .status(503)
 
         let (_, response) = try await client.data(
-            for: URLRequest(url: URL(string: "https://lrclib.net/api/get?m=\(marker)")!))
+            for: URLRequest(url: URL(string: "https://lyrics.example/api/get?m=\(marker)")!))
 
         XCTAssertEqual(response.statusCode, 503)
         let lines = try SpotiglassLogReader.lines(containing: marker)
@@ -81,7 +81,7 @@ final class FullLogTests: XCTestCase {
         FailingURLProtocol.outcome = .status(404)
 
         let (_, response) = try await CallLog.http(
-            URLRequest(url: URL(string: "https://lrclib.net/api/get-cached?m=\(marker)")!),
+            URLRequest(url: URL(string: "https://lyrics.example/api/get-cached?m=\(marker)")!),
             session: FailingURLProtocol.session(),
             expected: [404]
         )

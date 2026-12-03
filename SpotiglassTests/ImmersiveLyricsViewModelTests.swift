@@ -850,6 +850,84 @@ final class ImmersiveLyricsViewModelTests: XCTestCase {
         await vm.load(track: track)
         XCTAssertEqual(failedMessage(vm), SpotiglassL10n.string("lyrics.error.http"))
     }
+
+    // MARK: - No requests to LRCLIB from the tests, none twice from the app (#747)
+
+    /// Pausing and resuming a song runs the prefetch again. A song LRCLIB has no lyrics for
+    /// was asked again on every resume; it now waits like after a failed load.
+    func testResumingASongWithoutLyricsDoesNotAskLRCLIBAgain() async {
+        var fetchCount = 0
+        let vm = ImmersiveLyricsViewModel { _ in
+            fetchCount += 1
+            throw LrcLibClient.Failure.noLyrics
+        }
+        let track = sampleTrack(spotifyID: "resumeNoLyrics")
+
+        await vm.preload(track: track)  // plays
+        await vm.preload(track: track)  // paused and resumed
+        await vm.preload(track: track)  // and again
+        XCTAssertEqual(fetchCount, 1, "Every resume asked LRCLIB for lyrics it had already said it doesn't have.")
+
+        await vm.load(track: track)
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertEqual(failedMessage(vm), LrcLibClient.Failure.noLyrics.userFacingMessage)
+    }
+
+    /// A rate limit LRCLIB sent to a prefetch is honoured by the next resume too.
+    func testResumingAfterARateLimitedPrefetchWaitsItOut() async {
+        var fetchCount = 0
+        let vm = ImmersiveLyricsViewModel { _ in
+            fetchCount += 1
+            throw LrcLibClient.Failure.rateLimited(retryAfter: 1)
+        }
+        let track = sampleTrack(spotifyID: "resumeRateLimited")
+
+        await vm.preload(track: track)
+        await vm.preload(track: track)
+        XCTAssertEqual(fetchCount, 1)
+    }
+
+    /// The browser window the view tests host makes its lyrics model with `init()`, and
+    /// `PlayPauseRenderScopeTests` play songs in it: that prefetch went to the real LRCLIB.
+    func testTheTestHostsOwnLyricsModelSendsNoRequestToLRCLIB() async {
+        LRCLIBRequestRecorder.reset()
+        XCTAssertTrue(URLProtocol.registerClass(LRCLIBRequestRecorder.self))
+        defer { URLProtocol.unregisterClass(LRCLIBRequestRecorder.self) }
+
+        let vm = ImmersiveLyricsViewModel()
+        let track = sampleTrack(spotifyID: "testHostPrefetch")
+        await vm.preload(track: track)
+        await vm.load(track: track)
+
+        XCTAssertEqual(LRCLIBRequestRecorder.requestedURLs, [], "A test sent a request to the real LRCLIB.")
+        XCTAssertEqual(failedMessage(vm), LrcLibClient.Failure.noLyrics.userFacingMessage)
+    }
+}
+
+/// Catches requests to LRCLIB on the shared session (the one `LrcLibClient` uses by default)
+/// and answers them itself with a 404, so the test never reaches the real service.
+private final class LRCLIBRequestRecorder: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var urls: [URL] = []
+
+    static var requestedURLs: [URL] { lock.withLock { urls } }
+    static func reset() { lock.withLock { urls.removeAll() } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host?.hasSuffix("lrclib.net") == true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        if let url = request.url { Self.lock.withLock { Self.urls.append(url) } }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 /// Synchronizes lyrics fetch tests so assertions can run while a fetch is in flight.

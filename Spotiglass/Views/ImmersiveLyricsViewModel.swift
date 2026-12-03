@@ -106,13 +106,26 @@ final class ImmersiveLyricsViewModel: ObservableObject {
         }
     }
 
-    convenience init(client: LrcLibClient = LrcLibClient()) {
+    /// The app's lyrics: LRCLIB, with the disk cache. In the unit-test host, where view tests
+    /// play songs in a real browser window, ``unitTestHostLyrics`` stands in, so no test sends a
+    /// request to LRCLIB or writes to the real lyrics cache (#747).
+    convenience init() {
+        if AppMetadata.isRunningUnitTests {
+            self.init(fetchLyrics: Self.unitTestHostLyrics)
+            return
+        }
+        let client = LrcLibClient()
         let disk = try? LyricsDiskCache()
         self.init(
             fetchLyrics: { try await client.fetchLyrics(for: $0) },
             diskCache: disk,
             networkRecovered: AuthRecoverySignals.live()
         )
+    }
+
+    /// The lyrics source of every view model the unit-test host makes itself: no song has lyrics.
+    static let unitTestHostLyrics: @Sendable (PlaybackNowPlaying) async throws -> FetchedLyrics = { _ in
+        throw LrcLibClient.Failure.noLyrics
     }
 
     deinit {
@@ -129,6 +142,12 @@ final class ImmersiveLyricsViewModel: ObservableObject {
             _ = try await fetchWithDedup(trackId: tid, track: track)
         } catch is CancellationError {
             return
+        } catch let failure as LrcLibClient.Failure {
+            // LRCLIB answered: no lyrics, a rate limit or an error. The song waits like after a
+            // failed load, so resuming it doesn't ask LRCLIB the same question again (#747);
+            // opening lyrics shows what it answered.
+            SpotiglassLog.debug(.api, "Lyrics prefetch got no lyrics (\(Self.logKind(of: failure)))")
+            registerFailureBackoff(trackId: tid, failure: failure, shown: false)
         } catch {
             // Prefetch is best-effort; failures surface when the user opens lyrics and `load` runs.
             // `LrcLibClient` logged what failed; this says it was a prefetch.
@@ -473,7 +492,7 @@ final class ImmersiveLyricsViewModel: ObservableObject {
         return (nextCount, wait)
     }
 
-    private func registerFailureBackoff(trackId: String, failure: LrcLibClient.Failure?) {
+    private func registerFailureBackoff(trackId: String, failure: LrcLibClient.Failure?, shown: Bool = true) {
         let now = now()
         let previous = Self.backoffMetadata[trackId]
         // A connection wait before this one says nothing about how this failure should grow.
@@ -534,12 +553,13 @@ final class ImmersiveLyricsViewModel: ObservableObject {
         Self.backoffMetadata[trackId] = metadata
         // `LrcLibClient` logged the failure itself; this is what the app does about it.
         let wait = Int(metadata.nextEligibleFetchAt.timeIntervalSince(now).rounded())
+        let outcome = shown ? "showed that" : "prefetch, nothing shown"
         if case .noLyrics = failure {
-            SpotiglassLog.info(.api, "LRCLIB has no lyrics for this song; showed that, no new fetch for \(wait) s")
+            SpotiglassLog.info(.api, "No lyrics for this song; \(outcome), no new fetch for \(wait) s")
         } else {
             SpotiglassLog.info(
                 .api,
-                "Lyrics failed (\(Self.logKind(of: failure))) \(nextCount) time(s) for this song; showed the error, no new fetch for \(wait) s"
+                "Lyrics failed (\(Self.logKind(of: failure))) \(nextCount) time(s) for this song; \(outcome), no new fetch for \(wait) s"
             )
         }
         do {
