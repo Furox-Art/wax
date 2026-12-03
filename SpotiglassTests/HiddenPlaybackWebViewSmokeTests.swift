@@ -14,6 +14,22 @@ private struct LanguageKeyedPlaybackHostView: View {
     }
 }
 
+/// The real SDK page asks for a token as soon as it loads and then signs in to Spotify with it.
+/// With a made-up token that was a real sign-in from a unit test, and its "authentication error"
+/// could land in the middle of a later check (#731). This provider never answers, so the page
+/// waits and never reaches Spotify.
+@MainActor
+private final class UnansweredPlaybackTokenProvider: PlaybackAccessTokenProviding {
+    func playbackAccessToken() async throws -> String {
+        try await Task.sleep(for: .seconds(24 * 60 * 60))
+        throw CancellationError()
+    }
+
+    func refreshedPlaybackAccessToken() async throws -> String {
+        try await playbackAccessToken()
+    }
+}
+
 @MainActor
 final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
     override func tearDown() {
@@ -23,7 +39,7 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testAppScopedHostRepresentableBuildsWebView() {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            tokenProvider: UnansweredPlaybackTokenProvider(),
             // The real SDK page, but the player's Web API calls stay on the Mac (#731).
             playerHTTPClient: QueueHTTPClient([])
         )
@@ -36,12 +52,7 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
     func testLegacyHostedRepresentableBuildsWebView() {
         let commander = WebPlaybackViewCommander()
         let coordinator = SpotifyPlaybackWebViewCoordinator(
-            tokenBridge: PlaybackTokenBridge(
-                provider: MockPlaybackTokenProvider(
-                    accessToken: "a",
-                    refreshedAccessToken: "b"
-                )
-            )
+            tokenBridge: PlaybackTokenBridge(provider: UnansweredPlaybackTokenProvider())
         )
         let view = HiddenPlaybackWebView(commander: commander, coordinator: coordinator)
             .frame(width: 4, height: 4)
@@ -51,7 +62,7 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testMultipleSceneContainersReuseAndTransferOneWebView() {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            tokenProvider: UnansweredPlaybackTokenProvider(),
             // The real SDK page, but the player's Web API calls stay on the Mac (#731).
             playerHTTPClient: QueueHTTPClient([])
         )
@@ -75,7 +86,7 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testPlaybackStateSurvivesLanguageKeyedSceneReplacement() throws {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            tokenProvider: UnansweredPlaybackTokenProvider(),
             // The real SDK page, but the player's Web API calls stay on the Mac (#731).
             playerHTTPClient: QueueHTTPClient([])
         )
