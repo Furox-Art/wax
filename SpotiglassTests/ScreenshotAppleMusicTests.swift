@@ -137,6 +137,145 @@ final class ScreenshotAppleMusicTests: XCTestCase {
         XCTAssertEqual(state.positionMilliseconds, 7_000, "paused 7 s into it, however long the pause")
     }
 
+    /// The rest of the library a capture can open: Liked Songs, recently played and search read
+    /// from the sample; artist and album pages, which the stand-in has no data for, come back
+    /// empty or as an unsupported page instead of reaching Apple.
+    func testTheRestOfTheLibraryAnswersFromTheSample() async throws {
+        let library = ScreenshotAppleMusicLibrary()
+        let all = ScreenshotAppleMusic.tracks
+
+        let saved = try await library.currentUserSavedTracks(limit: 5, maxPages: nil)
+        XCTAssertEqual(saved.tracks.count, 5)
+        XCTAssertEqual(saved.totalAvailable, all.count)
+        let recent = try await library.recentlyPlayedTracks(limit: 3, cacheMode: .freshOnly)
+        XCTAssertEqual(recent.map(\.uri), all.prefix(3).map(\.uri))
+
+        let byArtist = try await library.search(query: "beach", limit: 10)
+        XCTAssertEqual(byArtist.tracks.map(\.name), ["Space Song"])
+        let byTitle = try await library.search(query: "DREAMS", limit: 10)
+        XCTAssertEqual(byTitle.tracks.map(\.artists), [["Fleetwood Mac"]])
+
+        let unknown = try await library.playlistTracks(playlistID: "p.nope", limit: 10, maxPages: 1)
+        XCTAssertTrue(unknown.isEmpty)
+        do {
+            _ = try await library.artistCached(id: "a.1", cacheMode: .freshOnly)
+            XCTFail("the stand-in has no artist pages")
+        } catch {}
+        let albums = try await library.artistAlbumsCached(
+            id: "a.1", includeGroups: [.album], limit: 5, cacheMode: .freshOnly)
+        XCTAssertTrue(albums.value.isEmpty)
+        let page = try await library.artistAlbumsPage(
+            id: "a.1", includeGroups: [.album], limit: 5, offset: 0, nextURL: nil, cacheMode: .freshOnly)
+        XCTAssertTrue(page.items.isEmpty)
+        let albumTracks = try await library.albumTracks(albumID: "l.1", market: nil, limit: 5)
+        XCTAssertTrue(albumTracks.isEmpty)
+
+        let access = ScreenshotAppleMusicAuthorization()
+        let requested = await access.requestAuthorization()
+        XCTAssertEqual(requested, .authorized)
+        let signedIn = await access.isSignedInToMusic()
+        XCTAssertEqual(signedIn, true)
+    }
+
+    /// The player's commands, as the session sends them: the stand-in follows them at once.
+    func testThePlayerFollowsEveryCommand() async throws {
+        var clock = Date(timeIntervalSince1970: 0)
+        let player = ScreenshotAppleMusicPlayer(now: { clock })
+        let songs = ScreenshotAppleMusic.tracks
+        XCTAssertTrue(player.isAuthorized())
+        XCTAssertEqual(player.readState().status, AppleMusicPlayerState.Status.stopped, "nothing played yet")
+        XCTAssertTrue(player.readUpcoming().isEmpty)
+        XCTAssertTrue(player.removeUpcoming(at: [0]).positions.isEmpty)
+
+        try await player.play(.items(uris: songs.prefix(4).map(\.uri), startURI: songs[1].uri), isCurrent: { true })
+        XCTAssertEqual(player.readState().current?.uri, songs[1].uri, "starts at the song asked for")
+
+        try await player.skipToNext()
+        XCTAssertEqual(player.readState().current?.uri, songs[2].uri)
+        clock += 10
+        try await player.skipToPrevious()
+        XCTAssertEqual(player.readState().current?.uri, songs[2].uri, "10 s in, Previous starts the song again")
+        XCTAssertEqual(player.readState().positionMilliseconds, 0)
+        try await player.skipToPrevious()
+        XCTAssertEqual(player.readState().current?.uri, songs[1].uri, "at its start, Previous goes back a song")
+
+        player.seek(toMilliseconds: 42_000)
+        clock += 1
+        XCTAssertEqual(player.readState().positionMilliseconds, 43_000)
+        player.stop()
+        clock += 30
+        XCTAssertEqual(player.readState().status, AppleMusicPlayerState.Status.paused)
+        XCTAssertEqual(player.readState().positionMilliseconds, 43_000)
+
+        player.setShuffle(true)
+        player.setRepeat(.track)
+        XCTAssertTrue(player.readState().shuffle)
+        XCTAssertEqual(player.readState().repeatMode, .track)
+
+        try await player.enqueue(uri: songs[10].uri, isCurrent: { true })
+        try await player.append(uri: "applemusic:song:i.elsewhere", isCurrent: { true })
+        XCTAssertEqual(player.readUpcoming().first?.uri, songs[10].uri, "Play Next goes right after the song on now")
+        XCTAssertEqual(player.readUpcoming().last?.name, "applemusic:song:i.elsewhere", "a song not in the sample")
+        let ended = { false }
+        do {
+            try await player.enqueue(uri: songs[11].uri, isCurrent: ended)
+            XCTFail("an add from a session that ended leaves the queue alone")
+        } catch {}
+        do {
+            try await player.append(uri: songs[11].uri, isCurrent: ended)
+            XCTFail("an add from a session that ended leaves the queue alone")
+        } catch {}
+        do {
+            try await player.play(.album(id: "l.1"), isCurrent: { true })
+            XCTFail("the sample has no albums to play")
+        } catch {}
+        do {
+            try await player.play(.playlist(id: ScreenshotAppleMusic.radioPlaylistID), isCurrent: ended)
+            XCTFail("a play from a session that ended doesn't start")
+        } catch {}
+        XCTAssertEqual(player.readState().current?.uri, songs[1].uri, "and none of them changed the queue")
+    }
+
+    /// Undo puts the songs back one at a time; once the session ended, the rest stay out, and a
+    /// receipt it doesn't know is refused.
+    func testUndoStopsOnceTheSessionEnded() async throws {
+        let player = ScreenshotAppleMusicPlayer()
+        try await player.play(.playlist(id: ScreenshotAppleMusic.radioPlaylistID), isCurrent: { true })
+        let before = player.readUpcoming().map(\.uri)
+        let receipt = player.removeUpcoming(at: [0, 1])
+
+        var asked = 0
+        try await player.restoreUpcoming(
+            receipt,
+            isCurrent: {
+                asked += 1
+                return asked == 1
+            })
+        XCTAssertEqual(player.readUpcoming().count, before.count - 1, "the first went back, the second stayed out")
+        XCTAssertEqual(player.readUpcoming().first?.uri, before[0])
+
+        do {
+            try await player.restoreUpcoming(receipt, isCurrent: { true })
+            XCTFail("a receipt is used once")
+        } catch {}
+    }
+
+    /// The stand-in tells the app when the song on now has played to its end, as MusicKit's
+    /// player does, so the bar moves on without waiting for its next read.
+    func testTheEndOfASongIsAnnounced() async throws {
+        let player = ScreenshotAppleMusicPlayer()
+        let announced = expectation(description: "the song's end is announced")
+        announced.assertForOverFulfill = false
+        player.onPlayerChange = { announced.fulfill() }
+        try await player.play(.playlist(id: ScreenshotAppleMusic.radioPlaylistID), isCurrent: { true })
+        let first = try XCTUnwrap(player.readState().current)
+
+        player.seek(toMilliseconds: first.durationMilliseconds)
+
+        await fulfillment(of: [announced], timeout: 5)
+        XCTAssertNotEqual(player.readState().current?.uri, first.uri)
+    }
+
     // MARK: - Helpers
 
     private struct Harness {
