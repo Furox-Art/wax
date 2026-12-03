@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.160] - 2026-12-03
+
+### Fixed
+
+- With the app set to German or Spanish, a cancelled Spotify queue request could still show an error banner in the queue. The banner only hid cancelled requests whose error text said the English word for cancelled. A cancelled request is now recognised by its type, so the banner stays hidden in every language. ([#785](https://github.com/isaaclins/wax/issues/785), [#928](https://github.com/isaaclins/wax/pull/928))
+
 ## [0.8.159] - 2026-12-03
 
 ### Improved
