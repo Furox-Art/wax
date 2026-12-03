@@ -63,6 +63,16 @@ final class InteractionLatencyTests: XCTestCase {
         XCTAssertNil(never.median)
     }
 
+    /// The long playlist right after it opened on my Mac: 60 rows of its 1000 songs, too few for
+    /// the first long-list step to get ready (#864). The steps wait until all of them are there.
+    func testTheLongPlaylistIsReadyOnlyOnceItsListHoldsEverySong() {
+        XCTAssertFalse(InteractionLatencyProbe.listHoldsWholePlaylist(rows: 60, songs: 1000))
+        XCTAssertFalse(InteractionLatencyProbe.listHoldsWholePlaylist(rows: nil, songs: 1000))
+        XCTAssertTrue(InteractionLatencyProbe.listHoldsWholePlaylist(rows: 1000, songs: 1000))
+        XCTAssertFalse(InteractionLatencyProbe.listHoldsWholePlaylist(rows: 400, songs: nil))
+        XCTAssertTrue(InteractionLatencyProbe.listHoldsWholePlaylist(rows: 401, songs: nil))
+    }
+
     func testMedianOfAnEvenCount() {
         XCTAssertEqual(Measurement(id: "a", title: "a", milliseconds: [10, 40, 20, 30], timedOut: 0).median, 25)
     }
