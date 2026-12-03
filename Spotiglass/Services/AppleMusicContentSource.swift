@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MusicKit
 
@@ -675,6 +676,24 @@ struct SystemAppleMusicAuthorization: AppleMusicAuthorizing {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// MusicKit doesn't name the Apple Account, so this reads the account ID Music's own
+    /// subscription check last saw active (`com.apple.itunescloud`, shared by Music and MusicKit
+    /// on this Mac). Only a digest of it is kept, never logged. `nil` when it isn't there.
+    func accountIdentity() async -> String? {
+        let domain = "com.apple.itunescloud" as CFString
+        // Another process writes it: read what is on disk now, not this process's copy.
+        CFPreferencesAppSynchronize(domain)
+        let status = CFPreferencesCopyAppValue("ICDefaultsCachedSubscriptionStatus" as CFString, domain)
+        return Self.accountIdentity(fromSubscriptionStatus: status as? [String: Any])
+    }
+
+    static func accountIdentity(fromSubscriptionStatus status: [String: Any]?) -> String? {
+        guard let dsid = status?["lastKnownActiveDSID"] else { return nil }
+        let text = "\(dsid)"
+        guard !text.isEmpty, text != "0" else { return nil }
+        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
