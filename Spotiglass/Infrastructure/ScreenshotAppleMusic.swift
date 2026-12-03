@@ -176,10 +176,20 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     private var index = 0
     private var playing = false
     private var positionBase = 0.0
-    private var positionAnchor = Date()
+    private var positionAnchor: Date
     private var shuffle = false
     private var repeatMode: MusicRepeatMode = .off
     private var removed: [UUID: [String]] = [:]
+    /// Tells the app when the song on now has played to its end, as MusicKit's player does.
+    private var songEnd: Task<Void, Never>?
+
+    /// The wall clock the position follows (a test steps it).
+    private let now: () -> Date
+
+    init(now: @escaping () -> Date = Date.init) {
+        self.now = now
+        positionAnchor = now()
+    }
 
     func isAuthorized() -> Bool { true }
 
@@ -206,11 +216,14 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     func pause() {
         positionBase = position()
         playing = false
+        scheduleSongEnd()
     }
 
     func resume() async throws {
-        positionAnchor = Date()
+        guard !playing else { return }
+        positionAnchor = now()
         playing = true
+        scheduleSongEnd()
     }
 
     func stop() {
@@ -219,7 +232,8 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
 
     func seek(toMilliseconds milliseconds: Int) {
         positionBase = Double(milliseconds) / 1000
-        positionAnchor = Date()
+        positionAnchor = now()
+        scheduleSongEnd()
     }
 
     func skipToNext() async throws {
@@ -246,6 +260,7 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     }
 
     func readState() -> AppleMusicPlayerState {
+        advancePastEndedSongs()
         guard queue.indices.contains(index) else {
             return AppleMusicPlayerState(
                 status: .stopped, current: nil, positionMilliseconds: 0, shuffle: shuffle, repeatMode: repeatMode)
@@ -260,6 +275,7 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     }
 
     func readUpcoming() -> [MusicTrack] {
+        advancePastEndedSongs()
         guard queue.indices.contains(index) else { return [] }
         return queue[(index + 1)...].map(Self.track)
     }
@@ -285,13 +301,46 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     }
 
     private func position() -> Double {
-        playing ? positionBase + Date().timeIntervalSince(positionAnchor) : positionBase
+        playing ? positionBase + now().timeIntervalSince(positionAnchor) : positionBase
+    }
+
+    /// A song that has played to its end gives way to the next one, as the real player does, so
+    /// the player bar never runs past a song's length; the last one stops at its end.
+    private func advancePastEndedSongs() {
+        while playing, queue.indices.contains(index) {
+            let length = Double(Self.track(queue[index]).durationMilliseconds) / 1000
+            let elapsed = position()
+            guard length > 0, elapsed >= length else { return }
+            guard index + 1 < queue.count else {
+                positionBase = length
+                playing = false
+                return
+            }
+            // The next song starts where the last one ended, with what has played of it since.
+            index += 1
+            positionBase = elapsed - length
+            positionAnchor = now()
+            scheduleSongEnd()
+        }
+    }
+
+    private func scheduleSongEnd() {
+        songEnd?.cancel()
+        guard playing, queue.indices.contains(index) else { return }
+        let left = Double(Self.track(queue[index]).durationMilliseconds) / 1000 - position()
+        songEnd = Task { [weak self] in
+            // try?: a cancelled wait is a pause, seek or skip that scheduled a new one.
+            try? await Task.sleep(for: .seconds(max(left, 0) + 0.05))
+            guard !Task.isCancelled else { return }
+            self?.onPlayerChange?()
+        }
     }
 
     private func restart(playing: Bool) {
         self.playing = playing
         positionBase = 0
-        positionAnchor = Date()
+        positionAnchor = now()
+        scheduleSongEnd()
     }
 
     private static func track(_ uri: String) -> MusicTrack {

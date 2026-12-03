@@ -95,7 +95,7 @@
     },
     "service.switch": {
       "issue": 939,
-      "measuredMs": 118
+      "measuredMs": 102
     }
   },
   "ci": {

@@ -91,6 +91,34 @@ final class ScreenshotAppleMusicTests: XCTestCase {
         XCTAssertEqual(h.queue.upcomingItems.first?.uri, removedLast.tracks.first?.uri, "Undo puts it back")
     }
 
+    /// The stand-in plays nothing, but its clock runs: a song that has played to its end gives way
+    /// to the next, as Apple's player does, instead of the bar running on past the song's length;
+    /// and resuming a song that plays already doesn't put its clock back.
+    func testASongThatPlayedToItsEndGivesWayToTheNext() async throws {
+        var clock = Date(timeIntervalSince1970: 0)
+        let player = ScreenshotAppleMusicPlayer(now: { clock })
+        try await player.play(.playlist(id: ScreenshotAppleMusic.radioPlaylistID), isCurrent: { true })
+        let songs = try XCTUnwrap(ScreenshotAppleMusic.playlists.first?.tracks)
+        let first = songs[0].durationMilliseconds
+
+        clock += 10
+        try await player.resume()
+        XCTAssertEqual(player.readState().positionMilliseconds, 10_000, "resuming while playing keeps the clock")
+
+        clock += Double(first) / 1000 - 10 + 5
+        let state = player.readState()
+        XCTAssertEqual(state.current?.uri, songs[1].uri, "the next song is on")
+        XCTAssertEqual(state.positionMilliseconds, 5_000, "5 s into it")
+        XCTAssertEqual(player.readUpcoming().first?.uri, songs[2].uri)
+
+        let rest = songs.dropFirst().reduce(0) { $0 + $1.durationMilliseconds }
+        clock += Double(rest) / 1000
+        let end = player.readState()
+        XCTAssertEqual(end.current?.uri, songs.last?.uri, "the last song stays on")
+        XCTAssertEqual(end.status, AppleMusicPlayerState.Status.paused, "and stops at its end")
+        XCTAssertEqual(end.positionMilliseconds, songs.last?.durationMilliseconds)
+    }
+
     // MARK: - Helpers
 
     private struct Harness {
