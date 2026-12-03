@@ -3,7 +3,8 @@ import MusicKit
 
 /// Screenshot mode's Apple Music stand-in (#805): a sample library, a permission that is always
 /// granted and a player that plays nothing, next to the Spotify stand-in. It needs no Apple
-/// Music account and never reaches MusicKit, so the service switcher lists both services and
+/// Music account: its library, its access and its player never reach MusicKit, and its queue has
+/// no Autoplay, which would ask Apple's catalog. So the service switcher lists both services and
 /// the queue offers Remove on any Mac, CI's runner too, and `scripts/latency-test.sh` can time
 /// ⌃1 / ⌃2 and Remove.
 ///
@@ -214,6 +215,7 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
     }
 
     func pause() {
+        advancePastEndedSongs()
         positionBase = position()
         playing = false
         scheduleSongEnd()

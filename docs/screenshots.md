@@ -19,8 +19,9 @@ Launching the app with `SPOTIGLASS_MOCK_BASE=http://127.0.0.1:<port>` switches i
 - Apple Music is a stand-in too, added next to Spotify (#805,
   [`ScreenshotAppleMusic`](../Spotiglass/Infrastructure/ScreenshotAppleMusic.swift)): a small
   sample library of four playlists, access that is always granted, and a player that keeps a real
-  queue (Remove and Undo work) but plays nothing. It needs no Apple Music account and never reaches
-  MusicKit, so the switcher lists both services and ⌃1 / ⌃2 switch between them on any Mac.
+  queue (Remove and Undo work) but plays nothing. It needs no Apple Music account: its library,
+  access and player never reach MusicKit, and its queue has no Autoplay (which would ask Apple's
+  catalog). So the switcher lists both services and ⌃1 / ⌃2 switch between them on any Mac.
 - Sparkle does not check for updates, and the equalizer never starts the audio driver, so a seeded
   EQ curve stays editable on screen.
 
@@ -62,8 +63,7 @@ build` signs with (`LOCAL_SIGN_IDENTITY`, else Developer ID Application, else Ap
 else "Spotiglass Local Dev"), unlocked: macOS keeps one Apple Music permission per bundle id, so a
 copy signed any other way under the real id would take it over from the signed app (and from `make
 test`'s test host, #520). Without it, `start --with-apple-music` stops before it builds or changes
-anything. Without the option screenshot mode never reaches MusicKit: its Apple Music is the
-stand-in.
+anything. Without the option, screenshot mode's Apple Music is the stand-in.
 `--release` builds and runs the Release configuration instead of Debug.
 `SHOTS_DIR` changes the output folder, `WINDOW_FRAME="x, y, width, height"` the window size.
 

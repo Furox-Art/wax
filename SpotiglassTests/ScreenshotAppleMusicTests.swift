@@ -119,6 +119,24 @@ final class ScreenshotAppleMusicTests: XCTestCase {
         XCTAssertEqual(end.positionMilliseconds, songs.last?.durationMilliseconds)
     }
 
+    /// A pause after a song's end that no read has seen yet pauses the next song, not the ended one
+    /// past its length.
+    func testAPauseAfterASongsEndPausesTheNextSong() async throws {
+        var clock = Date(timeIntervalSince1970: 0)
+        let player = ScreenshotAppleMusicPlayer(now: { clock })
+        try await player.play(.playlist(id: ScreenshotAppleMusic.radioPlaylistID), isCurrent: { true })
+        let songs = try XCTUnwrap(ScreenshotAppleMusic.playlists.first?.tracks)
+
+        clock += Double(songs[0].durationMilliseconds) / 1000 + 7
+        player.pause()
+        clock += 60
+
+        let state = player.readState()
+        XCTAssertEqual(state.current?.uri, songs[1].uri)
+        XCTAssertEqual(state.status, AppleMusicPlayerState.Status.paused)
+        XCTAssertEqual(state.positionMilliseconds, 7_000, "paused 7 s into it, however long the pause")
+    }
+
     // MARK: - Helpers
 
     private struct Harness {
