@@ -211,9 +211,12 @@ extension PlaylistBrowserViewModel {
         guard let on = await api.syncsLibraryToThisMac(), generation == libraryArrivalGeneration else { return }
         let wasOn = syncLibraryLastSeenOn
         syncLibraryLastSeenOn = on
+        if on {
+            // Turned back on: the library is here to stay, nothing more to look at.
+            libraryDepartureTask?.cancel()
+            libraryDepartureTask = nil
+        }
         guard !on, wasOn == true else { return }
-        libraryDepartureTask?.cancel()
-        libraryDepartureTask = nil
         await lookAtDepartingLibrary(looksLeft: Self.maxLibraryDepartureLooks)
     }
 
@@ -223,11 +226,13 @@ extension PlaylistBrowserViewModel {
         if playlistState.currentValue != nil {
             await refreshPlaylists(trigger: .automatic)
         }
+        // Quietly, with the songs and the selection on screen: a look that finds them still
+        // listed changes nothing, an empty one says Sync Library is off.
         if session == detailSession, showsLikedSongs, detailState.currentValue != nil {
-            await refreshSelectedPlaylist()
+            await revalidateLikedSongs(session: session)
         }
         let stillListed = playlistState.currentValue != nil || (showsLikedSongs && detailState.currentValue != nil)
-        // Turned back on meanwhile: the library is here to stay, nothing more to look at.
+        // Turned back on meanwhile: nothing more to look at.
         guard generation == libraryArrivalGeneration, syncLibraryLastSeenOn == false, stillListed, looksLeft > 1
         else { return }
         let clock = libraryArrivalClock

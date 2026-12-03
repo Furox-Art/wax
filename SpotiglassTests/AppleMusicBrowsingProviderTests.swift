@@ -2991,10 +2991,20 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
             PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 2
         }
 
-        // The account change arrives while Music still lists everything.
+        let selected = try XCTUnwrap(PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).first?.id)
+        viewModel.selectedDetailTrackIDs = [selected]
+        var shownStates: [BrowsingLoadState<BrowsingDetailContent>] = []
+        let watch = viewModel.$detailState.sink { shownStates.append($0) }
+        defer { watch.cancel() }
+
+        // The account change arrives while Music still lists everything. The look is quiet: the
+        // songs and the selection stay on screen, no spinner.
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
         XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
+        XCTAssertEqual(PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count, 2)
+        XCTAssertEqual(viewModel.selectedDetailTrackIDs, [selected])
+        XCTAssertFalse(shownStates.contains(.loading), "Liked Songs never shows loading while it is still listed")
 
         // Music takes the library away; the next look says so.
         source.playlists = []
@@ -3042,10 +3052,13 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
 
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
+        let reads = source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count
         source.syncsLibrary = true
         await viewModel.readAgainIfSyncLibraryChanged()
-        await nextDepartureLook(viewModel, clock)
-        XCTAssertNil(viewModel.libraryDepartureTask)
+        XCTAssertNil(viewModel.libraryDepartureTask, "the pending look is called off")
+        clock.advance(by: PlaylistBrowserViewModel.libraryArrivalInterval)
+        await Task.yield()
+        XCTAssertEqual(source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count, reads)
         XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
     }
 
@@ -3087,19 +3100,29 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
     }
 
     /// Sync Library can't be read on coming back: that says nothing, so the library on screen
-    /// stays and isn't read again.
+    /// stays, isn't read again, and turning it off afterwards is still seen as a change.
     @MainActor
     func testComingBackWithSyncLibraryUnknownKeepsTheLibrary() async throws {
         let source = MockAppleMusicSource()
         source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        source.cloudLibraryParts = [.playlists]
         let viewModel = browser(source, clock: ManualPlaybackClock())
         await viewModel.refreshPlaylists()
-        let reads = source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        let reads = { source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count }
+        let readsBefore = reads()
 
         source.syncsLibrary = nil
         await viewModel.readAgainIfSyncLibraryChanged()
         XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
-        XCTAssertEqual(source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count, reads)
+        XCTAssertEqual(reads(), readsBefore)
+
+        source.syncsLibrary = false
+        source.playlists = []
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(reads(), readsBefore + 1)
+        XCTAssertEqual(viewModel.playlistState, .empty(LocalizedText.syncLibraryOff))
     }
 
     /// Only the parts that say Sync Library is off are read again on coming back: a library that
