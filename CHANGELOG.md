@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.167] - 2026-12-03
+
+### Fixed
+
+- In Apple Music mode, a song you unliked and then added back to a playlist could show up at its old spot instead of at the end, if another device added a song to that playlist in between. A song added back to an Apple Music playlist now shows once, at the end, even when the playlist changed on another device in the meantime. ([#821](https://github.com/isaaclins/wax/issues/821), [#938](https://github.com/isaaclins/wax/pull/938))
+
 ## [0.8.166] - 2026-12-03
 
 ### Fixed
