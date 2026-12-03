@@ -204,8 +204,10 @@ on Apple Silicon.
   an odd sequence). Latency is one audio cycle (~5 ms).
 - **Pro:** Read-only mapping in the daemon side; writer side can be
   destroyed/recreated independently for hot-swap of the GUI process.
-- **Con:** Shared memory needs a stable path. We use `/tmp` and a UID-suffixed
-  name to avoid collisions across user sessions.
+- **Con:** Shared memory needs a stable path. We use the fixed path
+  `/tmp/com.isaaclins.spotiglass.eq.coeffs.v1` (no UID suffix) because the app
+  runs as the logged-in user while the driver runs inside `coreaudiod` as
+  `_coreaudiod` (uid 202).
 
 ## ADR-EQ-3 — Volume control via target-device mirror
 
@@ -407,7 +409,9 @@ as the recommended next step once Developer ID signing is wired up.
   opens a public-client `AudioDeviceIOProc` on the *previous* default
   output (e.g. MacBook Pro Speakers) and writes the processed audio there
   via a lock-free SPSC ring buffer. The Swift controller writes the
-  forwarding target's UID to `/tmp/com.isaaclins.spotiglass.eq.target.u<uid>`
-  before flipping default-output to Wax EQ. **EQRouter is
+  forwarding target's UID to the fixed path
+  `/tmp/com.isaaclins.spotiglass.eq.target` (no UID suffix, since the app and
+  `coreaudiod` run as different users) before flipping default-output to Wax EQ.
+  **EQRouter is
   output-scope only.** It never opens an input IOProc and never reads from
   any input stream — no microphone path exists by construction.
