@@ -131,7 +131,9 @@ GitHub's macOS runners are 2-4 times slower than a Mac: play/pause takes about 8
 on that runner under `ci` in the baseline file, and the job fails when its median gets more than
 twice that, when its checked time is over four times that (a few tries got far slower), when more
 than one try never shows, or when it is new and has no time there yet. That catches a change like
-#645 (play/pause going from 50 to 610 ms with a long playlist open). Whether something is within 50 ms is what the run on a Mac says, and a PR
+#645 (play/pause going from 50 to 610 ms with a long playlist open). A `ci` time of `null` means
+the step has no time there yet and isn't held to one: the job reports it and asks for its median
+once it shows. Whether something is within 50 ms is what the run on a Mac says, and a PR
 that touches an interaction puts that run's times in its description.
 
 When a change makes an interaction faster, set its `ci` time from the job's uploaded report, so it
@@ -172,6 +174,8 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `page.artistFromSong` | Click the artist under the song in the player bar (the artist's page opens) | 52-55 | 59-64 | #798 |
 | `queue.playNow` | Play Now on a song in the queue (the bar shows it starting) | 29 | 33-36 | |
 | `switcher.open` | Click the service switcher (its list opens) | 21-22 | 26-27 | |
+| `service.switch` | ⌃1 / ⌃2 switches to the other service (it shows with its sidebar's playlists) | 81-95 | 92-102 | #939 |
+| `queue.remove` | Remove on a song in Apple Music's queue (its row has left the panel) | 39-40 | 41-45 | |
 | `palette.pick` | Return on a highlighted palette result (palette closed, page open) | 48-50 | 50-60 | #799 |
 | `palette.pin` | ⌘↩ on a highlighted palette result (the pin is there) | 67-76 → 23-38 | 74-79 → 33-41 | #797 § |
 | `settings.colorScheme` | Click Light or Dark in Settings (the main window has turned) | 158-164 → 109-122 | 168-178 → 123 | #796¶ |
@@ -183,6 +187,19 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `popOut.holdRelease` | Letting go in the pop-out | 38-45 → 36-41 | 43-50 → 38-44 | #879 ¶ |
 | `popOut.strip.holdLine` | The same drag in the pop-out's one-line strip | 22-34 | 25-36 | |
 | `popOut.strip.holdRelease` | Letting go in the strip | 39-49 → 32-34 | 52-62 → 36-38 | fixed in #867 ¶ |
+
+`service.switch` and `queue.remove` (#805) run on screenshot mode's Apple Music stand-in, which
+answers from memory, next to the Spotify one, and come last, since they leave Apple Music on
+screen for a moment and its player with a queue. They're from three Release runs of 0.8.160 with
+only those two steps on 2026-12-03, on the Mac mini under load 15-47. Each switch try presses the
+key of the service that isn't on screen, so 8 tries end on Spotify. The first switch of a run
+builds Apple Music's space for the first time (190-240 ms, #939 too); the probe makes that one
+untimed before its first try, so the one try the check drops is left for noise. Every timed switch
+goes to a space that is built and loaded and still takes 75-100 ms: the window's own work (#939). For Remove
+the probe switches to Apple Music, plays the stand-in's 18-song playlist and opens the queue
+(untimed), then picks Remove from the first song's menu under Up Next. Up Next lists at most 20
+songs, so the playlist fits in it and each removal leaves a row less; with more, a removal would
+bring the 21st song up and the list's length wouldn't change.
 
 The six timing hold rows (#640, #858) are from five Release runs of 0.8.130 on 2026-12-02 with
 only those steps, on the Mac mini under load 9-70 (the first run's strip times left out: a setup
@@ -530,7 +547,9 @@ check allows one).
 ## What isn't measured yet
 
 - **Apple Music's screens.** The probe runs on screenshot mode's Spotify stand-in, because CI has
-  no Apple Music account. The views are the same for both services; the data behind them isn't.
+  no Apple Music account; only `service.switch` and `queue.remove` use its Apple Music stand-in
+  (#805), a small sample library in memory. The views are the same for both services; the data
+  behind them isn't.
 - **What the probe can't press** (#800) is in the next section, with how each is checked instead.
 
 To add an interaction, add a `Step` to `InteractionLatencyProbe.steps` with what to press and how
@@ -550,21 +569,6 @@ instead.
   holds the service's answer back and checks the rows already moved). A drop on the sidebar pins
   with the same `PinnedItemsStore.pin` that ⌘↩ in the palette uses, which `palette.pin` times
   (#797).
-- **⌃1 / ⌃2, switching services.** The probe's sample library has only the Spotify stand-in.
-  Screenshot mode's `--with-apple-music` adds the real Apple Music next to it, but that needs an
-  Apple Music account signed in on the Mac and a Developer ID build (see
-  [screenshots.md](screenshots.md)), which CI's runner doesn't have, and it plays from the
-  account's own library. The click that opens the switcher's list is timed (`switcher.open`). The
-  switch itself is checked by hand in `scripts/screenshots.sh start --with-apple-music`: record the
-  window at 60 fps (QuickTime's screen recording) while pressing ⌃1 and ⌃2, and count the frames
-  from the press to the other service's sidebar. An Apple Music stand-in that needs no account
-  would let the probe time it everywhere (#805).
-- **Remove in the queue.** Spotify can't remove songs from its queue (#628), so the stand-in's
-  queue offers no Remove. Apple Music's Remove takes the rows out of the panel before it asks the
-  player: `QueueRemovalTests.testRemovedRowsLeaveThePanelBeforeThePlayerAnswers` checks the player
-  still held the song when the row left, so the player's own time (see
-  [The sound](#the-sound-apple-music)) never counts toward what's on screen. The same stand-in
-  would let the probe time it (#805). Play Now in the queue is timed (`queue.playNow`).
 - **Double-clicking a song in the queue.** A double-click the app posts to itself doesn't start
   the song (SwiftUI's double-click on a row seems to need the real mouse). The double-click runs
   the same action as Play Now in the row's menu, so `queue.playNow` times it, without the moment

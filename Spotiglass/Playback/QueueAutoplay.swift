@@ -431,7 +431,9 @@ final class QueueAutoplay: ObservableObject {
         spotifyCatalog: (any SpotifyAutoplayCatalog)?
     ) -> (any QueueAutoplaySource)? {
         switch service {
-        case .appleMusic: AppleMusicAutoplaySource()
+        // Screenshot mode's stand-in has no Autoplay: its songs would come from Apple's catalog,
+        // which needs an account (#805).
+        case .appleMusic: ScreenshotAppleMusic.isActive ? nil : AppleMusicAutoplaySource()
         case .spotify: spotifyCatalog.map { SpotifyAutoplaySource(catalog: $0) }
         }
     }

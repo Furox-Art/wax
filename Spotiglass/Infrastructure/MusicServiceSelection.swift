@@ -88,8 +88,8 @@ final class MusicServiceStore: ObservableObject {
     /// pins at once instead of after the next account lookup. In memory only.
     var lastPinnedUserID: [MusicService: String] = [:]
 
-    /// Apple Music needs MusicKit and this app's real bundle identifier, so screenshot mode only
-    /// offers it when it runs with real Apple Music (`scripts/screenshots.sh start --with-apple-music`).
+    /// The services "Add a service…" can offer. Tests narrow it; screenshot mode offers Apple Music
+    /// as its stand-in, or as the real one with `scripts/screenshots.sh start --with-apple-music`.
     let availableServices: [MusicService]
 
     private let storage: MusicServiceSelectionStorage?
@@ -120,15 +120,20 @@ final class MusicServiceStore: ObservableObject {
         if ScreenshotMode.isActive {
             let defaults = UserDefaults(suiteName: ScreenshotMode.musicServicesDefaultsSuite)
             defaults?.removePersistentDomain(forName: ScreenshotMode.musicServicesDefaultsSuite)
-            // The stand-in signs Spotify in at launch; set it up as an existing Spotify user.
-            defaults?.set([MusicService.spotify.rawValue], forKey: servicesKey)
-            defaults?.set(MusicService.spotify.rawValue, forKey: activeKey)
-            return MusicServiceStore(
-                storage: defaults,
-                availableServices: ScreenshotMode.allowsAppleMusic ? MusicService.switcherOrder : [.spotify]
-            ).publishingCurrentService()
+            return screenshotMode(storage: defaults, appleMusicStandIn: ScreenshotAppleMusic.isActive)
+                .publishingCurrentService()
         }
         return MusicServiceStore(storage: UserDefaults.standard).publishingCurrentService()
+    }
+
+    /// Screenshot mode's store, on a fresh `storage`. Its Spotify stand-in signs in at launch, so
+    /// Spotify is set up as an existing user's and on screen. The Apple Music stand-in is added
+    /// next to it (#805); the real Apple Music (`--with-apple-music`) is left for "Add a service…".
+    static func screenshotMode(storage: MusicServiceSelectionStorage?, appleMusicStandIn: Bool) -> MusicServiceStore {
+        let added: [MusicService] = appleMusicStandIn ? MusicService.switcherOrder : [.spotify]
+        storage?.set(added.map(\.rawValue), forKey: servicesKey)
+        storage?.set(MusicService.spotify.rawValue, forKey: activeKey)
+        return MusicServiceStore(storage: storage, availableServices: MusicService.switcherOrder)
     }
 
     private func publishingCurrentService() -> MusicServiceStore {

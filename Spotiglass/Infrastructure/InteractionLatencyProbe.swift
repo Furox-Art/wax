@@ -26,7 +26,8 @@ final class InteractionLatencyProbe {
     static func startIfRequested(
         scene: SpotiglassSceneHost,
         playbackHosts: SpotiglassPlaybackHosts,
-        pinnedStore: PinnedItemsStore
+        pinnedStore: PinnedItemsStore,
+        serviceStore: MusicServiceStore
     ) {
         guard running == nil,
             let reportURL = InteractionLatency.reportURL(
@@ -38,7 +39,8 @@ final class InteractionLatencyProbe {
             reportURL: reportURL,
             scene: scene,
             playbackHosts: playbackHosts,
-            pinnedStore: pinnedStore
+            pinnedStore: pinnedStore,
+            serviceStore: serviceStore
         )
         running = probe
         Task { await probe.run() }
@@ -59,6 +61,7 @@ final class InteractionLatencyProbe {
     private let scene: SpotiglassSceneHost
     private let playbackHosts: SpotiglassPlaybackHosts
     private let pinnedStore: PinnedItemsStore
+    private let serviceStore: MusicServiceStore
     private var pending: PendingFrame?
     /// When the current try's first input event went out. The clock starts there, not before the
     /// probe looks for what to press, so its own search isn't timed.
@@ -81,12 +84,14 @@ final class InteractionLatencyProbe {
         reportURL: URL,
         scene: SpotiglassSceneHost,
         playbackHosts: SpotiglassPlaybackHosts,
-        pinnedStore: PinnedItemsStore
+        pinnedStore: PinnedItemsStore,
+        serviceStore: MusicServiceStore
     ) {
         self.reportURL = reportURL
         self.scene = scene
         self.playbackHosts = playbackHosts
         self.pinnedStore = pinnedStore
+        self.serviceStore = serviceStore
     }
 
     // MARK: - What the app shows
@@ -460,7 +465,7 @@ final class InteractionLatencyProbe {
                     _ = await probe.waitUntil { NSApp.keyWindow === $0.window }
                 }
             ),
-        ] + pointerSteps + paletteResultSteps + settingsSteps + lyricsHoldSteps
+        ] + pointerSteps + paletteResultSteps + settingsSteps + lyricsHoldSteps + appleMusicSteps
     }
 
     /// Right-click menus, the player bar's sliders and links, the queue and the service switcher
@@ -760,6 +765,111 @@ final class InteractionLatencyProbe {
                 ),
             ]
         }
+    }
+
+    /// Switching services and Remove in the queue, on screenshot mode's Apple Music stand-in (#805).
+    /// They run last: they leave Apple Music's player with a queue, and every step before them
+    /// works on Spotify's.
+    private static var appleMusicSteps: [Step] {
+        [
+            Step(
+                id: "service.switch",
+                title: "⌃1 / ⌃2 switches between Apple Music and Spotify",
+                prepare: { probe in
+                    guard probe.serviceStore.orderedServices.count == 2, let active = probe.serviceStore.active
+                    else { return false }
+                    // The first switch of a run builds Apple Music's space (190-240 ms); built once
+                    // here, untimed, so the try the check drops is left for real noise. The cold
+                    // switch is #939's too.
+                    guard probe.scene.existingBrowserViewModel(for: .appleMusic) == nil else { return true }
+                    for service in [MusicService.appleMusic, active] {
+                        _ = probe.serviceStore.activate(service)
+                        guard await probe.waitUntil(timeout: 5, { $0.showsLoadedSpace(of: service) }) else {
+                            return false
+                        }
+                    }
+                    return true
+                },
+                start: { probe in
+                    // ⌃1 and ⌃2 follow the switcher's order; each try goes to the other service, so
+                    // an even number of tries ends on Spotify, where it started.
+                    let order = MusicService.switcherOrder
+                    guard let active = probe.serviceStore.active,
+                        let target = order.first(where: { $0 != active }),
+                        let index = order.firstIndex(of: target)
+                    else { return nil }
+                    probe.press(index == 0 ? .one : .two, [.control])
+                    // Shown once the other service is on screen with its sidebar's playlists.
+                    return { probe.showsLoadedSpace(of: target) }
+                }
+            ),
+            Step(
+                id: "queue.remove",
+                title: "Remove a song in the queue (Apple Music)",
+                prepare: { probe in
+                    guard await probe.showAppleMusicQueue() else { return false }
+                    // The first time, the rows come with the queue's first read after the play.
+                    return await probe.waitUntil(timeout: 10) { $0.queueRemove() != nil }
+                },
+                start: { probe in
+                    guard let (list, menu, item) = probe.queueRemove() else { return nil }
+                    let rows = list.numberOfRows
+                    probe.inputSentAt = CACurrentMediaTime()
+                    menu.performActionForItem(at: item)
+                    // Shown once the song's row has left the panel.
+                    return { (probe.queueList()?.numberOfRows ?? rows) < rows }
+                },
+                done: { probe in
+                    if StoredFlag.queuePanelVisible.isOn { probe.press(.q, [.command, .option]) }
+                    _ = await probe.waitUntil { _ in !StoredFlag.queuePanelVisible.isOn }
+                    _ = probe.serviceStore.activate(.spotify)
+                    _ = await probe.waitUntil(timeout: 5) { $0.showsLoadedSpace(of: .spotify) }
+                }
+            ),
+        ]
+    }
+
+    /// Whether `service` is on screen with its library's playlists loaded.
+    private func showsLoadedSpace(of service: MusicService) -> Bool {
+        guard serviceStore.active == service, let browser = scene.existingBrowserViewModel(for: service),
+            case .loaded = browser.playlistState
+        else { return false }
+        return true
+    }
+
+    /// Untimed: Apple Music on screen, playing the stand-in's radio playlist, and the queue open.
+    private func showAppleMusicQueue() async -> Bool {
+        if serviceStore.active != .appleMusic { _ = serviceStore.activate(.appleMusic) }
+        guard await waitUntil(timeout: 5, { $0.showsLoadedSpace(of: .appleMusic) }) else { return false }
+        let appleMusic = playbackHosts.appleMusic.playbackViewModel
+        // The player connects, and takes plays, once its space is on screen; a play sent before
+        // that is refused.
+        _ = await waitUntil(timeout: 5) { _ in
+            guard !appleMusic.refusesNewPlayback else { return false }
+            if case .ready = appleMusic.connectionState { return true }
+            return !appleMusic.hasNothingLoaded && appleMusic.deviceID != nil
+        }
+        // Played once: its 17 songs after the first are fewer than the 20 Up Next shows, so each
+        // removal shows as a row less, and more than the tries take out.
+        if appleMusic.hasNothingLoaded {
+            let id = ScreenshotAppleMusic.radioPlaylistID
+            await appleMusic.play(contextURI: "\(AppleMusicItemMapping.uriScheme):playlist:\(id)", playlistID: id)
+            guard await waitUntil(timeout: 5, { _ in !appleMusic.hasNothingLoaded }) else { return false }
+        }
+        if !StoredFlag.queuePanelVisible.isOn { press(.q, [.command, .option]) }
+        return await waitUntil { _ in StoredFlag.queuePanelVisible.isOn }
+    }
+
+    /// The menu of the first song under Up Next that offers Remove, and where Remove is in it.
+    private func queueRemove() -> (list: NSTableView, menu: NSMenu, item: Int)? {
+        guard let list = queueList() else { return nil }
+        let remove = SpotiglassL10n.format("queue.remove.selection", Int64(1))
+        for row in 0..<list.numberOfRows {
+            if let menu = menu(forRow: row, of: list), let item = menu.items.firstIndex(where: { $0.title == remove }) {
+                return (list, menu, item)
+            }
+        }
+        return nil
     }
 
     /// The app holds further skips until the player confirms the last one. Screenshot mode's
@@ -1118,7 +1228,7 @@ final class InteractionLatencyProbe {
     // MARK: - Input
 
     enum Key {
-        case space, escape, delete, `return`, rightArrow, leftArrow, downArrow, comma, a, k, m, s, q, l, f, r
+        case space, escape, delete, `return`, rightArrow, leftArrow, downArrow, comma, a, k, m, s, q, l, f, r, one, two
 
         var code: UInt16 {
             switch self {
@@ -1138,6 +1248,8 @@ final class InteractionLatencyProbe {
             case .l: 37
             case .f: 3
             case .r: 15
+            case .one: 18
+            case .two: 19
             }
         }
 
@@ -1159,6 +1271,8 @@ final class InteractionLatencyProbe {
             case .l: "l"
             case .f: "f"
             case .r: "r"
+            case .one: "1"
+            case .two: "2"
             }
         }
 

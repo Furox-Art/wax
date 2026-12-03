@@ -385,6 +385,8 @@
 		TST0000000000000000000105 /* CommandPaletteEventMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST0000000000000000010105 /* CommandPaletteEventMonitorTests.swift */; };
 		TST0000000000000000000106 /* RootViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST0000000000000000010106 /* RootViewTests.swift */; };
 		D3FFB290D9A06205D92ECE80 /* SceneRegistryMenuRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94BC66072B3D2D815410C164 /* SceneRegistryMenuRefreshTests.swift */; };
+		6C8B2B0DF57248A8477B6836 /* ScreenshotAppleMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB2A05816C3CB4B1BED4310 /* ScreenshotAppleMusic.swift */; };
+		0887DA50A9BFD69ED0735573 /* ScreenshotAppleMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEA2653CEFEA53D4380C6833 /* ScreenshotAppleMusicTests.swift */; };
 		TST0000000000000000000107 /* PlaylistBrowserMainSurfaceRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST0000000000000000010107 /* PlaylistBrowserMainSurfaceRefreshTests.swift */; };
 		5C62EF4ED81DF4EAF298F073 /* PlaylistBrowserNarrowWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945E4FAC7DF15B2B04967917 /* PlaylistBrowserNarrowWindowTests.swift */; };
 		TST0000000000000000000108 /* SpotifyAuthorizationFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST0000000000000000010108 /* SpotifyAuthorizationFlowTests.swift */; };
@@ -986,6 +988,8 @@
 		TST0000000000000000010105 /* CommandPaletteEventMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteEventMonitorTests.swift; sourceTree = "<group>"; };
 		TST0000000000000000010106 /* RootViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewTests.swift; sourceTree = "<group>"; };
 		94BC66072B3D2D815410C164 /* SceneRegistryMenuRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneRegistryMenuRefreshTests.swift; sourceTree = "<group>"; };
+		1EB2A05816C3CB4B1BED4310 /* ScreenshotAppleMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotAppleMusic.swift; sourceTree = "<group>"; };
+		AEA2653CEFEA53D4380C6833 /* ScreenshotAppleMusicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotAppleMusicTests.swift; sourceTree = "<group>"; };
 		TST0000000000000000010107 /* PlaylistBrowserMainSurfaceRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistBrowserMainSurfaceRefreshTests.swift; sourceTree = "<group>"; };
 		945E4FAC7DF15B2B04967917 /* PlaylistBrowserNarrowWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistBrowserNarrowWindowTests.swift; sourceTree = "<group>"; };
 		TST0000000000000000010108 /* SpotifyAuthorizationFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyAuthorizationFlowTests.swift; sourceTree = "<group>"; };
@@ -1372,6 +1376,7 @@
 				945E4FAC7DF15B2B04967917 /* PlaylistBrowserNarrowWindowTests.swift */,
 				TST0000000000000000010106 /* RootViewTests.swift */,
 				94BC66072B3D2D815410C164 /* SceneRegistryMenuRefreshTests.swift */,
+				AEA2653CEFEA53D4380C6833 /* ScreenshotAppleMusicTests.swift */,
 				TST0000000000000000010105 /* CommandPaletteEventMonitorTests.swift */,
 				TST0000000000000000010104 /* CommandPaletteShortcutCoverageTests.swift */,
 				TST0000000000000000010103 /* CommandPaletteManagerKeyEventTests.swift */,
@@ -1732,6 +1737,7 @@
 				F73400000000000000000006 /* HangWatch.swift */,
 				SRC0000000000000000080023 /* ScreenshotMode.swift */,
 				SRC0000000000000000080B03 /* PublishedWhenChanged.swift */,
+				1EB2A05816C3CB4B1BED4310 /* ScreenshotAppleMusic.swift */,
 				F42200000000000000000002 /* ViewBodyTally.swift */,
 				SRC0000000000000000080030 /* MusicServiceSelection.swift */,
 				L10N0000000000000000000002 /* SpotiglassL10n.swift */,
@@ -1929,6 +1935,7 @@
 				A10000000000000000000001 /* SpotiglassApp.swift in Sources */,
 				SRC0000000000000000000019 /* SpotiglassMenuCommands.swift in Sources */,
 				A10000000000000000000002 /* RootView.swift in Sources */,
+				6C8B2B0DF57248A8477B6836 /* ScreenshotAppleMusic.swift in Sources */,
 				SRC00000000000000000800C0 /* MusicServiceSwitcher.swift in Sources */,
 				SRC0000000000000000000035 /* AppleMusicBrowserRoot.swift in Sources */,
 				728E7A0F2FEAA72E00FB3C01 /* HomeFeedComponents.swift in Sources */,
@@ -2296,6 +2303,7 @@
 				5C62EF4ED81DF4EAF298F073 /* PlaylistBrowserNarrowWindowTests.swift in Sources */,
 				TST0000000000000000000106 /* RootViewTests.swift in Sources */,
 				D3FFB290D9A06205D92ECE80 /* SceneRegistryMenuRefreshTests.swift in Sources */,
+				0887DA50A9BFD69ED0735573 /* ScreenshotAppleMusicTests.swift in Sources */,
 				TST0000000000000000000105 /* CommandPaletteEventMonitorTests.swift in Sources */,
 				TST0000000000000000000104 /* CommandPaletteShortcutCoverageTests.swift in Sources */,
 				TST0000000000000000000103 /* CommandPaletteManagerKeyEventTests.swift in Sources */,

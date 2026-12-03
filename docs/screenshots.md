@@ -16,6 +16,12 @@ Launching the app with `SPOTIGLASS_MOCK_BASE=http://127.0.0.1:<port>` switches i
   or written.
 - The playback host page gets a stand-in Web Playback SDK from the mock. It plays a silent clock
   instead of audio, so the player bar, scrubber and synced lyrics move as they would.
+- Apple Music is a stand-in too, added next to Spotify (#805,
+  [`ScreenshotAppleMusic`](../Spotiglass/Infrastructure/ScreenshotAppleMusic.swift)): a small
+  sample library of four playlists, access that is always granted, and a player that keeps a real
+  queue (Remove and Undo work) but plays nothing. It needs no Apple Music account: its library,
+  access and player never reach MusicKit, and its queue has no Autoplay (which would ask Apple's
+  catalog). So the switcher lists both services and ⌃1 / ⌃2 switch between them on any Mac.
 - Sparkle does not check for updates, and the equalizer never starts the audio driver, so a seeded
   EQ curve stays editable on screen.
 
@@ -50,14 +56,14 @@ scripts/screenshots.sh stop                      # quit, stop the mock, remove a
 Options for `start`: `--light` for the light appearance, `--now-playing "<title>"` to play
 another track from the library (useful for the lyrics view: View → Show Lyrics, ⌥⌘L), and
 `--with-apple-music` to let the service switcher add the real Apple Music next to the Spotify
-stand-in. That run uses your own Apple Music library through MusicKit and the system permission
+stand-in, in place of the Apple Music stand-in. That run uses your own Apple Music library through MusicKit and the system permission
 prompt, so it keeps the real bundle id (MusicKit issues its token for that id only); the real
 app's preferences are saved at `start` and put back at `stop`. It also needs the identity `make
 build` signs with (`LOCAL_SIGN_IDENTITY`, else Developer ID Application, else Apple Development,
 else "Spotiglass Local Dev"), unlocked: macOS keeps one Apple Music permission per bundle id, so a
 copy signed any other way under the real id would take it over from the signed app (and from `make
 test`'s test host, #520). Without it, `start --with-apple-music` stops before it builds or changes
-anything. Without the option screenshot mode never reaches MusicKit.
+anything. Without the option, screenshot mode's Apple Music is the stand-in.
 `--release` builds and runs the Release configuration instead of Debug.
 `SHOTS_DIR` changes the output folder, `WINDOW_FRAME="x, y, width, height"` the window size.
 
