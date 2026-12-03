@@ -16,7 +16,8 @@ struct PlaybackNowPlaying: Equatable {
     /// Name and artist names as the service sent them, maybe blank; ``name`` and ``artists``
     /// are what to show (#547).
     private let storedName: String
-    private let storedArtists: [String]
+    /// Read by ``QueueItem/from(playback:id:)`` so a queued copy keeps the names as sent.
+    fileprivate let storedArtists: [String]
     /// Album title from Web Playback SDK when available (used for third-party lyrics matching).
     let albumName: String?
     /// The service's album ID when it is known.
@@ -232,6 +233,10 @@ struct QueueItem: Identifiable, Equatable {
     let durationMilliseconds: Int
     let uri: String?
     let artistTapTargets: [ArtistTapTarget]
+    /// The artists as the service sent them, one entry per name. The lyrics prefetch searches
+    /// with these, as the now-playing item does: cutting ``subtitle`` at its commas would turn
+    /// "Tyler, The Creator & Kali Uchis" into "Tyler" and "The Creator & Kali Uchis" (#790).
+    private let artistNames: [String]?
     /// An episode without a show: ``subtitle`` is the app's "Podcast", not a show's name.
     private let subtitleIsEpisodeFallback: Bool
 
@@ -245,6 +250,7 @@ struct QueueItem: Identifiable, Equatable {
         durationMilliseconds: Int,
         uri: String?,
         artistTapTargets: [ArtistTapTarget] = [],
+        artistNames: [String]? = nil,
         subtitleIsEpisodeFallback: Bool = false
     ) {
         self.id = id ?? UUID().uuidString
@@ -257,6 +263,7 @@ struct QueueItem: Identifiable, Equatable {
         self.uri = uri
         self.subtitleIsEpisodeFallback = subtitleIsEpisodeFallback
         self.artistTapTargets = artistTapTargets
+        self.artistNames = artistNames
     }
 
     /// ``subtitle`` with each artist stand-in in the app's current language, like a pin's
@@ -292,7 +299,8 @@ extension QueueItem {
             albumID: track.albumID,
             durationMilliseconds: track.durationMilliseconds,
             uri: track.uri,
-            artistTapTargets: artistTapTargets(artistRefs: track.artistRefs, fallbackNames: track.artists)
+            artistTapTargets: artistTapTargets(artistRefs: track.artistRefs, fallbackNames: track.artists),
+            artistNames: track.artists
         )
     }
 
@@ -327,7 +335,8 @@ extension QueueItem {
             albumID: playback.albumID,
             durationMilliseconds: playback.durationMilliseconds,
             uri: playback.uri,
-            artistTapTargets: playback.artistTapTargets
+            artistTapTargets: playback.artistTapTargets,
+            artistNames: playback.storedArtists
         )
     }
 
@@ -345,11 +354,10 @@ extension QueueItem {
     /// Builds a minimal ``PlaybackNowPlaying`` for LRCLIB prefetch (album title is unknown from queue rows).
     func playbackNowPlayingForLyricsPrefetch() -> PlaybackNowPlaying? {
         guard let uri else { return nil }
+        // A row made without the names keeps its subtitle whole, never cut at a comma that may
+        // belong to a name; no artist stays none, as on the now-playing item.
         let trimmed = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let artistParts = trimmed.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        // No artist stays none, as on the now-playing item this prefetches for.
-        let artists = artistParts.isEmpty ? (trimmed.isEmpty ? [] : [trimmed]) : artistParts
+        let artists = artistNames ?? (trimmed.isEmpty ? [] : [trimmed])
         let nowPlaying = PlaybackNowPlaying(
             name: name,
             artists: artists,

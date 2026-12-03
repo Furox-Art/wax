@@ -2405,6 +2405,56 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(lyrics.phase, .ready(.instrumental))
     }
 
+    /// A queued song credited "Tyler, The Creator & Kali Uchis" is prefetched with the credit as
+    /// it plays, not cut at its comma into "Tyler" and "The Creator & Kali Uchis" (#790).
+    func testLyricsPrefetchOfAQueuedSongSearchesWithTheArtistsItPlaysWith() async {
+        let track = MusicTrack(
+            id: "1790000001",
+            name: "See You Again",
+            artists: ["Tyler, The Creator & Kali Uchis"],
+            albumArtworkURL: nil,
+            albumName: "Flower Boy",
+            albumID: nil,
+            durationMilliseconds: 180_000,
+            isExplicit: true,
+            isPlayable: true,
+            linkedFromID: nil,
+            uri: "applemusic:song:1790000001"
+        )
+        guard
+            let playing = MusicPlaybackSnapshot(
+                transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off),
+                activeDevice: nil,
+                isPlaying: true,
+                item: .track(track)
+            ).playbackNowPlaying
+        else { return XCTFail("the song should be playing") }
+
+        var fetched: [PlaybackNowPlaying] = []
+        let lyrics = ImmersiveLyricsViewModel { track in
+            fetched.append(track)
+            return .instrumental
+        }
+        // Queued from the service's queue, and re-queued from what was playing.
+        for queued in [QueueItem.from(queueItem: .track(track)), QueueItem.from(playback: playing)] {
+            guard let prefetch = queued.playbackNowPlayingForLyricsPrefetch() else {
+                return XCTFail("a queued song should prefetch its lyrics")
+            }
+            XCTAssertEqual(prefetch.lyricsTrackKey, playing.lyricsTrackKey)
+            XCTAssertEqual(prefetch.artists, ["Tyler, The Creator & Kali Uchis"])
+            XCTAssertEqual(prefetch.artists, playing.artists)
+            XCTAssertEqual(prefetch.lrcLibArtistQuery, playing.lrcLibArtistQuery)
+            XCTAssertEqual(prefetch.name, playing.name)
+        }
+
+        guard let prefetch = QueueItem.from(queueItem: .track(track)).playbackNowPlayingForLyricsPrefetch() else {
+            return XCTFail("a queued song should prefetch its lyrics")
+        }
+        await lyrics.preload(track: prefetch)
+        XCTAssertEqual(fetched.map(\.artists), [["Tyler, The Creator & Kali Uchis"]])
+        XCTAssertEqual(fetched.map(\.lyricsTrackKey), [playing.lyricsTrackKey])
+    }
+
     /// The transport bar's hints and connecting text name Apple Music in Apple Music mode, and
     /// Spotify keeps its own text.
     func testTransportTextNamesTheSelectedService() {
