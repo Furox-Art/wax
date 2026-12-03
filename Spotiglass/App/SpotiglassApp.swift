@@ -389,6 +389,46 @@ final class SpotiglassApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.prohibited)
     }
 
+    /// Until the first key or click, the menu bar looks up a shortcut nobody uses whenever it has
+    /// settled, so the first real one is quick (#862). Not in the test host: nothing presses a key
+    /// there, so it would look up after every menu change for the whole run.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !AppMetadata.isRunningUnitTests else { return }
+        MainActor.assumeIsolated { MenuBarWarmUp.shared.start() }
+    }
+
+    /// The shortcut the warm-up looks up: ⌃⌥⇧⌘F19, which no keyboard has a key for unless it
+    /// is mapped there on purpose. Code 80 is F19.
+    static let warmUpKeyCode: CGKeyCode = 80
+    static let warmUpModifiers: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+
+    /// Looks up the warm-up shortcut in `menu`, the way a key press does, unless an item in it
+    /// has that shortcut: then it would run. Returns whether it looked.
+    @MainActor
+    @discardableResult
+    static func warmUpShortcuts(in menu: NSMenu) -> Bool {
+        guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: warmUpKeyCode, keyDown: true) else {
+            return false
+        }
+        cgEvent.flags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+        // Made from a Core Graphics event, as a real press is: SwiftUI's menu items skip a key
+        // made with `NSEvent.keyEvent` (#677), and so would the warm-up.
+        guard let event = NSEvent(cgEvent: cgEvent), let key = event.charactersIgnoringModifiers, !key.isEmpty,
+            !hasItem(in: menu, keyEquivalent: key, modifiers: warmUpModifiers)
+        else { return false }
+        _ = menu.performKeyEquivalent(with: event)
+        return true
+    }
+
+    @MainActor
+    static func hasItem(in menu: NSMenu, keyEquivalent key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        menu.items.contains { item in
+            (item.keyEquivalent.lowercased() == key.lowercased()
+                && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == modifiers)
+                || item.submenu.map { hasItem(in: $0, keyEquivalent: key, modifiers: modifiers) } == true
+        }
+    }
+
     /// Clicking the Dock icon with no main window open brings one back. The pop-out lyrics window
     /// counts as a visible window, so with only it open the system would bring nothing back
     /// (#439): open a main window the way File › New Window does.
@@ -552,5 +592,119 @@ struct QueuePanelWindowMinSize: ViewModifier {
             minWidth: Self.minWidth(isQueueVisible: queuePanel.isOn),
             minHeight: SpotiglassApp.windowMinHeight
         )
+    }
+}
+
+/// After the menu bar changes, the first shortcut looked up in it pays for bringing SwiftUI's menu
+/// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
+/// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
+/// until the first key or click, each time the menu bar has been quiet for a moment this looks up a
+/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops (at the first
+/// input after a lookup), or a minute after launch for someone who only uses media keys: later presses are within 50 ms without it, and it would only add work after every click
+/// or command.
+@MainActor
+final class MenuBarWarmUp {
+    static let shared = MenuBarWarmUp()
+
+    /// How long the menu bar stays unchanged before the warm-up runs: SwiftUI changes it in
+    /// bursts (several at launch, one after a command), and one lookup after a burst covers it.
+    static let quietSeconds = 0.3
+    /// Launch is over by then. Media keys and Now Playing don't reach the app as key events, so
+    /// someone who only uses those would otherwise keep it running.
+    static let longestSeconds = 60.0
+
+    private let lookUp: @MainActor () -> Bool
+    private let quietSeconds: Double
+    private let longestSeconds: Double
+    private var observers: [NSObjectProtocol] = []
+    private var inputMonitor: Any?
+    private var pending: DispatchWorkItem?
+    private var warming = false
+    private var hasLookedUp = false
+    private(set) var isRunning = false
+
+    /// `lookUp` returns whether it looked; the tests count the lookups with it.
+    init(
+        quietSeconds: Double = MenuBarWarmUp.quietSeconds, longestSeconds: Double = MenuBarWarmUp.longestSeconds,
+        lookUp: @escaping @MainActor () -> Bool = {
+            NSApp.mainMenu.map { SpotiglassApplicationDelegate.warmUpShortcuts(in: $0) } ?? false
+        }
+    ) {
+        self.quietSeconds = quietSeconds
+        self.longestSeconds = longestSeconds
+        self.lookUp = lookUp
+    }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        let names: [Notification.Name] = [
+            NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification, NSMenu.didRemoveItemNotification,
+        ]
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let menu = note.object as? NSMenu
+                MainActor.assumeIsolated { self?.menuChanged(menu) }
+            }
+        }
+        inputMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            MainActor.assumeIsolated { self?.inputArrived() }
+            return event
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + longestSeconds) { [weak self] in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+        schedule()
+    }
+
+    /// A key or click ends it: from then on someone is using the app, and a lookup after a later
+    /// menu change would only add a stall right when they might click or press again. One that
+    /// comes before the first lookup (a click while the window appears) doesn't: one lookup at
+    /// launch isn't enough while the menu bar is still changing, so the first input after a lookup
+    /// (or the minute) ends it.
+    func inputArrived() {
+        if hasLookedUp { stop() }
+    }
+
+    func stop() {
+        isRunning = false
+        pending?.cancel()
+        pending = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        inputMonitor = nil
+    }
+
+    private func menuChanged(_ menu: NSMenu?) {
+        // The lookup brings the items up to date, which changes them too.
+        guard isRunning, !warming, let menu, Self.isInMenuBar(menu) else { return }
+        schedule()
+    }
+
+    private func schedule() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning else { return }
+                self.warming = true
+                let looked = self.lookUp()
+                self.warming = false
+                self.hasLookedUp = self.hasLookedUp || looked
+            }
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + quietSeconds, execute: work)
+    }
+
+    static func isInMenuBar(_ menu: NSMenu) -> Bool {
+        var current: NSMenu? = menu
+        while let item = current {
+            if item === NSApp.mainMenu { return true }
+            current = item.supermenu
+        }
+        return false
     }
 }
