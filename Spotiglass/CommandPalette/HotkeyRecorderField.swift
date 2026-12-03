@@ -369,7 +369,7 @@ final class RecorderKeyContainerView: NSView, FocusedKeyEventOwner {
             }
             save()
         }
-        MainRunLoop.afterThisFrameIsCommitted { Self.finishPendingRecording() }
+        MainRunLoop.afterThisFrame { Self.finishPendingRecording() }
     }
 
     /// The end of a recording whose chord is on screen but not saved yet (``showRecorded(_:then:)``).

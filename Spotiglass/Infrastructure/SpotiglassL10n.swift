@@ -136,7 +136,7 @@ final class SpotiglassLanguageSignal: ObservableObject {
     func update(_ newLocale: Locale?) {
         guard newLocale?.identifier != locale?.identifier else { return }
         locale = newLocale
-        MainRunLoop.afterThisFrameIsCommitted { [weak self] in
+        MainRunLoop.afterThisFrame { [weak self] in
             guard let self, locale?.identifier == newLocale?.identifier else { return }
             objectWillChange.send()
             // The menu bar is rebuilt on the run loop's next turn, which nothing else may start soon.

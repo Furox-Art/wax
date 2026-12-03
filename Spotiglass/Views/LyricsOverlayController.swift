@@ -407,13 +407,11 @@ final class LyricsPresentationState: ObservableObject {
     @Published fileprivate(set) var isPresented = false
 }
 
-/// Runs `work` once, right after Core Animation commits the frame being built now, or when the
-/// run loop it was set up in exits first (a menu's tracking loop, say).
-///
-/// One piece of work per frame, in the order they were asked for: opening the lyrics leaves the
-/// toolbar, the keyboard and the lyrics following the song for after its first frame, and run
-/// together they made the next frame about 37 ms, so the lyrics' fade skipped two steps (#752).
-/// Each of them fits in a frame on its own.
+/// Runs `work` right after a frame is committed (``MainRunLoop/afterThisFrame(_:)``), one piece of
+/// work per frame, in the order they were asked for: opening the lyrics leaves the toolbar, the
+/// keyboard and the lyrics following the song for after its first frame, and run together they
+/// made the next frame about 37 ms, so the lyrics' fade skipped two steps (#752). Each of them
+/// fits in a frame on its own.
 @MainActor
 enum AfterThisFrame {
     private static var queue: [@MainActor () -> Void] = []
@@ -425,22 +423,15 @@ enum AfterThisFrame {
     }
 
     private static func runNextAfterThisFrame() {
-        // Core Animation commits at `beforeWaiting` with order 2,000,000; this one comes after.
-        let observer = CFRunLoopObserverCreateWithHandler(
-            kCFAllocatorDefault,
-            CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
-            false,
-            2_000_002
-        ) { _, _ in
-            MainActor.assumeIsolated {
-                let work = queue.removeFirst()
-                // Set up before the work runs, so it fires after the frame this work changes:
-                // the run loop doesn't call an observer added while it calls the others.
-                if !queue.isEmpty { runNextAfterThisFrame() }
-                work()
-            }
+        // Not woken: woken, the pieces ran back to back, each right after the last one's commit,
+        // and held the main thread as long as all of them in one frame. Each waits for the fade's
+        // next frame instead.
+        MainRunLoop.afterThisFrame(wakingTheRunLoop: false) {
+            let work = queue.removeFirst()
+            // Set up before the work runs, so it runs after the frame this work changes.
+            if !queue.isEmpty { runNextAfterThisFrame() }
+            work()
         }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 }
 
@@ -512,7 +503,7 @@ final class LyricsOverlayController: ObservableObject {
         let generation = fadeGeneration
         // The fade starts with the frame that shows the lyrics, 30-40 ms after the press: counted
         // from the press, the toolbar swapped during the fade's last two frames.
-        MainRunLoop.afterThisFrameIsCommitted { [weak self] in
+        MainRunLoop.afterThisFrame { [weak self] in
             guard let self, fadeGeneration == generation else { return }
             let timer = Timer(timeInterval: Self.fadeSeconds, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {

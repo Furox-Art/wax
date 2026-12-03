@@ -18,31 +18,20 @@ final class CommandPalettePresence: ObservableObject {
     /// The panel on screen. Follows the palette at once: this is what ⌘K and esc show.
     @Published private(set) var isShown = false
     /// Everything else that follows the palette: the page hidden from VoiceOver, the Search page's
-    /// field stepped aside, the panel's own controls usable. It follows one run-loop turn after
-    /// ``isShown``, so that work lands after the frame that shows or hides the panel instead of
+    /// field stepped aside, the panel's own controls usable. It follows right after the frame that
+    /// shows ``isShown`` is committed, so that work lands after the frame that shows or hides the panel instead of
     /// holding it back past 50 ms (#671). Nobody can tell a frame's difference in any of it.
     @Published private(set) var isPresented = false
 
     func set(_ presented: Bool) {
         guard isShown != presented else { return }
         isShown = presented
-        afterThisFrame { [weak self] in
+        MainRunLoop.afterThisFrame { [weak self] in
             // An open and a close in the same turn end where they started.
             guard let self, self.isShown == presented, self.isPresented != presented else { return }
             self.isPresented = presented
         }
     }
-}
-
-/// Runs `work` on the main run loop right after it commits the frame being built now. A timer due
-/// at once fires after the commit, in any run-loop mode and also inside a run loop run from
-/// main-queue work, where a main-queue block would have to wait for that work to end.
-@MainActor
-func afterThisFrame(_ work: @escaping @MainActor () -> Void) {
-    let timer = Timer(timeInterval: 0, repeats: false) { _ in
-        MainActor.assumeIsolated(work)
-    }
-    RunLoop.main.add(timer, forMode: .common)
 }
 
 extension EnvironmentValues {
@@ -194,10 +183,10 @@ struct CommandPaletteView: View {
     /// it just handed it to (#501).
     private func scheduleSearchFieldFocus() {
         let viewModel = viewModel
-        afterThisFrame {
+        MainRunLoop.afterThisFrame {
             guard viewModel.isPresented else { return }
             focusedField = .query
-            afterThisFrame {
+            MainRunLoop.afterThisFrame {
                 guard viewModel.isPresented else { return }
                 focusedField = .query
             }

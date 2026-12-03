@@ -201,11 +201,11 @@ final class SpotiglassSceneRegistry: ObservableObject {
     private func forwardAfterThisFrame() {
         guard !forwardIsScheduled else { return }
         forwardIsScheduled = true
-        MainRunLoop.afterThisFrameIsCommitted { [weak self] in
+        MainRunLoop.afterThisFrame { [weak self] in
             guard let self else { return }
             forwardIsScheduled = false
             objectWillChange.send()
-            MainRunLoop.afterThisFrameIsCommitted {
+            MainRunLoop.afterThisFrame {
                 func update(_ menu: NSMenu) {
                     menu.update()
                     for item in menu.items { item.submenu.map(update) }
