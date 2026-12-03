@@ -67,9 +67,9 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertFalse(controller.isPresented)
     }
 
-    /// ⌥⌘L's first frame shows the lyrics and hides the page; the toolbar, the window's name, the
-    /// player bar's Lyrics buttons and the menus follow in the next one, so their 30 ms don't hold
-    /// it back (#674). A toggle back within the same frame leaves them as they were.
+    /// ⌥⌘L's first frame shows the lyrics and hides the page; the window's name and the player
+    /// bar's Lyrics buttons follow in the next one, so they don't hold it back (#674). A toggle
+    /// back within the same frame leaves them as they were.
     func testTheFrameAroundTheLyricsFollowsOneFrameLater() {
         let controller = LyricsOverlayController()
         var chromeChanges = 0
@@ -78,17 +78,135 @@ final class LyricsOverlayControllerTests: XCTestCase {
 
         controller.isPresented = true
         XCTAssertTrue(controller.presentation.isPresented)
-        XCTAssertFalse(controller.chromePresentation.isPresented, "the toolbar changed in the lyrics' own frame")
+        XCTAssertFalse(
+            controller.chromePresentation.isPresented, "the frame around the lyrics changed in their own frame")
         XCTAssertTrue(
             AppKitTestSupport.pumpRunLoop(until: { controller.chromePresentation.isPresented }),
-            "the toolbar never followed")
+            "the frame around the lyrics never followed")
         XCTAssertEqual(chromeChanges, 1)
 
         controller.isPresented = false
         controller.isPresented = true
         AppKitTestSupport.settle()
         XCTAssertTrue(controller.chromePresentation.isPresented)
-        XCTAssertEqual(chromeChanges, 1, "closing and opening again within one frame swapped the toolbar twice")
+        XCTAssertEqual(
+            chromeChanges, 1, "closing and opening again within one frame swapped the frame around the lyrics twice")
+    }
+
+    /// Work left for after a frame runs one piece per frame. Opening the lyrics leaves the frame
+    /// around them, the keyboard and the lyrics following the song for after its first frame; run
+    /// together right after it they made the next frame about 37 ms, two refreshes, so the lyrics'
+    /// 0.22 s fade skipped steps (#752). Core Animation commits each frame in a run loop observer
+    /// at order 2,000,000: one commits between every two pieces.
+    func testWorkLeftForAfterAFrameRunsOnePiecePerFrame() {
+        var commits = 0
+        let commitPoint = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, true,
+            2_000_000
+        ) { _, _ in commits += 1 }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), commitPoint, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitPoint, .commonModes) }
+
+        var ranAfterCommit: [Int] = []
+        for _ in 0..<3 { AfterThisFrame.run { ranAfterCommit.append(commits) } }
+        XCTAssertTrue(ranAfterCommit.isEmpty, "work ran before the frame it was left for")
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { ranAfterCommit.count == 3 }), "the work left for later never ran")
+        XCTAssertEqual(
+            Set(ranAfterCommit).count, 3, "two pieces of work ran after the same frame: \(ranAfterCommit)")
+        XCTAssertEqual(ranAfterCommit, ranAfterCommit.sorted(), "the work ran out of order")
+    }
+
+    /// What changes while the lyrics fade is light: the window's name and the bar's buttons, and,
+    /// closing, the page coming back for the keyboard and VoiceOver as it fades in. The toolbar
+    /// laying out its items again (about 20 ms), switching the covered page off (about 15 ms) and
+    /// the menu bar rebuilding (two frames of 20-35 ms) wait until the fade has played, in frames
+    /// of their own, so no frame of the fade takes longer than the display's refresh (#752).
+    func testTheToolbarCoverAndMenusFollowOnceTheFadeHasPlayed() {
+        let controller = LyricsOverlayController()
+        var order: [String] = []
+        var watches: [AnyCancellable] = []
+        for (name, state) in [
+            ("chrome", controller.chromePresentation), ("cover", controller.coverPresentation),
+            ("toolbar", controller.toolbarPresentation), ("menus", controller.menuPresentation),
+        ] {
+            watches.append(state.objectWillChange.sink { order.append(name) })
+        }
+        defer { for watch in watches { watch.cancel() } }
+        func settled(_ presented: Bool) -> Bool {
+            [
+                controller.chromePresentation, controller.coverPresentation, controller.toolbarPresentation,
+                controller.menuPresentation,
+            ].allSatisfy { $0.isPresented == presented }
+        }
+
+        let opened = Date()
+        controller.isPresented = true
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { settled(true) }), "opening never settled")
+        XCTAssertGreaterThanOrEqual(
+            Date().timeIntervalSince(opened), LyricsOverlayController.fadeSeconds,
+            "the toolbar, the cover or the menus changed while the lyrics faded in")
+        XCTAssertEqual(order, ["chrome", "toolbar", "cover", "menus"])
+
+        order = []
+        let closed = Date()
+        controller.isPresented = false
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { settled(false) }), "closing never settled")
+        XCTAssertGreaterThanOrEqual(
+            Date().timeIntervalSince(closed), LyricsOverlayController.fadeSeconds,
+            "the toolbar or the menus changed while the page faded in")
+        XCTAssertEqual(order, ["cover", "chrome", "toolbar", "menus"], "the page came back after the fade")
+    }
+
+    /// Closing and opening again before the fade has played starts the wait over: the toolbar and
+    /// the menus follow the lyrics as they end up, once, and never mid-fade.
+    func testAToggleDuringTheFadeWaitsForItsOwnFade() {
+        let controller = LyricsOverlayController()
+        var toolbarChanges = 0
+        let watch = controller.toolbarPresentation.objectWillChange.sink { toolbarChanges += 1 }
+        defer { watch.cancel() }
+
+        controller.isPresented = true
+        controller.isPresented = false
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { controller.chromePresentation.isPresented == false })
+        )
+        let reopened = Date()
+        controller.isPresented = true
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { controller.menuPresentation.isPresented }))
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(reopened), LyricsOverlayController.fadeSeconds)
+        XCTAssertTrue(controller.toolbarPresentation.isPresented)
+        XCTAssertEqual(toolbarChanges, 1, "the toolbar swapped for a state the lyrics had already left")
+    }
+
+    /// Opening again while a close's toolbar, cover and menus are still on their way, a frame each
+    /// once its fade has played: what's left of them waits for the new fade instead of switching
+    /// the page off for the keyboard and VoiceOver in the middle of it (about 15 ms).
+    func testOpeningAgainWhileACloseCatchesUpLeavesTheRestToTheNewFade() throws {
+        let controller = LyricsOverlayController()
+        controller.isPresented = true
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { controller.menuPresentation.isPresented }))
+
+        // Reopen right as the close's toolbar swaps, the first of the three.
+        var reopened: Date?
+        let reopen = controller.toolbarPresentation.$isPresented.dropFirst().sink { presented in
+            guard !presented, reopened == nil else { return }
+            reopened = Date()
+            controller.isPresented = true
+        }
+        defer { reopen.cancel() }
+        var coveredAt: Date?
+        let cover = controller.coverPresentation.$isPresented.dropFirst().sink { covered in
+            if covered, reopened != nil, coveredAt == nil { coveredAt = Date() }
+        }
+        defer { cover.cancel() }
+
+        controller.isPresented = false
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { coveredAt != nil }), "the page never got covered again")
+        let reopenedAt = try XCTUnwrap(reopened)
+        XCTAssertGreaterThanOrEqual(
+            try XCTUnwrap(coveredAt).timeIntervalSince(reopenedAt), LyricsOverlayController.fadeSeconds,
+            "the close's cover switched the page off during the new fade")
     }
 
     /// ⌥⌘L's frame only shows the built lyrics. Catching up with the song (the current line, the

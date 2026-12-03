@@ -92,10 +92,13 @@ final class PageChangeRenderScopeTests: XCTestCase {
         watch("canMutateRepeat", palette.$canMutateRepeat)
         watch("prefetchProgress", palette.$prefetchProgress)
         watch("availableSearchCategories", palette.viewModel.$availableSearchCategories)
-        // The lyrics as well: every page change closes them. The lyrics' layer observes the one,
-        // the menus the other (#674).
+        // The lyrics as well: every page change closes them. The lyrics' layer observes the
+        // first, the frame around them, the page, the toolbar and the menus the others (#674, #752).
         watch("lyrics.presentation", lyrics.presentation.$isPresented)
         watch("lyrics.chromePresentation", lyrics.chromePresentation.$isPresented)
+        watch("lyrics.coverPresentation", lyrics.coverPresentation.$isPresented)
+        watch("lyrics.toolbarPresentation", lyrics.toolbarPresentation.$isPresented)
+        watch("lyrics.menuPresentation", lyrics.menuPresentation.$isPresented)
         ViewBodyTally.counts = [:]
         await change()
         await AppKitTestSupport.settle()

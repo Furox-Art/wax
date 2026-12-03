@@ -56,7 +56,10 @@ def judge(report, baseline, mode):
     for m in report["measurements"]:
         mid = median(m["milliseconds"])
         chk = checked(m["milliseconds"], m["timedOut"])
-        ok = chk is not None and chk <= BUDGET
+        # The work of a follow-up frame is held to one display refresh (#752).
+        budget = m.get("budgetMilliseconds") or BUDGET
+        ok = chk is not None and chk <= budget
+        own_budget = f" (over its {budget:.1f} ms)" if budget != BUDGET else ""
         entry = known.get(m["id"], {})
         issue = entry.get("issue")
         if mode == "ci":
@@ -86,8 +89,9 @@ def judge(report, baseline, mode):
             verdict = "ok  " if ok else ("SLOW" if bad else f"#{issue}")
             note = None
             if bad:
-                failed.append(m["id"] + (f" (listed at {was:.0f} ms for #{issue})" if issue else ""))
-            if issue and chk is not None and chk <= FIXED_BELOW:
+                failed.append(m["id"] + (f" (listed at {was:.0f} ms for #{issue})" if issue else own_budget))
+            # The same room under a follow-up frame's own budget: 40 of 50 ms, 13.3 of 16.7.
+            if issue and chk is not None and chk <= FIXED_BELOW * budget / BUDGET:
                 fixed.append(f"{m['id']} (#{issue})")
         problems = sorted(set(m.get("problems", [])))
         never = f"  ({m['timedOut']} never showed: {'; '.join(problems)})" if m["timedOut"] else ""
@@ -99,10 +103,10 @@ def judge(report, baseline, mode):
 
     if fixed:
         hint = "update scripts/latency-baseline.json" if mode == "ci" else (
-            f"now under {FIXED_BELOW:.0f} ms, remove from scripts/latency-baseline.json")
+            f"now under {FIXED_BELOW:.0f} ms (or 80 % of their own budget), remove from scripts/latency-baseline.json")
         lines += ["", f"{hint}: {', '.join(fixed)}"]
     if failed:
-        what = "got slower than before on this runner" if mode == "ci" else f"over {BUDGET:.0f} ms"
+        what = "got slower than before on this runner" if mode == "ci" else f"over {BUDGET:.0f} ms or their own budget"
         lines += ["", f"{len(failed)} interaction(s) {what}: {', '.join(failed)}"]
     elif mode == "ci":
         lines += ["", "nothing got slower on this runner; the 50 ms check is scripts/latency-test.sh on a Mac"]

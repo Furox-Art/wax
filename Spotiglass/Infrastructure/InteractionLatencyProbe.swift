@@ -124,6 +124,12 @@ final class InteractionLatencyProbe {
         var finish: (InteractionLatencyProbe) async -> Void = { _ in }
         /// Runs untimed after the last try, for what an even number of tries doesn't put back.
         var done: (InteractionLatencyProbe) async -> Void = { _ in }
+        /// For an interaction that starts an animation in its first frame: how long the animation
+        /// runs, and the check that what the interaction leaves for later frames is on screen by
+        /// its end. Every frame of the animation is timed as `<id>.frames`, the slowest one
+        /// counting, and held to one display refresh: a frame that takes longer makes the
+        /// animation skip a step (#752).
+        var followUp: ((InteractionLatencyProbe) -> (seconds: Double, settled: () -> Bool))? = nil
     }
 
     private static var steps: [Step] {
@@ -263,12 +269,22 @@ final class InteractionLatencyProbe {
                 probe.press(.q, [.command, .option])
                 return { StoredFlag.queuePanelVisible.isOn != was }
             },
-            Step(id: "lyrics.toggle", title: "⌥⌘L opens or closes the lyrics") { probe in
-                let lyrics = probe.scene.lyricsOverlayController
-                let was = lyrics.isPresented
-                probe.press(.l, [.command, .option])
-                return { lyrics.isPresented != was }
-            },
+            Step(
+                id: "lyrics.toggle",
+                title: "⌥⌘L opens or closes the lyrics",
+                start: { probe in
+                    let lyrics = probe.scene.lyricsOverlayController
+                    let was = lyrics.isPresented
+                    probe.press(.l, [.command, .option])
+                    return { lyrics.isPresented != was }
+                },
+                // The toolbar, the window's name, the player bar's Lyrics buttons and the menus
+                // follow the lyrics in the frames after (#674), while the lyrics fade (#752).
+                followUp: { probe in
+                    let lyrics = probe.scene.lyricsOverlayController
+                    return (LyricsOverlayController.fadeSeconds, { lyrics.duringFadeIsSettled })
+                }
+            ),
             Step(
                 id: "page.search",
                 title: "⌘F opens Search",
@@ -771,6 +787,7 @@ final class InteractionLatencyProbe {
             let configuration = "Release"
         #endif
         installCommitObserver()
+        installSleepObservers()
         observeMenus()
         let frame = 1000.0 / Double(max(NSScreen.main?.maximumFramesPerSecond ?? 60, 1))
         var measurements: [InteractionLatency.Measurement] = []
@@ -791,7 +808,7 @@ final class InteractionLatencyProbe {
             )
             for step in Self.steps where only.isEmpty || only.contains(step.id) {
                 reportProgress(step.id)
-                measurements.append(await measure(step, frameMilliseconds: frame))
+                measurements += await measure(step, frameMilliseconds: frame)
             }
         } else {
             setupFailure =
@@ -863,9 +880,11 @@ final class InteractionLatencyProbe {
         return isPlaying
     }
 
-    private func measure(_ step: Step, frameMilliseconds: Double) async -> InteractionLatency.Measurement {
+    private func measure(_ step: Step, frameMilliseconds: Double) async -> [InteractionLatency.Measurement] {
         var times: [Double] = []
         var problems: [String] = []
+        var frameTimes: [Double] = []
+        var frameProblems: [String] = []
         for _ in 0..<Self.tries {
             try? await Task.sleep(for: .seconds(Self.settleSeconds))  // try?: only cancelled when the app quits
             await resetBetweenSteps(keepPalette: step.id == "palette.type" || step.id == "palette.close")
@@ -880,10 +899,25 @@ final class InteractionLatencyProbe {
                 problems.append("nothing to press (\(stateDescription))")
                 continue
             }
-            if let committed = await nextFrame(where: shown) {
+            let followUp = step.followUp?(self)
+            if let committed = await nextFrame(where: shown, recordingFramesFor: followUp?.seconds) {
                 // A menu reaches the screen in its own loop, so its try ends where it opened.
                 let end = menuOpenedAt.map { min($0, committed) } ?? committed
                 times.append((end - started) * 1000 + frameMilliseconds)
+                if let followUp {
+                    // The frames that start while the animation runs, up to the first one after it,
+                    // however long the last of them stalls.
+                    // try?: only cancelled when the app quits
+                    try? await Task.sleep(for: .seconds(followUp.seconds))
+                    await waitUntil { $0.followingFramesEnded }
+                    let frames = followingFrames ?? []
+                    followingFrames = nil
+                    if followUp.settled(), let slowest = frames.max() {
+                        frameTimes.append(slowest)
+                    } else {
+                        frameProblems.append("not settled after its animation (\(stateDescription))")
+                    }
+                }
             } else {
                 problems.append("not shown after \(Int(Self.timeoutSeconds)) s (\(stateDescription))")
             }
@@ -899,7 +933,7 @@ final class InteractionLatencyProbe {
                 "list.clickAfterRange",
             ]
             .contains(step.id)
-        return InteractionLatency.Measurement(
+        let first = InteractionLatency.Measurement(
             id: step.id,
             title: step.title
                 + (selectedByTheTable ? " (the table made the selection: clicks don't reach the list here)" : ""),
@@ -907,6 +941,18 @@ final class InteractionLatencyProbe {
             timedOut: problems.count,
             problems: problems
         )
+        guard step.followUp != nil else { return [first] }
+        return [
+            first,
+            InteractionLatency.Measurement(
+                id: step.id + ".frames",
+                title: step.title + " (the slowest frame of the animation that follows)",
+                milliseconds: frameTimes,
+                timedOut: frameProblems.count,
+                problems: frameProblems,
+                budgetMilliseconds: frameMilliseconds
+            ),
+        ]
     }
 
     /// Waits, without timing, until `condition` holds; `false` when it didn't within `timeout`.
@@ -965,7 +1011,37 @@ final class InteractionLatencyProbe {
     private struct PendingFrame {
         let id: Int
         let shown: () -> Bool
+        /// For how long the frames after this one are timed too (``Step/followUp``).
+        let recordsFramesFor: Double?
         let resume: (CFTimeInterval?) -> Void
+    }
+
+    /// How long the main thread has slept, waiting for input or the display, since the probe
+    /// started; and since when it sleeps now.
+    private var sleptSeconds: CFTimeInterval = 0
+    private var asleepSince: CFTimeInterval?
+
+    /// Adds up the main thread's sleep, so a frame's own work can be told from its wait (#752).
+    /// The run loop sleeps after every `beforeWaiting` observer has run, the work right after a
+    /// commit (``AfterThisFrame``) included.
+    private func installSleepObservers() {
+        let falling = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 10_000_000
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.asleepSince = CACurrentMediaTime() }
+        }
+        let waking = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.afterWaiting.rawValue, true, -10_000_000
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let since = self.asleepSince else { return }
+                self.sleptSeconds += CACurrentMediaTime() - since
+                self.asleepSince = nil
+            }
+        }
+        // The run loop keeps them for the rest of the app's life, which ends with the probe.
+        CFRunLoopAddObserver(CFRunLoopGetMain(), falling, .commonModes)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), waking, .commonModes)
     }
 
     /// Core Animation commits the frame in an observer at order 2000000 before the run loop
@@ -983,14 +1059,44 @@ final class InteractionLatencyProbe {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
+    /// The work of each frame committed since the current try's first one, while it is timed.
+    private var followingFrames: [Double]?
+    /// Until when frames go into ``followingFrames``: the end of the animation.
+    private var followingFramesEnd: CFTimeInterval = 0
+    /// Whether a frame started after the animation: the last one in it has ended.
+    private var followingFramesEnded = false
+    private var lastCommitAt: CFTimeInterval = 0
+    private var sleptAtLastCommit: CFTimeInterval = 0
+
     private func frameCommitted() {
+        let now = CACurrentMediaTime()
+        // From the last commit to this one, without the time the main thread slept in between
+        // (waiting for input or the display): the work of this frame.
+        // Every frame that started during the animation, so one that stalls across its end counts.
+        if followingFrames != nil, !followingFramesEnded {
+            if lastCommitAt < followingFramesEnd {
+                followingFrames?.append((now - lastCommitAt - (sleptSeconds - sleptAtLastCommit)) * 1000)
+            } else {
+                followingFramesEnded = true
+            }
+        }
+        lastCommitAt = now
+        sleptAtLastCommit = sleptSeconds
         guard let pending, pending.shown() else { return }
         self.pending = nil
-        pending.resume(CACurrentMediaTime())
+        if let seconds = pending.recordsFramesFor {
+            followingFrames = []
+            followingFramesEnded = false
+            followingFramesEnd = now + seconds
+        }
+        pending.resume(now)
     }
 
     /// The time of the first commit after which `shown` holds, or `nil` after the timeout.
-    private func nextFrame(where shown: @escaping () -> Bool) async -> CFTimeInterval? {
+    private func nextFrame(
+        where shown: @escaping () -> Bool,
+        recordingFramesFor seconds: Double? = nil
+    ) async -> CFTimeInterval? {
         await withCheckedContinuation { continuation in
             var finished = false
             let resume: (CFTimeInterval?) -> Void = { value in
@@ -1000,7 +1106,8 @@ final class InteractionLatencyProbe {
             }
             nextPendingID += 1
             let id = nextPendingID
-            pending = PendingFrame(id: id, shown: shown, resume: resume)
+            pending = PendingFrame(
+                id: id, shown: shown, recordsFramesFor: seconds, resume: resume)
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeoutSeconds) { [weak self] in
                 MainActor.assumeIsolated {
                     // A try that showed in time leaves this timer running: it may only end its own

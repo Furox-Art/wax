@@ -1,5 +1,5 @@
 {
-  "_comment": "known: interactions over 50 ms on a Mac today, each with the issue that fixes it (#656) and its checked time when it was listed (measuredMs, null: never showed within 3 s); remove an entry when its fix lands. ci: every interaction's median on GitHub's macOS runner, which is 2-4 times slower than a Mac (null: never shows there, or not timed there yet: interactions added since the last CI run, #680); set it from the CI job's report when a change makes one faster, with room for the runner's swings (docs/latency.md). The rules are in scripts/latency_gate.py and docs/latency.md.",
+  "_comment": "known: interactions over their budget on a Mac today (50 ms, or one display refresh for a `.frames` entry, #752), each with the issue that fixes it (#656) and its checked time when it was listed (measuredMs, null: never showed within 3 s); remove an entry when its fix lands. ci: every interaction's median on GitHub's macOS runner, which is 2-4 times slower than a Mac (null: never shows there, or not timed there yet: interactions added since the last CI run, #680); set it from the CI job's report when a change makes one faster, with room for the runner's swings (docs/latency.md). The rules are in scripts/latency_gate.py and docs/latency.md.",
   "known": {
     "list.clickAfterRange": {
       "issue": 837,
@@ -24,6 +24,10 @@
     "list.shiftDown": {
       "issue": 837,
       "measuredMs": 46
+    },
+    "lyrics.toggle.frames": {
+      "issue": 933,
+      "measuredMs": 20
     },
     "page.artistFromSong": {
       "issue": 798,
@@ -104,6 +108,7 @@
     "sidebar.toggle": 145,
     "queue.toggle": 209,
     "lyrics.toggle": 48,
+    "lyrics.toggle.frames": null,
     "page.search": 104,
     "page.back": 79,
     "page.sidebarClick": 129,

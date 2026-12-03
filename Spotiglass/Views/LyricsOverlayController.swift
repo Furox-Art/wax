@@ -409,9 +409,22 @@ final class LyricsPresentationState: ObservableObject {
 
 /// Runs `work` once, right after Core Animation commits the frame being built now, or when the
 /// run loop it was set up in exits first (a menu's tracking loop, say).
+///
+/// One piece of work per frame, in the order they were asked for: opening the lyrics leaves the
+/// toolbar, the keyboard and the lyrics following the song for after its first frame, and run
+/// together they made the next frame about 37 ms, so the lyrics' fade skipped two steps (#752).
+/// Each of them fits in a frame on its own.
 @MainActor
 enum AfterThisFrame {
+    private static var queue: [@MainActor () -> Void] = []
+
     static func run(_ work: @escaping @MainActor () -> Void) {
+        queue.append(work)
+        guard queue.count == 1 else { return }
+        runNextAfterThisFrame()
+    }
+
+    private static func runNextAfterThisFrame() {
         // Core Animation commits at `beforeWaiting` with order 2,000,000; this one comes after.
         let observer = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault,
@@ -419,7 +432,13 @@ enum AfterThisFrame {
             false,
             2_000_002
         ) { _, _ in
-            MainActor.assumeIsolated { work() }
+            MainActor.assumeIsolated {
+                let work = queue.removeFirst()
+                // Set up before the work runs, so it fires after the frame this work changes:
+                // the run loop doesn't call an observer added while it calls the others.
+                if !queue.isEmpty { runNextAfterThisFrame() }
+                work()
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
@@ -442,32 +461,87 @@ final class LyricsOverlayController: ObservableObject {
 
     /// The lyrics themselves and the page under them: they change in the frame that answers ⌥⌘L.
     let presentation = LyricsPresentationState()
-    /// What frames them (the toolbar's items, the window's name, the player bar's Lyrics buttons,
-    /// the menus) follows one frame later. Swapping the toolbar's items alone took 16-18 ms, the
-    /// menus and the bar another 12, and none of it is what you look at when the lyrics open, so
-    /// it no longer holds back their first frame (#674).
+    /// The window's name and the player bar's Lyrics buttons follow in a frame of their own while
+    /// the lyrics fade (#674, #752).
     let chromePresentation = LyricsPresentationState()
-    private var isChromeUpdateScheduled = false
+    /// Whether the page under the lyrics is off for the keyboard and VoiceOver. Switching that
+    /// reaches every view of the page, about 15 ms: closing, it comes back in a frame of its own
+    /// while the page fades in, so it is usable as it shows; opening, it goes once the fade has
+    /// played (the lyrics cover the page meanwhile).
+    let coverPresentation = LyricsPresentationState()
+    /// The toolbar's items (Close Lyrics and Pop Out for Refresh, Back and Disconnect, #438)
+    /// swap once the fade has played: the window's toolbar laying out its items again takes
+    /// about 20 ms, which made the fade skip a step (#752). They swap at once, as a Mac toolbar
+    /// does: an animation of their own would be cut short by the cover and the menus after them.
+    let toolbarPresentation = LyricsPresentationState()
+    /// What the menu bar reads (Show/Hide Lyrics, the items dimmed while they are open, #438)
+    /// follows last, once the fade has played: the app's scenes and the menu bar rebuilding took
+    /// two frames of 20-35 ms each (#752).
+    let menuPresentation = LyricsPresentationState()
+    /// How long the lyrics take to fade in or out.
+    static let fadeSeconds = 0.22
+    private var afterFade: Timer?
+    /// Counts toggles, so a toggle before the fade's first frame starts only its own wait.
+    private var fadeGeneration = 0
+
+    /// Whether what changes while the lyrics fade has caught up with them opening or closing.
+    var duringFadeIsSettled: Bool {
+        let presented = presentation.isPresented
+        return chromePresentation.isPresented == presented && (presented || !coverPresentation.isPresented)
+    }
 
     /// Opening and closing animate: the lyrics fade in while the page under them fades out.
     var isPresented: Bool {
         get { presentation.isPresented }
         set {
             guard newValue != presentation.isPresented else { return }
-            withAnimation(.easeOut(duration: 0.22)) { presentation.isPresented = newValue }
-            scheduleChromeUpdate()
+            withAnimation(.easeOut(duration: Self.fadeSeconds)) { presentation.isPresented = newValue }
+            scheduleFollowUps()
         }
     }
 
-    private func scheduleChromeUpdate() {
-        guard !isChromeUpdateScheduled else { return }
-        isChromeUpdateScheduled = true
+    /// Everything that frames the lyrics follows them in the frames after, one piece per frame
+    /// (``AfterThisFrame``), so no frame of the fade takes longer than the display's refresh.
+    private func scheduleFollowUps() {
+        if !presentation.isPresented { follow(coverPresentation) }
+        // Animated as before #752: the bar's Lyrics buttons change their tint with the fade.
+        follow(chromePresentation, animated: true)
+        afterFade?.invalidate()
+        afterFade = nil
+        fadeGeneration += 1
+        let generation = fadeGeneration
+        // The fade starts with the frame that shows the lyrics, 30-40 ms after the press: counted
+        // from the press, the toolbar swapped during the fade's last two frames.
+        MainRunLoop.afterThisFrameIsCommitted { [weak self] in
+            guard let self, fadeGeneration == generation else { return }
+            let timer = Timer(timeInterval: Self.fadeSeconds, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.afterFade = nil
+                    // Only for this toggle: if the lyrics toggle again before these frames,
+                    // its own fade is playing and its own wait brings them up to date.
+                    self.follow(self.toolbarPresentation, onlyFor: generation)
+                    self.follow(self.coverPresentation, onlyFor: generation)
+                    self.follow(self.menuPresentation, onlyFor: generation)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            afterFade = timer
+        }
+    }
+
+    /// Brings `state` up to date with the lyrics right after the next frame that can take it;
+    /// with `generation`, only if the lyrics haven't toggled again since.
+    private func follow(_ state: LyricsPresentationState, animated: Bool = false, onlyFor generation: Int? = nil) {
         AfterThisFrame.run { [weak self] in
-            guard let self else { return }
-            isChromeUpdateScheduled = false
+            guard let self, generation.map({ $0 == self.fadeGeneration }) ?? true else { return }
             let presented = presentation.isPresented
-            guard chromePresentation.isPresented != presented else { return }
-            withAnimation(.easeOut(duration: 0.22)) { self.chromePresentation.isPresented = presented }
+            guard state.isPresented != presented else { return }
+            if animated {
+                withAnimation(.easeOut(duration: Self.fadeSeconds)) { state.isPresented = presented }
+            } else {
+                state.isPresented = presented
+            }
         }
     }
 
@@ -651,7 +725,7 @@ struct LyricsOverlayContent: View {
         .modifier(LyricsFollowSongOnceShown(isShowing: isShowing))
         .allowsHitTesting(isShowing)
         .accessibilityHidden(!isShowing)
-        .animation(.easeOut(duration: 0.22)) { lyrics in
+        .animation(.easeOut(duration: LyricsOverlayController.fadeSeconds)) { lyrics in
             lyrics
                 .opacity(isShowing ? 1 : 0)
                 .scaleEffect(isShowing ? 1 : 0.98)
