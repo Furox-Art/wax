@@ -76,12 +76,12 @@ final class SpotifyNetworkGuardObserver: NSObject, XCTestObservation {
     }
 
     func report(_ request: String) {
-        let (testCase, capture) = lock.withLock { () -> (XCTestCase?, ((String) -> Void)?) in
+        let (testCase, handler) = lock.withLock { () -> (XCTestCase?, ((String) -> Void)?) in
             if capture == nil, running == nil { late.append(request) }
             return (running, capture)
         }
-        if let capture {
-            capture(request)
+        if let handler {
+            handler(request)
             return
         }
         testCase?.record(Self.issue(for: request, late: false))
