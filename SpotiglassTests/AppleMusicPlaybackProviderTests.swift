@@ -1157,12 +1157,14 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         }
         let filledIn = AsyncSignal()
         let fillIn = await Self.running {
-            await starts.fillIn(started) { insert in
-                try await adds.add(waitingForIt: false) {
-                    try await insert()
-                    filledIn.signal()
-                }
-            }
+            await starts.fillIn(
+                started,
+                line: { insert in
+                    try await adds.add(waitingForIt: false) {
+                        try await insert()
+                        filledIn.signal()
+                    }
+                })
         }
         XCTAssertEqual(addsSent(), ["add 1 at the end"], "the album went in while Autoplay's song was being taken in")
 
@@ -1457,11 +1459,13 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         let started = try await Self.press(starts, album, at: 12, rows: "album")
         try await player.insertEntries(Starts.fresh([album[13]]), afterCurrent: false)
         let sentBefore = player.commands.count
-        let fill = await starts.fillIn(started) { insert in
-            // Autoplay's add, ahead in the line, goes in before the fill-in's turn.
-            try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
-            try await insert()
-        }
+        let fill = await starts.fillIn(
+            started,
+            line: { insert in
+                // Autoplay's add, ahead in the line, goes in before the fill-in's turn.
+                try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
+                try await insert()
+            })
 
         XCTAssertEqual(player.entries.map(\.title), (13...20).map { "Track \($0)" } + ["Autoplay A"])
         XCTAssertEqual(
