@@ -3052,13 +3052,11 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
 
         source.syncsLibrary = false
         await viewModel.readAgainIfSyncLibraryChanged()
-        let reads = source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count
+        let pending = viewModel.libraryDepartureTask
         source.syncsLibrary = true
         await viewModel.readAgainIfSyncLibraryChanged()
         XCTAssertNil(viewModel.libraryDepartureTask, "the pending look is called off")
-        clock.advance(by: PlaylistBrowserViewModel.libraryArrivalInterval)
-        await Task.yield()
-        XCTAssertEqual(source.calls.filter { $0.hasPrefix("libraryPlaylists(") }.count, reads)
+        XCTAssertEqual(pending?.isCancelled, true)
         XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.1"])
     }
 

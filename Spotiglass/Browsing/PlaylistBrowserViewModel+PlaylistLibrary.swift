@@ -236,6 +236,8 @@ extension PlaylistBrowserViewModel {
         guard generation == libraryArrivalGeneration, syncLibraryLastSeenOn == false, stillListed, looksLeft > 1
         else { return }
         let clock = libraryArrivalClock
+        // Off, on and off again while this look read: the newer set of looks gives way to this one.
+        libraryDepartureTask?.cancel()
         libraryDepartureTask = Task { [weak self] in
             // try?: the wait only fails when cancelled (sign-out), which is checked right below.
             try? await clock.sleep(until: clock.now.advanced(by: Self.libraryArrivalInterval), tolerance: nil)
