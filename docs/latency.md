@@ -55,8 +55,8 @@ slow run into "no report".
 after launch, which no later try can be again. It took 69-110 ms while later ones took 8-40 ms,
 and dropping each step's slowest try hid it (#862). Right after the menu bar changes, the first
 shortcut looked up in it brings SwiftUI's menu items up to date, 50 ms the first time after launch.
-From launch until the first ⌘ shortcut, the app now looks up one nobody uses (⌃⌥⇧⌘F19) whenever the
-menu bar has been quiet for 0.3 s, so that work is done before anyone presses a key
+From launch until the first key or click, the app now looks up one nobody uses (⌃⌥⇧⌘F19) whenever
+the menu bar has been quiet for 0.3 s, so that work is done before anyone presses a key
 ([`MenuBarWarmUp`](../Spotiglass/App/SpotiglassApp.swift)).
 
 The time checked against 50 ms drops the single slowest try, since a busy machine now and then

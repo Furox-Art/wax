@@ -389,8 +389,8 @@ final class SpotiglassApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.prohibited)
     }
 
-    /// Until the first shortcut, the menu bar looks up one nobody uses whenever it has settled, so
-    /// the first real one is quick (#862).
+    /// Until the first key or click, the menu bar looks up a shortcut nobody uses whenever it has
+    /// settled, so the first real one is quick (#862).
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated { MenuBarWarmUp.shared.start() }
     }
@@ -596,9 +596,9 @@ struct QueuePanelWindowMinSize: ViewModifier {
 /// After the menu bar changes, the first shortcut looked up in it pays for bringing SwiftUI's menu
 /// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
 /// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
-/// until the first ⌘ shortcut, each time the menu bar has been quiet for a moment this looks up a
+/// until the first key or click, each time the menu bar has been quiet for a moment this looks up a
 /// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops: later
-/// presses are within 50 ms without it, and it would only add work after every command.
+/// presses are within 50 ms without it, and it would only add work after every click or command.
 @MainActor
 final class MenuBarWarmUp {
     static let shared = MenuBarWarmUp()
@@ -608,12 +608,12 @@ final class MenuBarWarmUp {
     static let quietSeconds = 0.3
 
     private var observers: [NSObjectProtocol] = []
-    private var keyMonitor: Any?
+    private var inputMonitor: Any?
     private var pending: DispatchWorkItem?
     private var warming = false
 
     func start() {
-        guard observers.isEmpty, keyMonitor == nil else { return }
+        guard observers.isEmpty, inputMonitor == nil else { return }
         let names: [Notification.Name] = [
             NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification, NSMenu.didRemoveItemNotification,
         ]
@@ -623,8 +623,12 @@ final class MenuBarWarmUp {
                 MainActor.assumeIsolated { MenuBarWarmUp.shared.menuChanged(menu) }
             }
         }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.modifierFlags.contains(.command) { MainActor.assumeIsolated { MenuBarWarmUp.shared.stop() } }
+        // Any key or click ends it: from then on someone is using the app, and a lookup after a
+        // later menu change would only add a stall right when they might click or press again.
+        inputMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { event in
+            MainActor.assumeIsolated { MenuBarWarmUp.shared.stop() }
             return event
         }
         schedule()
@@ -635,8 +639,8 @@ final class MenuBarWarmUp {
         pending = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        inputMonitor = nil
     }
 
     private func menuChanged(_ menu: NSMenu?) {
