@@ -171,20 +171,26 @@ final class AppleMusicSession: ObservableObject {
         case .authorized:
             let trustsSignIn = reusingRecentSignIn && state == .authorized && signedInRecently
             let invalidations = signInInvalidations
-            let check = Task { [authorization] () -> (canPlay: Bool?, signedIn: Bool?, asked: Bool, account: String?) in
+            let check = Task { [authorization, pendingEdits] () -> (canPlay: Bool?, signedIn: Bool?, asked: Bool) in
+                // Music may have switched to another Apple Account without ever showing signed
+                // out: the pending edits were made in the old one (#898). The account is read
+                // from disk, so this is settled before the subscription check waits on Apple and
+                // a library read meanwhile doesn't lay the old account's edits over the new one.
+                if let account = await authorization.accountIdentity() {
+                    pendingEdits.belong(toAccount: account)
+                }
                 let canPlay = await authorization.canPlayCatalogContent()
-                let account = await authorization.accountIdentity()
                 // A subscription that plays means an account is signed in; only otherwise ask,
                 // and not again so soon after Apple said yes.
-                if canPlay == true || trustsSignIn { return (canPlay, true, false, account) }
-                return (canPlay, await authorization.isSignedInToMusic(), true, account)
+                if canPlay == true || trustsSignIn { return (canPlay, true, false) }
+                return (canPlay, await authorization.isSignedInToMusic(), true)
             }
             // Nothing on screen yet: hold the spinner for the answer, but not for longer than
             // the grace period.
             if !Self.showsLibraryOrSignIn(state) {
                 graceTask = showLibraryAfterGrace(generation: generation)
             }
-            let (canPlay, signedIn, asked, account) = await check.value
+            let (canPlay, signedIn, asked) = await check.value
             guard generation == applyGeneration else { return }
             graceTask?.cancel()
             graceTask = nil
@@ -195,11 +201,6 @@ final class AppleMusicSession: ObservableObject {
             }
             canPlayCatalogContent = canPlay
             state = signedIn == false ? .signedOut : .authorized
-            // Music may have switched to another Apple Account without ever showing signed out:
-            // that account's library isn't the one the pending edits were made in (#898).
-            if state == .authorized, let account {
-                pendingEdits.belong(toAccount: account)
-            }
         case .notDetermined:
             state = .needsPermission
         case .denied, .restricted:

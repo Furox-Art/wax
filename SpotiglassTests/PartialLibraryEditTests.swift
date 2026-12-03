@@ -707,6 +707,34 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertFalse(editor.pending.isRemovedAlbum("l.album"))
     }
 
+    /// The subscription check can wait on Apple's servers for seconds. A library read meanwhile
+    /// must not lay the old account's edits over the new account's library (#898).
+    func testAQuietSwitchIsSettledBeforeTheSubscriptionCheckAnswers() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Road Trip")]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let authorization = AccountMusicAuthorization()
+        authorization.account = "account A"
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        try await makeEditsOfEveryKind(provider, editor, cloud, lookup)
+
+        authorization.account = "account B"
+        let asked = AsyncStream<Void>.makeStream()
+        let answer = AsyncStream<Void>.makeStream()
+        authorization.subscriptionAsked = asked.continuation
+        authorization.subscriptionAnswer = answer.stream
+        let refreshing = Task { await session.refresh() }
+        for await _ in asked.stream { break }
+
+        let listed = try await provider.libraryPlaylists(limit: 100)
+        XCTAssertEqual(listed.map(\.name), ["Road Trip"], "no new Mix, and the old rename isn't laid over it")
+        XCTAssertFalse(editor.pending.isSavedAlbum("1440"))
+        answer.continuation.yield()
+        await refreshing.value
+    }
+
     /// An account change MusicKit announces for the same Apple Account (Sync Library turned on,
     /// the subscription renewed) keeps my edits: the new "Mix" stays until the library lists it.
     func testAnAccountChangeThatKeepsTheSameAppleAccountKeepsThePendingEdits() async throws {
@@ -1122,10 +1150,20 @@ private final class AccountMusicAuthorization: AppleMusicAuthorizing, @unchecked
     let changes = AsyncStream<Void>.makeStream()
     /// Yields after each account change was handled.
     let handled = AsyncStream<Void>.makeStream()
+    /// Told when the subscription check starts.
+    var subscriptionAsked: AsyncStream<Void>.Continuation?
+    /// When set, the subscription check waits for it, like one still waiting on Apple's servers.
+    var subscriptionAnswer: AsyncStream<Void>?
 
     func currentStatus() -> MusicAuthorization.Status { .authorized }
     func requestAuthorization() async -> MusicAuthorization.Status { .authorized }
-    func canPlayCatalogContent() async -> Bool? { false }
+    func canPlayCatalogContent() async -> Bool? {
+        subscriptionAsked?.yield()
+        if let subscriptionAnswer {
+            for await _ in subscriptionAnswer { break }
+        }
+        return false
+    }
     func isSignedInToMusic() async -> Bool? { signedIn }
     func accountChanges() -> AsyncStream<Void> { changes.stream }
     func accountIdentity() async -> String? { account }
