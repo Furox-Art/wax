@@ -3834,6 +3834,53 @@ final class AppleMusicCrossingPlaylistEditsTests: XCTestCase {
         try await expectShown(["B", "A"], "the library has caught up")
     }
 
+    /// [A, B] with nothing pending. I unlike A, then E arrives from another device before I add A
+    /// back through the API (#821). Every read until the library has both edits shows A once, at
+    /// the end.
+    func testASongUnlikedThenARowFromElsewhereThenAddedBackShowsOnceAtTheEnd() async throws {
+        try libraryRows(["A", "B"])
+        try await expectShown(["A", "B"])
+        try await provider.removeSavedTracks(ids: [songA])
+        try await expectShown(["B"], "A left the playlist with the library")
+        try libraryRows(["B", "E"])
+        try await expectShown(["B", "E"], "E from elsewhere")
+
+        try await add(songA)
+        try await expectShown(["B", "E", "A"], "right after the add")
+
+        try libraryRows(["A", "B"])
+        try await expectShown(["B", "A"], "a read from before the unlike and before E")
+        try libraryRows(["A", "B", "E"])
+        try await expectShown(["B", "E", "A"], "a read from before the unlike, with E")
+        try libraryRows(["B"])
+        try await expectShown(["B", "A"], "a read with the unlike, before E")
+        try libraryRows(["B", "E"])
+        try await expectShown(["B", "E", "A"], "a read with the unlike and E but not the add")
+        try libraryRows(["B", "E", "A"])
+        try await expectShown(["B", "E", "A"], "the library has caught up")
+        try await expectShown(["B", "E", "A"])
+    }
+
+    /// [A, A, B]. I remove the first A. A read that stops early with [A, B] is the playlist after
+    /// the removal: it keeps the A that's still there (#821).
+    func testARemovedDuplicateDoesNotHideTheCopyLeftInAReadThatStopsEarly() async throws {
+        try libraryRows(["A", "A", "B"])
+        try await expectShown(["A", "A", "B"])
+        let tracks = try await provider.playlistTracks(playlistID: playlistID, limit: 100, maxPages: 1)
+            .compactMap { item -> MusicTrack? in
+                guard case .track(let track) = item.content else { return nil }
+                return track
+            }
+        try await remove(songA, at: 0)
+        try await expectShown(["A", "B"], "right after the removal")
+
+        let read = [tracks[1], tracks[2]].map {
+            (track: $0, keys: Set([$0.id, AppleMusicPendingLibraryEdits.metadataKey($0)]))
+        }
+        let shown = pending.applied(toPlaylistTracks: read, playlistID: playlistID, isComplete: false)
+        XCTAssertEqual(shown.map(\.name), ["A", "B"])
+    }
+
     /// [A, B]. I add C through the Music app, E arrives from another device, I remove C, F arrives
     /// from another device, I remove B. Every read with the rows from elsewhere shows [A, E, F].
     func testMusicAppEditsMixedWithRowsFromElsewhereKeepEveryRemoval() async throws {
