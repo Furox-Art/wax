@@ -2,6 +2,13 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.161] - 2026-12-03
+
+### Fixed
+
+- When I queued a song again on purpose, Autoplay could mistake it for a stale queue entry and drop it. On Spotify it then added a song that played before my repeat, and on Apple Music it added one more song than needed. Autoplay keeps a song I queued again on purpose as the next thing to play and adds the following songs after my repeat. ([#777](https://github.com/isaaclins/wax/issues/777), [#922](https://github.com/isaaclins/wax/pull/922))
+- When a repeated song started again from its beginning, Autoplay did not notice the change and could let playback stop after it. Autoplay notices when the repeated song starts over and keeps going with the next song. ([#777](https://github.com/isaaclins/wax/issues/777), [#922](https://github.com/isaaclins/wax/pull/922))
+
 ## [0.8.160] - 2026-12-03
 
 ### Fixed
