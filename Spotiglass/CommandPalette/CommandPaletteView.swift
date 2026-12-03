@@ -19,8 +19,8 @@ final class CommandPalettePresence: ObservableObject {
     @Published private(set) var isShown = false
     /// Everything else that follows the palette: the page hidden from VoiceOver, the Search page's
     /// field stepped aside, the panel's own controls usable. It follows right after the frame that
-    /// shows ``isShown`` is committed, so that work lands after the frame that shows or hides the panel instead of
-    /// holding it back past 50 ms (#671). Nobody can tell a frame's difference in any of it.
+    /// shows or hides the panel is committed, instead of holding that frame back past 50 ms (#671).
+    /// Nobody can tell a frame's difference in any of it.
     @Published private(set) var isPresented = false
 
     func set(_ presented: Bool) {

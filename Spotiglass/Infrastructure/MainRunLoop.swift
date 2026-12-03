@@ -7,8 +7,9 @@ enum MainRunLoop {
     ///
     /// When exactly: Core Animation commits in a run loop observer at `beforeWaiting`, order
     /// 2,000,000; this one runs at order 2,000,001 of the same `beforeWaiting`, in any common mode
-    /// (a menu's or a sheet's tracking loop too). A run loop that exits instead of sleeping (a
-    /// nested run ending) runs it on its way out.
+    /// (a menu's or a sheet's tracking loop too). A run of the run loop that returns instead of
+    /// sleeping (AppKit's event loop after each event it takes, a nested run ending) runs it on its
+    /// way out, also right after Core Animation's commit, which runs on the way out too.
     ///
     /// Not `DispatchQueue.main.async`: the run loop drains the main queue before it commits, so the
     /// work still lands in the frame. Not a zero-interval timer either: after handling an event the
