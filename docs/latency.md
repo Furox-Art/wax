@@ -460,26 +460,26 @@ on top, in ms:
 
 | Step | Medians | `ci` |
 |---|---|---|
-| `playback.next` | 36, 45 | 68 |
-| `playback.previous` | 39, 34 | 58 |
+| `playback.next` | 45, 36 | 68 |
+| `playback.previous` | 34, 39 | 58 |
 | `menu.playlist` | 21, 21 | 32 |
-| `menu.album` | 21, 20 | 32 |
-| `player.scrub` | 89, 57 | 133 |
-| `player.volume` | 44, 41 | 66 |
-| `page.artistFromSong` | 102, 78 | 153 |
-| `queue.playNow` | 54, 42 | 81 |
-| `switcher.open` | 32, 29 | 48 |
-| `palette.pick` | 112, 64 | 168 |
-| `palette.pin` | 32, 25 | 47 |
-| `settings.colorScheme` | 296, 259 | 443 |
-| `settings.language` | 304, 296 | 457 |
+| `menu.album` | 20, 21 | 32 |
+| `player.scrub` | 57, 88 | 133 |
+| `player.volume` | 41, 44 | 66 |
+| `page.artistFromSong` | 78, 102 | 153 |
+| `queue.playNow` | 42, 54 | 81 |
+| `switcher.open` | 29, 32 | 48 |
+| `palette.pick` | 64, 112 | 168 |
+| `palette.pin` | 25, 32 | 47 |
+| `settings.colorScheme` | 259, 296 | 443 |
+| `settings.language` | 296, 304 | 457 |
 | `settings.shortcut` | 25, 25 | 38 |
-| `lyrics.holdLine` | 53, 47 | 79 |
-| `lyrics.holdRelease` | 41, 49 | 73 |
-| `popOut.holdLine` | 48, 43 | 72 |
-| `popOut.holdRelease` | 33, 46 | 69 |
-| `popOut.strip.holdLine` | 33, 35 | 53 |
-| `popOut.strip.holdRelease` | 37, 42 | 62 |
+| `lyrics.holdLine` | 47, 53 | 79 |
+| `lyrics.holdRelease` | 49, 41 | 73 |
+| `popOut.holdLine` | 43, 48 | 72 |
+| `popOut.holdRelease` | 46, 33 | 69 |
+| `popOut.strip.holdLine` | 35, 33 | 53 |
+| `popOut.strip.holdRelease` | 42, 37 | 62 |
 
 None of the 18 green runs of the latency job between them and the evening before would have
 failed against these times. `player.scrub` misses one of its 8 tries in every run there (the
