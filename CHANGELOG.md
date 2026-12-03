@@ -2,6 +2,18 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.172] - 2026-12-03
+
+### Fixed
+
+- In the command palette, keyboard focus could sometimes jump back from the page after pressing esc. The palette now keeps keyboard focus where it belongs. ([#759](https://github.com/isaaclins/wax/issues/759), [#951](https://github.com/isaaclins/wax/pull/951))
+
+### Behind the scenes
+
+- Three separate helpers ran work right after each frame, each with its own timing, so a later fix could pick the wrong one and run work in a frame it should have left alone. One shared helper runs that work right after the frame is committed, and its timing is documented. ([#759](https://github.com/isaaclins/wax/issues/759), [#951](https://github.com/isaaclins/wax/pull/951))
+- The latency test could not time switching services with ⌃1 and ⌃2, or removing a song from the queue, because screenshot mode had no Apple Music stand-in. Screenshot mode has an Apple Music stand-in with its own sample library, so the test times both interactions. ([#805](https://github.com/isaaclins/wax/issues/805), [#939](https://github.com/isaaclins/wax/issues/939), [#943](https://github.com/isaaclins/wax/pull/943))
+- The latency test often lost its first try on the first long-playlist step, because the list was still filling in when the try started. The test waits until the whole long playlist is loaded before any try, so no try is lost. ([#864](https://github.com/isaaclins/wax/issues/864), [#950](https://github.com/isaaclins/wax/pull/950))
+
 ## [0.8.171] - 2026-12-03
 
 ### Fixed
