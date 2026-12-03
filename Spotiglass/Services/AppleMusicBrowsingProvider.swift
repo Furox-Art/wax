@@ -379,10 +379,12 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
                         tracks: AppleMusicItemMapping.playlistItems(shown), totalAvailable: shown.count))
             }
         }
+        // Both waits run side by side, so the list waits at most one deadline for the two.
+        async let ratingsLookedUp: Void = lookUpRatings(songs)
         if let albumSongsShown {
             await AppleMusicContentRatings.first(of: albumSongsShown, or: ratingsDeadline)
         }
-        await lookUpRatings(songs)
+        await ratingsLookedUp
         let tracks = applyingPendingEdits(toLibrarySongs: songs, isComplete: read < cap)
         return MusicSavedTracksResult(
             tracks: AppleMusicItemMapping.playlistItems(tracks),

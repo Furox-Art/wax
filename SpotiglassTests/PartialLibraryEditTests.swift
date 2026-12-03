@@ -696,24 +696,35 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(statuses, [true, true])
     }
 
-    /// The album's songs are read again and that read hangs: Liked Songs doesn't wait for it
-    /// past the ratings deadline (the read carries on for the next one).
+    /// The album's songs are read again and that read hangs: Liked Songs waits for it no longer
+    /// than for its ratings, in the same wait rather than one after the other, and the read
+    /// carries on for the next one. The deadline only passes once both waits are in it.
     func testAHangingAlbumSongsReadDoesNotHoldUpLikedSongs() async throws {
         let (editor, lookup, _) = appleMusicEditor()
         lookup.catalogAlbumTracksByID["1440"] = [Self.albumTrack(id: "11", name: "Numbers")]
         lookup.catalogAlbumTracksError = URLError(.timedOut)
         try await editor.saveAlbums(ids: ["1440"])
         lookup.catalogAlbumTracksError = nil
-        let (released, release) = AsyncStream<Void>.makeStream()
+        let (lookupReleased, releaseLookup) = AsyncStream<Void>.makeStream()
         lookup.catalogAlbumTracksGate = {
-            for await _ in released { break }
+            for await _ in lookupReleased { break }
         }
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (deadlinePassed, passDeadline) = AsyncStream<Void>.makeStream()
         var provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
-        provider.ratingsDeadline = {}
+        provider.ratingsDeadline = {
+            enter.yield()
+            for await _ in deadlinePassed {}
+        }
 
-        let whileHanging = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        let read = Task { try await provider.currentUserSavedTracks(limit: 50, maxPages: nil) }
+        var waits = entered.makeAsyncIterator()
+        _ = await waits.next()
+        _ = await waits.next()
+        passDeadline.finish()
+        let whileHanging = try await read.value
         XCTAssertEqual(whileHanging.tracks.count, 0)
-        release.yield()
+        releaseLookup.yield()
     }
 
     /// I remove the album again before its songs could be read: they don't show up afterwards.
