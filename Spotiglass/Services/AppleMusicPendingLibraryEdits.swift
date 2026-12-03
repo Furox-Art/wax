@@ -1003,13 +1003,13 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
 
     private func remember(_ read: LastRead, playlistID: String) {
         guard playlistEdits[playlistID] == nil else { return }
+        var read = read
         // A read that already lacks the songs an earlier read listed and a removal took out is
         // the playlist after the removal, maybe with rows changed elsewhere since: keep where
         // those songs were, so an edit made from it still knows (#821).
         if read.leftOut.isEmpty, let last = lastReads[playlistID], let merged = Self.read(read, keepingLeftOutOf: last)
         {
-            lastReads[playlistID] = merged
-            return
+            read = merged
         }
         // A read too long to keep doesn't push out the others.
         guard read.ids.count <= Self.rememberedRows else {
@@ -1226,7 +1226,7 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         let inOrder = steps.first { candidate in
             guard candidate.misses == fewest else { return false }
             let entries = fit.entries(candidate.step)
-            let position = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1, $0) })
+            let position = Dictionary(entries.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             let positions = fit.pairs(candidate.step).compactMap { $0.flatMap { position[$0] } }
             return zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 }
         }
