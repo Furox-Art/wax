@@ -1042,18 +1042,27 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
                 removedIDs.contains(read.ids[$0]) || !read.keys(at: $0).isDisjoint(with: removedKeys)
             })
         else { return nil }
-        // The left-out rows of `last` that go before each row of `read`, matched in order.
+        // The left-out rows of `last` that go before each row of `read`, matched in order. Each
+        // ID's rows in `read`, with how many lie before the next row to match: one pass over each
+        // read, however much changed between them.
+        var rowsByID: [String: (rows: [Int], passed: Int)] = [:]
+        for (index, id) in read.ids.enumerated() { rowsByID[id, default: ([], 0)].rows.append(index) }
         var before: [Int: [Int]] = [:]
         var waiting: [Int] = []
         var next = read.ids.startIndex
         for index in last.ids.indices {
             if last.leftOut[index] != nil {
                 waiting.append(index)
-            } else if let match = read.ids[next...].firstIndex(of: last.ids[index]) {
-                if !waiting.isEmpty { before[match, default: []] += waiting }
-                waiting = []
-                next = match + 1
+                continue
             }
+            guard var found = rowsByID[last.ids[index]] else { continue }
+            while found.passed < found.rows.count, found.rows[found.passed] < next { found.passed += 1 }
+            rowsByID[last.ids[index]] = found
+            guard found.passed < found.rows.count else { continue }
+            let match = found.rows[found.passed]
+            if !waiting.isEmpty { before[match, default: []] += waiting }
+            waiting = []
+            next = match + 1
         }
         var ids: [String] = []
         var keys: [Set<String>] = []
