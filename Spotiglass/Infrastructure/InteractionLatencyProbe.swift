@@ -135,10 +135,31 @@ final class InteractionLatencyProbe {
         /// counting, and held to one display refresh: a frame that takes longer makes the
         /// animation skip a step (#752).
         var followUp: ((InteractionLatencyProbe) -> (seconds: Double, settled: () -> Bool))? = nil
+        /// Timed on one try only: for the first time something happens after launch, which the
+        /// tries after it can't show again (#862).
+        var once = false
     }
 
     private static var steps: [Step] {
         [
+            // First, before any other key: the first menu bar shortcut after launch took 70-110 ms
+            // while every later one took 8-40 ms (#862). Every other step's slowest try is dropped,
+            // which hid it.
+            Step(
+                id: "menu.firstShortcut",
+                title: "⌥⌘S, the first menu bar shortcut after launch",
+                start: { probe in
+                    let was = probe.playback.shuffleEnabled
+                    probe.press(.s, [.command, .option])
+                    return { probe.playback.shuffleEnabled != was }
+                },
+                done: { probe in
+                    let was = probe.playback.shuffleEnabled
+                    probe.press(.s, [.command, .option])
+                    _ = await probe.waitUntil { $0.playback.shuffleEnabled != was }
+                },
+                once: true
+            ),
             Step(id: "playback.toggle.key", title: "Space pauses or resumes") { probe in
                 let wasPlaying = probe.isPlaying
                 probe.press(.space)
@@ -995,7 +1016,7 @@ final class InteractionLatencyProbe {
         var problems: [String] = []
         var frameTimes: [Double] = []
         var frameProblems: [String] = []
-        for _ in 0..<Self.tries {
+        for _ in 0..<(step.once ? 1 : Self.tries) {
             try? await Task.sleep(for: .seconds(Self.settleSeconds))  // try?: only cancelled when the app quits
             await resetBetweenSteps(keepPalette: step.id == "palette.type" || step.id == "palette.close")
             guard await step.prepare(self) else {
@@ -1602,7 +1623,7 @@ final class InteractionLatencyProbe {
         center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
             guard let menu = note.object as? NSMenu else { return }
             MainActor.assumeIsolated {
-                guard let self, !Self.isInMenuBar(menu) else { return }
+                guard let self, !MenuBarWarmUp.isInMenuBar(menu) else { return }
                 self.openMenu = menu
                 self.menuOpenedSinceInput = true
                 self.menuOpenedAt = self.menuOpenedAt ?? CACurrentMediaTime()
@@ -1620,15 +1641,6 @@ final class InteractionLatencyProbe {
                 self.openMenu = nil
             }
         }
-    }
-
-    private static func isInMenuBar(_ menu: NSMenu) -> Bool {
-        var current: NSMenu? = menu
-        while let item = current {
-            if item === NSApp.mainMenu { return true }
-            current = item.supermenu
-        }
-        return false
     }
 
     /// Untimed: closes the menu a try opened. A menu that showed has closed itself already (see

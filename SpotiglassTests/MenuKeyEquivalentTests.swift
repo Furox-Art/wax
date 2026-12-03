@@ -185,6 +185,50 @@ final class MenuKeyEquivalentTests: XCTestCase {
         }
     }
 
+    /// At launch the app looks up ⌃⌥⇧⌘F19 in the menu bar, so the first real shortcut doesn't
+    /// pay for the first lookup (#862). No item in the real menu bar has it, so it runs nothing.
+    func testTheLaunchWarmUpLooksUpAShortcutNoMenuItemHas() throws {
+        AppKitTestSupport.activateAppIfNeeded()
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
+        let menu = try XCTUnwrap(NSApp.mainMenu)
+        let taken = menuKeyEquivalentItems(in: menu).filter {
+            $0.key.unicodeScalars.first?.value == UInt32(NSF19FunctionKey)
+                && $0.modifiers == SpotiglassApplicationDelegate.warmUpModifiers
+        }
+        XCTAssertTrue(taken.isEmpty, "the warm-up shortcut runs \(taken.map(\.path))")
+        XCTAssertTrue(SpotiglassApplicationDelegate.warmUpShortcuts(in: menu))
+    }
+
+    /// A shortcut someone set to ⌃⌥⇧⌘F19 themselves: the warm-up leaves the menu alone, so the
+    /// command doesn't run at launch.
+    func testTheLaunchWarmUpNeverRunsAnItemWithItsShortcut() throws {
+        final class Target: NSObject {
+            var ran = 0
+            @objc func run(_ sender: Any?) { ran += 1 }
+        }
+        let target = Target()
+        let item = NSMenuItem(
+            title: "Mine", action: #selector(Target.run(_:)),
+            keyEquivalent: String(Character(UnicodeScalar(UInt16(NSF19FunctionKey))!)))
+        item.keyEquivalentModifierMask = SpotiglassApplicationDelegate.warmUpModifiers
+        item.target = target
+        let submenu = NSMenu(title: "Sub")
+        submenu.addItem(item)
+        let menu = NSMenu(title: "Main")
+        menu.addItem(withTitle: "Sub", action: nil, keyEquivalent: "").submenu = submenu
+
+        XCTAssertFalse(SpotiglassApplicationDelegate.warmUpShortcuts(in: menu))
+        XCTAssertEqual(target.ran, 0)
+
+        // The same key, pressed for real, does run it: the warm-up held back on purpose.
+        let press = try XCTUnwrap(
+            InteractionLatencyProbe.keyEvent(
+                code: UInt16(SpotiglassApplicationDelegate.warmUpKeyCode),
+                SpotiglassApplicationDelegate.warmUpModifiers, arrow: false, keyDown: true))
+        XCTAssertTrue(menu.performKeyEquivalent(with: press))
+        XCTAssertEqual(target.ran, 1)
+    }
+
     func testRepeatCycleCommandAdvancesThroughAllModes() async {
         let manager = CommandPaletteManager(keymapStore: makeStore())
         manager.playbackTransportMutationPrerequisite = { true }

@@ -389,6 +389,44 @@ final class SpotiglassApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.prohibited)
     }
 
+    /// Until the first shortcut, the menu bar looks up one nobody uses whenever it has settled, so
+    /// the first real one is quick (#862).
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { MenuBarWarmUp.shared.start() }
+    }
+
+    /// The shortcut the warm-up looks up: ⌃⌥⇧⌘F19, which no keyboard has a key for unless it
+    /// is mapped there on purpose. Code 80 is F19.
+    static let warmUpKeyCode: CGKeyCode = 80
+    static let warmUpModifiers: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+
+    /// Looks up the warm-up shortcut in `menu`, the way a key press does, unless an item in it
+    /// has that shortcut: then it would run. Returns whether it looked.
+    @MainActor
+    @discardableResult
+    static func warmUpShortcuts(in menu: NSMenu) -> Bool {
+        guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: warmUpKeyCode, keyDown: true) else {
+            return false
+        }
+        cgEvent.flags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+        // Made from a Core Graphics event, as a real press is: SwiftUI's menu items skip a key
+        // made with `NSEvent.keyEvent` (#677), and so would the warm-up.
+        guard let event = NSEvent(cgEvent: cgEvent), let key = event.charactersIgnoringModifiers, !key.isEmpty,
+            !hasItem(in: menu, keyEquivalent: key, modifiers: warmUpModifiers)
+        else { return false }
+        _ = menu.performKeyEquivalent(with: event)
+        return true
+    }
+
+    @MainActor
+    static func hasItem(in menu: NSMenu, keyEquivalent key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        menu.items.contains { item in
+            (item.keyEquivalent.lowercased() == key.lowercased()
+                && item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == modifiers)
+                || item.submenu.map { hasItem(in: $0, keyEquivalent: key, modifiers: modifiers) } == true
+        }
+    }
+
     /// Clicking the Dock icon with no main window open brings one back. The pop-out lyrics window
     /// counts as a visible window, so with only it open the system would bring nothing back
     /// (#439): open a main window the way File › New Window does.
@@ -552,5 +590,81 @@ struct QueuePanelWindowMinSize: ViewModifier {
             minWidth: Self.minWidth(isQueueVisible: queuePanel.isOn),
             minHeight: SpotiglassApp.windowMinHeight
         )
+    }
+}
+
+/// After the menu bar changes, the first shortcut looked up in it pays for bringing SwiftUI's menu
+/// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
+/// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
+/// until the first ⌘ shortcut, each time the menu bar has been quiet for a moment this looks up a
+/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops: later
+/// presses are within 50 ms without it, and it would only add work after every command.
+@MainActor
+final class MenuBarWarmUp {
+    static let shared = MenuBarWarmUp()
+
+    /// How long the menu bar stays unchanged before the warm-up runs: SwiftUI changes it in
+    /// bursts (several at launch, one after a command), and one lookup after a burst covers it.
+    static let quietSeconds = 0.3
+
+    private var observers: [NSObjectProtocol] = []
+    private var keyMonitor: Any?
+    private var pending: DispatchWorkItem?
+    private var warming = false
+
+    func start() {
+        guard observers.isEmpty, keyMonitor == nil else { return }
+        let names: [Notification.Name] = [
+            NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification, NSMenu.didRemoveItemNotification,
+        ]
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                let menu = note.object as? NSMenu
+                MainActor.assumeIsolated { MenuBarWarmUp.shared.menuChanged(menu) }
+            }
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.modifierFlags.contains(.command) { MainActor.assumeIsolated { MenuBarWarmUp.shared.stop() } }
+            return event
+        }
+        schedule()
+    }
+
+    func stop() {
+        pending?.cancel()
+        pending = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
+    private func menuChanged(_ menu: NSMenu?) {
+        // The lookup brings the items up to date, which changes them too.
+        guard !warming, let menu, Self.isInMenuBar(menu) else { return }
+        schedule()
+    }
+
+    private func schedule() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let menu = NSApp.mainMenu else { return }
+                self.warming = true
+                SpotiglassApplicationDelegate.warmUpShortcuts(in: menu)
+                self.warming = false
+            }
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds, execute: work)
+    }
+
+    static func isInMenuBar(_ menu: NSMenu) -> Bool {
+        var current: NSMenu? = menu
+        while let item = current {
+            if item === NSApp.mainMenu { return true }
+            current = item.supermenu
+        }
+        return false
     }
 }
