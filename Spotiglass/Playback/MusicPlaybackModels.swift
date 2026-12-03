@@ -367,7 +367,17 @@ extension QueueItem {
 
 /// What plays after the current item (Spotify: `GET /v1/me/player/queue`).
 struct MusicPlaybackQueue: Equatable {
+    /// Where a queue answer comes from (#777).
+    enum Origin: Equatable {
+        /// Read from the player itself (Apple Music): it always matches what plays.
+        case player
+        /// A server's answer (Spotify's Web API), with what it says plays now. It can still be
+        /// the answer from before the latest song change.
+        case server(playing: MusicPlaybackItem?)
+    }
+
     let queue: [MusicPlaybackItem]
+    var origin: Origin = .player
 }
 
 /// Repeat mode of the active player. Raw values match Spotify's `repeat_state`

@@ -66,9 +66,16 @@ protocol QueueAutoplayPlayer: AnyObject {
 struct QueueAutoplayUpcoming: Equatable {
     /// Every item ahead, songs and episodes, in the order they play.
     var items: [MusicPlaybackItem]
+    /// Where the answer comes from, and for a server's what it says plays (#777).
+    var origin: MusicPlaybackQueue.Origin
 
-    init(items: [MusicPlaybackItem]) {
+    init(items: [MusicPlaybackItem], origin: MusicPlaybackQueue.Origin = .player) {
         self.items = items
+        self.origin = origin
+    }
+
+    init(_ queue: MusicPlaybackQueue) {
+        self.init(items: queue.queue, origin: queue.origin)
     }
 
     var tracks: [MusicTrack] {
@@ -79,12 +86,30 @@ struct QueueAutoplayUpcoming: Equatable {
     }
 
     /// Right after a song change Spotify can still answer with the queue from before it, which
-    /// lists the song that just started first. That song is playing, not ahead.
-    func withoutPlaying(_ playingKeys: Set<String>) -> QueueAutoplayUpcoming {
-        guard case .track(let first) = items.first,
+    /// lists the song that just started first. That song is playing, not ahead. Such an answer
+    /// still says the song before it plays; one that already says this song plays is current,
+    /// so the same song first is one queued again on purpose and stays ahead (#777). A read from
+    /// the player itself can't lag.
+    ///
+    /// `songRestarted`: the song started again from a copy of it queued next, so the answer
+    /// says this song plays either way and can't tell; its first copy is the one playing.
+    func withoutPlaying(_ playingKeys: Set<String>, songRestarted: Bool = false) -> QueueAutoplayUpcoming {
+        guard case .server(let answerPlaying) = origin,
+            case .track(let first) = items.first,
             !QueueAutoplayIdentity.keys(first).isDisjoint(with: playingKeys)
         else { return self }
-        return QueueAutoplayUpcoming(items: Array(items.dropFirst()))
+        if !songRestarted, case .track(let playing) = answerPlaying,
+            !QueueAutoplayIdentity.keys(playing).isDisjoint(with: playingKeys)
+        {
+            return self
+        }
+        return QueueAutoplayUpcoming(items: Array(items.dropFirst()), origin: origin)
+    }
+
+    /// Whether the first item ahead is another copy of the song playing.
+    func startsWithCopy(of playingKeys: Set<String>) -> Bool {
+        guard case .track(let first) = items.first else { return false }
+        return !QueueAutoplayIdentity.keys(first).isDisjoint(with: playingKeys)
     }
 }
 
@@ -306,6 +331,16 @@ final class QueueAutoplay: ObservableObject {
     private var removedKeys: Set<String> = []
     private var currentKeys: Set<String> = []
     private var currentSeed: QueueAutoplaySeed?
+    /// Where the song playing was at the last report, to tell it starting again from the top.
+    private var currentPosition: Int?
+    /// The last queue read had another copy of the song playing next, queued on purpose (#777).
+    /// That copy starting is no new song by identity, so it is told by the song starting again.
+    private var copyOfCurrentAhead = false
+    /// The song just started again from that copy: the next read takes its first copy as playing.
+    private var currentRestarted = false
+    /// A song that goes back by more than this to within ``restartWindow`` of its start started
+    /// again.
+    static let restartWindow = 3000
     /// The tracks the last queue read returned and the ones added since, by URI, so a song that
     /// starts keeps its artist IDs.
     private var knownTracks: [String: MusicTrack] = [:]
@@ -418,7 +453,9 @@ final class QueueAutoplay: ObservableObject {
         // Only a song that plays counts: a paused one (restored at launch, or skipped to while
         // paused) counts once it plays.
         case .playing(let item):
-            nowPlayingChanged(QueueAutoplaySeed(uri: item.uri, title: item.name, artists: item.artists))
+            nowPlayingChanged(
+                QueueAutoplaySeed(uri: item.uri, title: item.name, artists: item.artists),
+                positionMilliseconds: item.positionMilliseconds)
         case .disconnected, .unavailable:
             sessionEnded()
         case .connecting, .ready, .transferring, .paused, .error:
@@ -448,11 +485,24 @@ final class QueueAutoplay: ObservableObject {
     }
 
     /// The player moved to another song (it finished or was skipped) or to none.
-    func nowPlayingChanged(_ seed: QueueAutoplaySeed?) {
+    /// `positionMilliseconds`, when known, tells a copy of the song queued next starting from
+    /// a report of the same song going on.
+    func nowPlayingChanged(_ seed: QueueAutoplaySeed?, positionMilliseconds: Int? = nil) {
         guard let seed else { return }
         let keys = seed.identityKeys
-        guard keys.isDisjoint(with: currentKeys) else { return }
+        let lastPosition = currentPosition
+        currentPosition = positionMilliseconds
+        guard keys.isDisjoint(with: currentKeys) else {
+            if let positionMilliseconds, let lastPosition,
+                positionMilliseconds < Self.restartWindow, lastPosition - positionMilliseconds > Self.restartWindow
+            {
+                songStartedAgain()
+            }
+            return
+        }
         currentKeys = keys
+        copyOfCurrentAhead = false
+        currentRestarted = false
         let enriched = seed.uri.flatMap { knownTracks[$0] }.map { QueueAutoplaySeed(track: $0) } ?? seed
         let command = songCommandSent()
         if status == .heldAfterJumps, command == .newQueue {
@@ -495,6 +545,17 @@ final class QueueAutoplay: ObservableObject {
         kick()
     }
 
+    /// The song playing started again from the top. When a copy of it was queued next, that copy
+    /// is playing now and is no longer ahead, so Autoplay looks again (#777).
+    private func songStartedAgain() {
+        guard copyOfCurrentAhead else { return }
+        copyOfCurrentAhead = false
+        currentRestarted = true
+        guard isEnabled, status != .heldAfterJumps else { return }
+        owed += 1
+        kick()
+    }
+
     /// The listener took these songs out of the queue.
     func listenerRemoved(_ tracks: [MusicTrack]) {
         for track in tracks { removedKeys.formUnion(QueueAutoplayIdentity.keys(track)) }
@@ -516,6 +577,9 @@ final class QueueAutoplay: ObservableObject {
         removedKeys = []
         currentKeys = []
         currentSeed = nil
+        currentPosition = nil
+        copyOfCurrentAhead = false
+        currentRestarted = false
         knownTracks = [:]
         owed = 0
         lastAddAt = nil
@@ -556,7 +620,10 @@ final class QueueAutoplay: ObservableObject {
             let upcoming: [MusicTrack]
             let itemsAhead: Int
             do {
-                let queued = try await player.autoplayUpcoming().withoutPlaying(currentKeys)
+                let restarted = currentRestarted
+                currentRestarted = false
+                let queued = try await player.autoplayUpcoming().withoutPlaying(currentKeys, songRestarted: restarted)
+                copyOfCurrentAhead = queued.startsWithCopy(of: currentKeys)
                 upcoming = queued.tracks
                 itemsAhead = queued.items.count
             } catch {
@@ -733,7 +800,7 @@ final class ProviderQueueAutoplayPlayer: QueueAutoplayPlayer {
     }
 
     func autoplayUpcoming() async throws -> QueueAutoplayUpcoming {
-        QueueAutoplayUpcoming(items: try await provider.fetchQueue().queue)
+        QueueAutoplayUpcoming(try await provider.fetchQueue())
     }
 
     func autoplayAppend(_ track: MusicTrack, isWanted: @escaping @MainActor () -> Bool) async throws {

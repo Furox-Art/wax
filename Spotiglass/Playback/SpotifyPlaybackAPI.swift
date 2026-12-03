@@ -101,23 +101,26 @@ private struct SpotifyDevicesListDTO: Decodable {
 }
 
 private struct SpotifyQueueResponseDTO: Decodable {
-    // `currently_playing` is deliberately not decoded: the now-playing track
-    // comes from the Web Playback SDK, and the queue endpoint's copy of it was
-    // only ever stored, never read.
+    /// What this answer says plays now. The app shows the now-playing song from the Web Playback
+    /// SDK; this copy only tells whether the answer is from before the latest song change (#777).
+    let currentlyPlaying: SpotifyQueueUnionDTO?
     let queue: [SpotifyQueueUnionDTO]
 
     enum CodingKeys: String, CodingKey {
+        case currentlyPlaying = "currently_playing"
         case queue
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // try?: an item this app can't read leaves it unknown instead of failing the whole queue.
+        currentlyPlaying = (try? container.decodeIfPresent(SpotifyQueueUnionDTO.self, forKey: .currentlyPlaying)) ?? nil
         queue = try container.decodeIfPresent([SpotifyQueueUnionDTO].self, forKey: .queue) ?? []
     }
 
     func domainModel() -> MusicPlaybackQueue {
         let queued = queue.compactMap(\.domainModel)
-        return MusicPlaybackQueue(queue: queued)
+        return MusicPlaybackQueue(queue: queued, origin: .server(playing: currentlyPlaying?.domainModel))
     }
 }
 
