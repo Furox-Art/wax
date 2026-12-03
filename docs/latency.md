@@ -449,16 +449,47 @@ So 50 ms can't be reached for resume and skips with Apple Music. What Wax does i
   what the app can see; the sound follows it by about another 30-200 ms (the table's times minus
   the log's). A start that never comes is logged after 10 s.
 
+## CI times of the newer steps
+
+Seek, shuffle, repeat and ⌘[ have shown on CI's runner since #677; their CI times are the slower
+median of two runs each (seek 27 and 41 ms, ⌘[ 59 and 79), as one run is a thin base for a 2x
+check. Next and previous (shown since #687), the interactions #680 and #801 added and
+`settings.shortcut` (#800) and the lyrics' hold steps got theirs the same way (#802): the slower
+median of the two main runs on the morning of 2026-12-03 (06:41 and 06:58 UTC) with half again
+on top, in ms:
+
+| Step | Medians | `ci` |
+|---|---|---|
+| `playback.next` | 36, 45 | 68 |
+| `playback.previous` | 39, 34 | 58 |
+| `menu.playlist` | 21, 21 | 32 |
+| `menu.album` | 21, 20 | 32 |
+| `player.scrub` | 89, 57 | 133 |
+| `player.volume` | 44, 41 | 66 |
+| `page.artistFromSong` | 102, 78 | 153 |
+| `queue.playNow` | 54, 42 | 81 |
+| `switcher.open` | 32, 29 | 48 |
+| `palette.pick` | 112, 64 | 168 |
+| `palette.pin` | 32, 25 | 47 |
+| `settings.colorScheme` | 296, 259 | 443 |
+| `settings.language` | 304, 296 | 457 |
+| `settings.shortcut` | 25, 25 | 38 |
+| `lyrics.holdLine` | 53, 47 | 79 |
+| `lyrics.holdRelease` | 41, 49 | 73 |
+| `popOut.holdLine` | 48, 43 | 72 |
+| `popOut.holdRelease` | 33, 46 | 69 |
+| `popOut.strip.holdLine` | 33, 35 | 53 |
+| `popOut.strip.holdRelease` | 37, 42 | 62 |
+
+None of the 18 green runs of the latency job between them and the evening before would have
+failed against these times. `player.scrub` misses one of its 8 tries in every run there (the
+check allows one).
+
 ## What isn't measured yet
 
 - **Apple Music's screens.** The probe runs on screenshot mode's Spotify stand-in, because CI has
   no Apple Music account. The views are the same for both services; the data behind them isn't.
-- **Next and previous on CI's runner** have no CI time yet, since they only show since #687.
-  Seek, shuffle, repeat and ⌘[ have shown there since #677; their CI times are the slower median
-  of two runs each (seek 27 and 41 ms, ⌘[ 59 and 79), as one run is a thin base for a 2x check.
 - **What the probe can't press** (#800) is in the next section, with how each is checked instead.
-- **The new interactions on CI's runner** (#680) have no `ci` time yet: the first CI run's report
-  sets them.
 
 To add an interaction, add a `Step` to `InteractionLatencyProbe.steps` with what to press and how
 to tell it showed.
