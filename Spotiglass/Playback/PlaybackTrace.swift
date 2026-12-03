@@ -88,11 +88,9 @@ final class PlaybackTrace {
     }
 
     /// The app sends `command` to the player. The line names the last request and how long ago it
-    /// was, and marks a command sent again within ``repeatWindow``.
-    /// `planned` is how many sends of this command the app is making on purpose in a row (songs
-    /// carried into a new queue); the last request's own count applies otherwise. A run within
-    /// that count is numbered instead of marked as a repeat.
-    func command(_ command: String, _ detail: String = "", planned: Int? = nil) {
+    /// was, and marks a command sent again within ``repeatWindow``. A run within the last request's
+    /// own count (several songs added at once) is numbered instead of marked as a repeat.
+    func command(_ command: String, _ detail: String = "") {
         let at = now()
         lastCommandAt = at
         if Self.movesToAnotherSong(command, detail) { lastSongCommand = (command, at) }
@@ -111,7 +109,7 @@ final class PlaybackTrace {
         } else {
             line += " (no request since launch)"
         }
-        let expected = planned ?? lastRequest?.planned ?? 1
+        let expected = lastRequest?.planned ?? 1
         if run > 1, run <= expected {
             line += " (\(run) of \(expected) asked for)"
         } else if run > 1 {

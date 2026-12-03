@@ -35,11 +35,6 @@ final class PlaybackTraceTests: XCTestCase {
         trace.request("pause", file: "Spotiglass/PlaybackControlsView.swift", line: 625)
         trace.command("pause")
         XCTAssertFalse(lines[8].contains("REPEATED"), lines[8])
-        // Songs carried into a shuffled queue say how many are on purpose.
-        trace.command("carried", planned: 2)
-        time += .milliseconds(10)
-        trace.command("carried", planned: 2)
-        XCTAssertTrue(lines[10].hasSuffix("(2 of 2 asked for)"), lines[10])
     }
 
     /// #735: a song change names the command that moved the player, but a resume goes on with the
