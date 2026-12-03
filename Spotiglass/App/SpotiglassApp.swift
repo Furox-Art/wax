@@ -599,9 +599,8 @@ struct QueuePanelWindowMinSize: ViewModifier {
 /// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
 /// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
 /// until the first key or click, each time the menu bar has been quiet for a moment this looks up a
-/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops (after one
-/// lookup if the input came before any), or a minute after launch for someone who only uses media
-/// keys: later presses are within 50 ms without it, and it would only add work after every click
+/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops (at the first
+/// input after a lookup), or a minute after launch for someone who only uses media keys: later presses are within 50 ms without it, and it would only add work after every click
 /// or command.
 @MainActor
 final class MenuBarWarmUp {
@@ -622,7 +621,6 @@ final class MenuBarWarmUp {
     private var pending: DispatchWorkItem?
     private var warming = false
     private var hasLookedUp = false
-    private var endAfterLookup = false
     private(set) var isRunning = false
 
     /// `lookUp` returns whether it looked; the tests count the lookups with it.
@@ -663,10 +661,11 @@ final class MenuBarWarmUp {
 
     /// A key or click ends it: from then on someone is using the app, and a lookup after a later
     /// menu change would only add a stall right when they might click or press again. One that
-    /// comes before the first lookup (a click while the window appears) ends it after that lookup,
-    /// so the first shortcut still finds the menu bar warm.
+    /// comes before the first lookup (a click while the window appears) doesn't: one lookup at
+    /// launch isn't enough while the menu bar is still changing, so the first input after a lookup
+    /// (or the minute) ends it.
     func inputArrived() {
-        if hasLookedUp { stop() } else { endAfterLookup = true }
+        if hasLookedUp { stop() }
     }
 
     func stop() {
@@ -694,7 +693,6 @@ final class MenuBarWarmUp {
                 let looked = self.lookUp()
                 self.warming = false
                 self.hasLookedUp = self.hasLookedUp || looked
-                if self.endAfterLookup { self.stop() }
             }
         }
         pending = work

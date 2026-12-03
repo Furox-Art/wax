@@ -257,23 +257,21 @@ final class MenuKeyEquivalentTests: XCTestCase {
         XCTAssertTrue(counted.warmUp.isRunning)
     }
 
-    /// A click while the window appears, before the first lookup: the warm-up still looks up
-    /// once, so the first shortcut after it finds the menu bar warm, and then it stops.
-    func testAClickBeforeTheFirstWarmUpStillGetsOneLookup() throws {
+    /// A click while the window appears, before the first lookup: the warm-up keeps going, since
+    /// the menu bar is still changing then, and the first input after a lookup ends it.
+    func testAClickBeforeTheFirstWarmUpDoesntEndIt() throws {
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
         let counted = CountedWarmUp()
-        let witness = CountedWarmUp()  // never gets input: its lookups say when the other's would have run
         counted.warmUp.start()
-        witness.warmUp.start()
-        defer { witness.warmUp.stop() }
+        defer { counted.warmUp.stop() }
         counted.warmUp.inputArrived()
-        XCTAssertTrue(counted.warmUp.isRunning)
 
-        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { counted.lookups == 1 && witness.lookups == 1 }))
-        XCTAssertFalse(counted.warmUp.isRunning)
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { counted.lookups == 1 }))
+        XCTAssertTrue(counted.warmUp.isRunning)
         try changeTheMenuBar()
-        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { witness.lookups == 2 }))
-        XCTAssertEqual(counted.lookups, 1)
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { counted.lookups == 2 }))
+        counted.warmUp.inputArrived()
+        XCTAssertFalse(counted.warmUp.isRunning)
     }
 
     /// A key or click after the first lookup ends the warm-up at once: a menu change after it gets
