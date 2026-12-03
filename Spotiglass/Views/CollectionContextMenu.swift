@@ -126,33 +126,47 @@ struct CollectionContextMenuModifier: ViewModifier {
     let browserViewModel: PlaylistBrowserViewModel
     let parts: Parts
 
-    @EnvironmentObject private var pinnedStore: PinnedItemsStore
+    /// Acted on here, and read only for whether this target is pinned, so a pin elsewhere leaves
+    /// this menu alone; observing the store ran every card's menu on each pin (#852).
+    @Environment(\.pinnedItemsStoreReference) private var pinnedStore
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let target {
-            let menu = menu(for: target)
-            content
-                .modifier(
-                    OptionalContextMenu(isEnabled: parts.contains(.menu)) {
-                        CollectionMenuItems(menu: menu, placement: .content) { perform($0, on: target) }
-                    }
-                )
-                .accessibilityActions {
-                    if parts.contains(.accessibilityActions) {
-                        ForEach(menu.entries, id: \.self) { entry in
-                            Button(CollectionMenu.title(for: entry, placement: .content)) {
-                                perform(entry, on: target)
-                            }
-                        }
-                    }
-                }
+            PinnedValueReader(
+                fallback: false,
+                value: { [id = target.pinnedItem.id] in $0.isPinned(id: id) },
+                content: { isPinned in menuContent(content, target: target, isPinned: isPinned) }
+            )
         } else {
             content
         }
     }
 
-    private func menu(for target: CollectionMenuTarget) -> CollectionMenu {
+    private func menuContent(_ content: Content, target: CollectionMenuTarget, isPinned: Bool) -> some View {
+        #if DEBUG
+            let _ = ViewBodyTally.record("CollectionContextMenu:\(target.pinnedItem.id)")
+        #endif
+        let menu = menu(for: target, isPinned: isPinned)
+        return
+            content
+            .modifier(
+                OptionalContextMenu(isEnabled: parts.contains(.menu)) {
+                    CollectionMenuItems(menu: menu, placement: .content) { perform($0, on: target) }
+                }
+            )
+            .accessibilityActions {
+                if parts.contains(.accessibilityActions) {
+                    ForEach(menu.entries, id: \.self) { entry in
+                        Button(CollectionMenu.title(for: entry, placement: .content)) {
+                            perform(entry, on: target)
+                        }
+                    }
+                }
+            }
+    }
+
+    private func menu(for target: CollectionMenuTarget, isPinned: Bool) -> CollectionMenu {
         var canRename = false
         var canDelete = false
         if case .playlist(let summary) = target {
@@ -161,7 +175,7 @@ struct CollectionContextMenuModifier: ViewModifier {
         }
         return CollectionMenu.menu(
             for: target,
-            isPinned: pinnedStore.isPinned(id: target.pinnedItem.id),
+            isPinned: isPinned,
             canRename: canRename,
             canDelete: canDelete
         )
@@ -176,9 +190,9 @@ struct CollectionContextMenuModifier: ViewModifier {
             guard case .playlist(let summary) = target else { return }
             browserViewModel.requestPlaylistDeletion(summary)
         case .pin:
-            pinnedStore.pin(target.pinnedItem)
+            pinnedStore?.pin(target.pinnedItem)
         case .unpin:
-            pinnedStore.unpin(id: target.pinnedItem.id)
+            pinnedStore?.unpin(id: target.pinnedItem.id)
         }
     }
 }

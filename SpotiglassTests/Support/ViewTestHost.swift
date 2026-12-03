@@ -341,15 +341,7 @@ extension AppKitTestSupport {
     /// through the same Accessibility API that VoiceOver uses, so SwiftUI builds the tree exactly
     /// as it does for an assistive app.
     private static func voiceOverReachableElements(in window: NSWindow) throws -> [String] {
-        let app = AXUIElementCreateApplication(getpid())
-        let windows = try XCTUnwrap(axAttribute(app, kAXWindowsAttribute) as? [AXUIElement])
-        // Tests host windows of the same size, so the window is told apart by an identifier.
-        let identifier = "test-window-\(ObjectIdentifier(window).hashValue)"
-        window.setAccessibilityIdentifier(identifier)
-        let target = try XCTUnwrap(
-            windows.first { axAttribute($0, kAXIdentifierAttribute) as? String == identifier },
-            "The hosted window is not in the app's accessibility tree"
-        )
+        let target = try hostedWindowElement(window)
 
         var lines: [String] = []
         func walk(_ element: AXUIElement, depth: Int) {
@@ -365,6 +357,48 @@ extension AppKitTestSupport {
         }
         walk(target, depth: 0)
         return lines
+    }
+
+    /// Runs the VoiceOver action titled `title` on the first element in `window` that offers it,
+    /// through the Accessibility API as VoiceOver does, once SwiftUI has published it. Returns
+    /// whether one did. For views that read what they act on through the environment, which an
+    /// offline inspection doesn't carry (#852).
+    static func performAccessibilityAction(titled title: String, in window: NSWindow) throws -> Bool {
+        func action(in element: AXUIElement, depth: Int) -> (AXUIElement, String)? {
+            guard depth < 80 else { return nil }
+            var names: CFArray?
+            if AXUIElementCopyActionNames(element, &names) == .success,
+                let match = (names as? [String])?.first(where: {
+                    $0 == title || $0.split(separator: "\n").contains("Name:\(title)")
+                })
+            {
+                return (element, match)
+            }
+            for child in axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                if let found = action(in: child, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(mustHappenTimeout)
+        while true {
+            if let (element, name) = action(in: try hostedWindowElement(window), depth: 0) {
+                return AXUIElementPerformAction(element, name as CFString) == .success
+            }
+            guard Date() < deadline else { return false }
+            settle(passes: 1)
+        }
+    }
+
+    private static func hostedWindowElement(_ window: NSWindow) throws -> AXUIElement {
+        let app = AXUIElementCreateApplication(getpid())
+        let windows = try XCTUnwrap(axAttribute(app, kAXWindowsAttribute) as? [AXUIElement])
+        // Tests host windows of the same size, so the window is told apart by an identifier.
+        let identifier = "test-window-\(ObjectIdentifier(window).hashValue)"
+        window.setAccessibilityIdentifier(identifier)
+        return try XCTUnwrap(
+            windows.first { axAttribute($0, kAXIdentifierAttribute) as? String == identifier },
+            "The hosted window is not in the app's accessibility tree"
+        )
     }
 
     static func axAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

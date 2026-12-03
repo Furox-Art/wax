@@ -59,7 +59,6 @@ struct ArtistDetailContent: View {
     let shuffleHeaderAction: () async -> Void
     let areHeaderActionsAvailable: Bool
 
-    @EnvironmentObject private var pinnedStore: PinnedItemsStore
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var albumTapRouter = AlbumCardTapRouter()
     /// The playing marks of the "In your library" songs, kept while they stay the same: the rows
@@ -68,10 +67,6 @@ struct ArtistDetailContent: View {
 
     private var artistID: String { detail.artist.id }
     private var tracksSurfaceID: String { "ar:\(artistID)" }
-
-    private var isArtistPinned: Bool {
-        pinnedStore.isPinned(spotifyID: artistID, kind: .artist)
-    }
 
     private var hasNothingToShow: Bool {
         detail.tracks.isEmpty
@@ -120,7 +115,12 @@ struct ArtistDetailContent: View {
         self.areHeaderActionsAvailable = areHeaderActionsAvailable
     }
 
+    // Shows pins only through views that read whether their own item is pinned (the header's
+    // badge, each release card), so a pin renders those and not the page (#852).
     var body: some View {
+        #if DEBUG
+            let _ = ViewBodyTally.record("ArtistDetailContent")
+        #endif
         let marks = playback.marks(in: detail.tracks)
         DetailTrackSelectionReader(selection: browserViewModel.detailTrackSelection) { selection in
             TrackListView(
@@ -273,9 +273,7 @@ struct ArtistDetailContent: View {
         HStack(alignment: .center, spacing: SpotiglassDesign.spacingL) {
             CircularArtworkView(url: detail.artist.imageURL, size: SpotiglassDesign.detailHeaderArtworkSize)
                 .overlay(alignment: .topTrailing) {
-                    if isArtistPinned {
-                        PinnedBadge(scale: .prominent)
-                    }
+                    HeaderPinnedBadge(itemID: PinnedItem.id(forKind: .artist, spotifyID: artistID))
                 }
 
             VStack(alignment: .leading, spacing: SpotiglassDesign.spacingS) {
@@ -431,7 +429,23 @@ struct ArtistDetailContent: View {
 
     private func albumCardButton(_ album: ArtistAlbumRowViewModel, group: MusicArtistAlbumGroup) -> some View {
         let pinnedItem = album.pinnedAlbum(group: group)
-        let pinned = pinnedStore.isPinned(id: pinnedItem.id)
+        // Only this card reads whether its release is pinned, so a pin renders the card it
+        // changed and leaves the page and the other cards alone (#852).
+        return PinnedValueReader(
+            fallback: false,
+            value: { [id = pinnedItem.id] in $0.isPinned(id: id) },
+            content: { pinned in albumCardButton(album, pinnedItem: pinnedItem, pinned: pinned) }
+        )
+    }
+
+    private func albumCardButton(
+        _ album: ArtistAlbumRowViewModel,
+        pinnedItem: PinnedItem,
+        pinned: Bool
+    ) -> some View {
+        #if DEBUG
+            let _ = ViewBodyTally.record("ArtistAlbumCard:\(album.id):\(pinned ? "pinned" : "not pinned")")
+        #endif
         // A real Button, like the Home and Search cards, so the card is reachable
         // with Tab, activates on Return and reports the button trait (#111, #124).
         // The double click still opens and plays: it runs as a simultaneous
