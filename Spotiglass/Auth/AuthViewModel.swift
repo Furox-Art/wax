@@ -78,6 +78,10 @@ final class AuthViewModel: ObservableObject {
     /// The Spotify user ID an access token belongs to; `nil` means unknown, so every reconnect
     /// counts as a switch to another account.
     private let spotifyAccountID: (@Sendable (String) async throws -> String)?
+    /// The Spotify user ID the app already knows for the sign-in on screen (the one its pins are
+    /// bound to), or `nil`. A reconnect compares the new token's account with it, so the check
+    /// still works when the old token has run out and can't be asked any more (#861).
+    var knownSpotifyAccountID: () -> String? = { nil }
 
     init(
         settings: SpotifyAuthSettings = SpotifyAuthSettings(),
@@ -384,15 +388,32 @@ final class AuthViewModel: ObservableObject {
         }
     }
 
-    /// Whether a reconnect signed in to the account that was signed in before. Unknown counts as
-    /// another account: then the library and the player start over, as after any sign-in.
+    /// Whether a reconnect signed in to the account that was signed in before. The new token's
+    /// account is compared with the one the app already knows (#861), which still works when the
+    /// old token has run out. When they differ, or nothing is known yet, the old token is asked
+    /// too, so a known ID that is out of date never turns a same-account reconnect into a switch.
+    /// Unknown counts as another account: then the library and the player start over, as after
+    /// any sign-in.
     private func isSameAccount(_ previous: AuthenticatedSession?, _ new: AuthenticatedSession) async -> Bool {
         guard let spotifyAccountID, let previous else { return false }
+        let known = knownSpotifyAccountID().flatMap { $0.isEmpty ? nil : $0 }
         do {
-            async let before = spotifyAccountID(previous.accessToken)
-            async let after = spotifyAccountID(new.accessToken)
-            let (beforeID, afterID) = try await (before, after)
-            let same = beforeID == afterID
+            let same: Bool
+            if let known {
+                let afterID = try await spotifyAccountID(new.accessToken)
+                if afterID == known {
+                    same = true
+                } else {
+                    // An old token that can't be asked any more leaves the known ID's answer standing (#861).
+                    // try?: that answer is "another account", the same as an old token that says so.
+                    same = (try? await spotifyAccountID(previous.accessToken)) == afterID
+                }
+            } else {
+                async let before = spotifyAccountID(previous.accessToken)
+                async let after = spotifyAccountID(new.accessToken)
+                let (beforeID, afterID) = try await (before, after)
+                same = beforeID == afterID
+            }
             SpotiglassLog.info(
                 .auth, same ? "Reconnected to the same account" : "Reconnected to another account: switching over")
             return same

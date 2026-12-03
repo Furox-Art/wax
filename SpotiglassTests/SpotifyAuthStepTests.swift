@@ -1185,6 +1185,120 @@ extension SpotifyAuthStepTests {
         assertStillPlaying(hosts, "after reconnecting the same account")
     }
 
+    /// The issue's replay (#861): Reconnect from a state where the old token has already run out,
+    /// so Spotify answers 401 when asked whose it is. The account the app already knows (the one
+    /// the pins are bound to) is the new token's too: the song plays on, the library stays.
+    @MainActor
+    func testReconnectToTheSameAccountWithAnExpiredOldTokenKeepsTheSongPlaying() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("same-account", refreshToken: "same-account-token")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { token in
+                guard token == "same-account" else { throw SpotifyAPIError.unauthorized }
+                return "my-user-id"
+            }
+        )
+        viewModel.knownSpotifyAccountID = { "my-user-id" }
+        let hosts = playingHosts(following: viewModel)
+
+        await viewModel.signIn()
+
+        guard case .signedIn(let session) = viewModel.state else {
+            return XCTFail("Expected signed in, got \(viewModel.state)")
+        }
+        XCTAssertEqual(session.accessToken, "same-account")
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 0, "the same account is no switch")
+        XCTAssertEqual(cleaner.callCount, 0, "the library on screen keeps its own account's caches")
+        assertStillPlaying(hosts, "after reconnecting the same account with an expired old token")
+    }
+
+    /// The account the app knows is not the new token's: that is another account, even though the
+    /// old token can't be asked any more (#861).
+    @MainActor
+    func testReconnectToAnotherAccountWithAnExpiredOldTokenStillSwitches() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("first-account-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("second-account", refreshToken: "second-account-token")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { token in
+                guard token == "second-account" else { throw SpotifyAPIError.unauthorized }
+                return "second-user"
+            }
+        )
+        viewModel.knownSpotifyAccountID = { "first-user" }
+        let hosts = playingHosts(following: viewModel)
+
+        await viewModel.signIn()
+
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 1)
+        XCTAssertEqual(cleaner.callCount, 1, "the old account's library caches go")
+        let stop = try XCTUnwrap(hosts.spotifyStop, "the old account's player was not stopped")
+        await stop.value
+        await hosts.spotify.playbackViewModel.disconnect()
+    }
+
+    /// The account the app knows is out of date, but the old token still works and belongs to the
+    /// new token's account: that is the same account, as before the known ID was used (#861).
+    @MainActor
+    func testReconnectWithAnOutOfDateKnownAccountAsksTheOldTokenAndKeepsTheSongPlaying() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("same-account", refreshToken: "same-account-token")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { _ in "my-user-id" }
+        )
+        viewModel.knownSpotifyAccountID = { "an-older-user-id" }
+        let hosts = playingHosts(following: viewModel)
+
+        await viewModel.signIn()
+
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 0, "the old token says it is the same account")
+        XCTAssertEqual(cleaner.callCount, 0, "the library on screen keeps its own account's caches")
+        assertStillPlaying(hosts, "after reconnecting with an out-of-date known account")
+    }
+
+    /// With every window closed, Settings › Reconnect goes to another account and then back to the
+    /// first: the second reconnect is a switch too. The account the pins were bound to is forgotten
+    /// with the first switch even though no window is open to do it (#861).
+    @MainActor
+    func testReconnectingBackToTheFirstAccountWithoutAWindowStillSwitches() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("first-account-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("second-account", refreshToken: "second-account-token")))
+        http.enqueue(.json(Self.grantJSON("first-account", refreshToken: "first-account-token-2")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { token in token == "second-account" ? "second-user" : "first-user" }
+        )
+        let services = MusicServiceStore(
+            storage: InMemoryMusicServiceSelectionStorage(services: [.spotify], active: .spotify)
+        )
+        services.followSpotifySignIn(viewModel.$state)
+        services.followSpotifyAccountSwitches(viewModel.$spotifyAccountSwitches)
+        services.lastPinnedUserID[.spotify] = "first-user"
+        viewModel.knownSpotifyAccountID = { services.lastPinnedUserID[.spotify] }
+
+        await viewModel.signIn()
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 1)
+        XCTAssertNil(services.lastPinnedUserID[.spotify], "the first account's ID is out of date")
+
+        await viewModel.signIn()
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 2, "back to the first account is a switch too")
+        XCTAssertEqual(cleaner.callCount, 2)
+    }
+
     /// Another account (or one that can't be told apart) switches the player over, and only once
     /// its sign-in is saved: during the browser step and the account check the song still plays.
     /// The switch is announced with the new token in place: the library made afresh for it loads

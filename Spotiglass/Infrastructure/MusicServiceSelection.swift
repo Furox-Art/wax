@@ -94,6 +94,7 @@ final class MusicServiceStore: ObservableObject {
 
     private let storage: MusicServiceSelectionStorage?
     private var spotifySignInObservation: AnyCancellable?
+    private var spotifyAccountSwitchObservation: AnyCancellable?
 
     init(storage: MusicServiceSelectionStorage?, availableServices: [MusicService] = MusicService.switcherOrder) {
         self.storage = storage
@@ -184,9 +185,23 @@ final class MusicServiceStore: ObservableObject {
         spotifySignInObservation = states.sink { [weak self] state in
             let isSignedIn = state.hasSpotifySession
             defer { wasSignedIn = isSignedIn }
+            // Signed out, the account the pins were bound to is no one's any more, with or without
+            // a window open: a reconnect compares against it (#861).
+            if !isSignedIn { self?.lastPinnedUserID[.spotify] = nil }
             guard isSignedIn, !wasSignedIn else { return }
             self?.completeAddition(of: .spotify)
         }
+    }
+
+    /// A reconnect that switched to another Spotify account makes the one the pins were bound to
+    /// out of date, also while no window is open to notice it (#861).
+    func followSpotifyAccountSwitches<Switches: Publisher>(_ switches: Switches)
+    where Switches.Output == Int, Switches.Failure == Never {
+        spotifyAccountSwitchObservation =
+            switches
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.lastPinnedUserID[.spotify] = nil }
     }
 
     /// Added services in menu order (⌃1, ⌃2).
