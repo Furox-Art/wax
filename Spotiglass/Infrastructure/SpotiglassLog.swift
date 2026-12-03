@@ -200,10 +200,12 @@ enum SpotiglassLog {
         // An OAuth `code=`, but not a bare number: `Code=-1001` in an error's own text is no secret.
         (pattern(#"(?i)\b(code)=(?!-?\d+(?:[&\s"',;)]|$))[^&\s"',;)]+"#), "$1=<hidden>"),
         // A header written out, `Authorization: Bearer ...`, `Cookie: ...`, or as a printed
-        // dictionary, `"Music-User-Token": "..."` (MusicKit's request errors print their headers).
+        // dictionary, `"Music-User-Token": "..."` (MusicKit's request errors print their headers),
+        // also escaped, `\"Music-User-Token\": \"...\"`, when that print sits in another error's
+        // printed string field (#778).
         (
             pattern(
-                #"(?i)\b(proxy-authorization|authorization|set-cookie|cookie|password|music-user-token|media-user-token|x-apple-[a-z-]*token)("?\s*[:=]\s*"?)[^\n,;"]+"#
+                #"(?i)\b(proxy-authorization|authorization|set-cookie|cookie|password|music-user-token|media-user-token|x-apple-[a-z-]*token)(\\?"?\s*[:=]\s*\\?"?)[^\n,;"\\]+"#
             ), "$1$2<hidden>"
         ),
         (pattern(#"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"#), "Bearer <hidden>"),
