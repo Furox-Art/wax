@@ -4982,7 +4982,7 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
     /// (#889): the button stays, and the next press reads it and lists its songs.
     func testShowMoreAsksAgainForAnAlbumOfItsLastPartThatFailedOnce() async throws {
         let (source, provider, more) = try await twentyFiveSavedAlbums()
-        let flaky = "-77\(String(format: "%017d", 22))"
+        let flaky = Self.savedAlbumID(22)
         source.albumErrorsByID[flaky] = URLError(.timedOut)
 
         var extras = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more)
@@ -5006,8 +5006,8 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
     /// An album that keeps failing is asked for a few times, then the button goes (#889).
     func testAnAlbumThatKeepsFailingDoesNotKeepShowMoreForever() async throws {
         let (source, provider, opened) = try await twentyFiveSavedAlbums()
-        let broken = "album(-77\(String(format: "%017d", 22)))"
-        source.albumErrorsByID["-77\(String(format: "%017d", 22))"] = URLError(.timedOut)
+        let broken = "album(\(Self.savedAlbumID(22)))"
+        source.albumErrorsByID[Self.savedAlbumID(22)] = URLError(.timedOut)
 
         var more: MusicArtistLibraryContinuation? = opened
         var presses = 0
@@ -5033,7 +5033,7 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
     /// An album Apple Music says is gone isn't asked for again.
     func testShowMoreDoesNotAskAgainForAnAlbumThatIsGone() async throws {
         let (source, provider, more) = try await twentyFiveSavedAlbums()
-        source.albumErrorsByID["-77\(String(format: "%017d", 22))"] = AppleMusicBrowsingError.notFound
+        source.albumErrorsByID[Self.savedAlbumID(22)] = AppleMusicBrowsingError.notFound
 
         let page = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more)
         XCTAssertEqual(page.libraryAlbums.count, 4)
