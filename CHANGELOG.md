@@ -2,6 +2,13 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.171] - 2026-12-03
+
+### Fixed
+
+- While Settings › Account › Reconnect waited for the browser, which can take up to two minutes, the library showed a sign-in error once the old token ran out. The player could also lose its token until the reconnect ended. The old token is refreshed during the reconnect, so the library and the song keep working and the reconnect carries on. ([#860](https://github.com/isaaclins/wax/issues/860), [#945](https://github.com/isaaclins/wax/pull/945))
+- If a refresh of the old sign-in was still running when a reconnect saved the new one, the old account's refresh could overwrite the new sign-in or bring the old session back on screen. The new sign-in always wins, and a late answer for the old sign-in is ignored. ([#860](https://github.com/isaaclins/wax/issues/860), [#945](https://github.com/isaaclins/wax/pull/945))
+
 ## [0.8.170] - 2026-12-03
 
 ### Fixed
