@@ -400,22 +400,30 @@ struct MusicArtistLibraryContinuation: Equatable {
     var hasMoreAlbums: Bool
     /// Saved songs already read that the section doesn't show yet.
     var unshownTracks: [MusicTrack] = []
+    /// Saved albums already passed whose read failed for a moment, by ID, with the reads tried
+    /// so far: the next read asks for them again (#889).
+    var unreadAlbums: [String: Int] = [:]
 
     /// `tracks` split into what to show now and what is left, `nil` when nothing is.
     static func split(
         _ tracks: [MusicTrack],
         albumsRead: Int,
-        hasMoreAlbums: Bool
+        hasMoreAlbums: Bool,
+        unreadAlbums: [String: Int] = [:]
     ) -> (shown: [MusicTrack], more: MusicArtistLibraryContinuation?) {
         let shown = Array(tracks.prefix(pageTracks))
         let unshown = Array(tracks.dropFirst(pageTracks))
-        guard hasMoreAlbums || !unshown.isEmpty else { return (shown, nil) }
+        guard hasMoreAlbums || !unshown.isEmpty || !unreadAlbums.isEmpty else { return (shown, nil) }
         return (
             shown,
             MusicArtistLibraryContinuation(
-                albumsRead: albumsRead, hasMoreAlbums: hasMoreAlbums, unshownTracks: unshown)
+                albumsRead: albumsRead, hasMoreAlbums: hasMoreAlbums, unshownTracks: unshown,
+                unreadAlbums: unreadAlbums)
         )
     }
+
+    /// Whether a read has albums to ask for: ones not read yet or ones whose read failed.
+    var hasAlbumsToRead: Bool { hasMoreAlbums || !unreadAlbums.isEmpty }
 
     /// Whether the next part is already read, so showing it needs no request.
     var hasUnshownTracks: Bool { !unshownTracks.isEmpty }
@@ -439,7 +447,8 @@ extension MusicArtistPageExtras {
     func showingUnshownLibraryTracks() -> MusicArtistPageExtras? {
         guard let more = libraryMore, more.hasUnshownTracks else { return nil }
         let (shown, rest) = MusicArtistLibraryContinuation.split(
-            more.unshownTracks, albumsRead: more.albumsRead, hasMoreAlbums: more.hasMoreAlbums)
+            more.unshownTracks, albumsRead: more.albumsRead, hasMoreAlbums: more.hasMoreAlbums,
+            unreadAlbums: more.unreadAlbums)
         return appendingLibrary(MusicArtistPageExtras(libraryTracks: shown, libraryMore: rest))
     }
 }

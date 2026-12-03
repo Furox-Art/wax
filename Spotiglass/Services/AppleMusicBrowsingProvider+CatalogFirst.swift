@@ -109,7 +109,7 @@ private enum LibraryAlbumRead {
     case read(Int, Album, [Track])
     /// Apple Music has no such album any more.
     case missing
-    case failed(Error)
+    case failed(Int, Error)
 }
 
 extension AppleMusicBrowsingProvider {
@@ -120,6 +120,9 @@ extension AppleMusicBrowsingProvider {
     /// Saved albums an artist page's "In your library" section reads songs from at a time; its
     /// "Show more" reads the next ones (#690).
     static let librarySectionAlbumsPerRead = 20
+    /// Reads of one saved album in the section before it is left out for good, so an album that
+    /// keeps failing doesn't keep "Show more" there forever (#889).
+    static let libraryAlbumReadAttempts = 3
 
     // MARK: - Artists
 
@@ -245,11 +248,13 @@ extension AppleMusicBrowsingProvider {
         if continuation.hasUnshownTracks {
             let (shown, rest) = MusicArtistLibraryContinuation.split(
                 continuation.unshownTracks, albumsRead: continuation.albumsRead,
-                hasMoreAlbums: continuation.hasMoreAlbums)
+                hasMoreAlbums: continuation.hasMoreAlbums, unreadAlbums: continuation.unreadAlbums)
             return MusicArtistPageExtras(libraryTracks: shown, libraryMore: rest)
         }
-        guard continuation.hasMoreAlbums else { return MusicArtistPageExtras() }
-        return try await artistLibrarySection(id: id, albumsFrom: continuation.albumsRead) ?? MusicArtistPageExtras()
+        guard continuation.hasAlbumsToRead else { return MusicArtistPageExtras() }
+        return try await artistLibrarySection(
+            id: id, albumsFrom: continuation.albumsRead, retrying: continuation.unreadAlbums)
+            ?? MusicArtistPageExtras()
     }
 
     /// Apple Music's top songs of the artist, the page's Songs.
@@ -261,8 +266,11 @@ extension AppleMusicBrowsingProvider {
     }
 
     /// The songs and albums saved from the artist, for the page's "In your library" section,
-    /// read from the saved album at `albumsFrom` on; `nil` when nothing is saved.
-    private func artistLibrarySection(id: String, albumsFrom: Int = 0) async throws -> MusicArtistPageExtras? {
+    /// read from the saved album at `albumsFrom` on, after the earlier ones in `retrying` whose
+    /// read failed (with the reads tried so far); `nil` when nothing is saved.
+    private func artistLibrarySection(
+        id: String, albumsFrom: Int = 0, retrying: [String: Int] = [:]
+    ) async throws -> MusicArtistPageExtras? {
         // A page that shows the saved artist itself (Apple Music has no copy) already lists what
         // was saved; the section would only repeat it.
         guard try await catalogArtistID(forPageID: id) != nil,
@@ -271,12 +279,15 @@ extension AppleMusicBrowsingProvider {
         // One album past the read tells whether there are more (#690).
         let listed = try await source.albums(
             of: savedArtist, limit: albumsFrom + Self.librarySectionAlbumsPerRead + 1)
-        let albums = Array(listed.dropFirst(albumsFrom).prefix(Self.librarySectionAlbumsPerRead))
-        let albumsRead = albumsFrom + albums.count
+        let part = listed.dropFirst(albumsFrom).prefix(Self.librarySectionAlbumsPerRead)
+        // Earlier albums whose read failed are asked for again, in their place before the part
+        // (#889). One no longer listed was taken out of the library.
+        let albums = listed.prefix(albumsFrom).filter { retrying[$0.id.rawValue] != nil } + part
+        let albumsRead = albumsFrom + part.count
         let hasMoreAlbums = listed.count > albumsRead
         // The saved albums' songs, read a few albums at a time and kept in the albums' order.
         var songsByAlbum = [(album: Album, tracks: [Track])?](repeating: nil, count: albums.count)
-        var failedReads: [Error] = []
+        var failedReads: [(index: Int, error: Error)] = []
         try await withThrowingTaskGroup(of: LibraryAlbumRead.self) { group in
             var next = 0
             func addNext() {
@@ -294,12 +305,14 @@ extension AppleMusicBrowsingProvider {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        // One saved album that can't be read is left out, not the whole section.
+                        if AppleMusicFailure.from(error) == .notFound { return .missing }
+                        // One saved album that can't be read is left out, not the whole section,
+                        // and the next "Show more" asks for it again.
                         SpotiglassLog.info(
                             .api,
-                            "Apple Music read of a saved album for an artist's library section failed (\(MusicKitContentSource.describe(error))); the section leaves it out"
+                            "Apple Music read of a saved album for an artist's library section failed (\(MusicKitContentSource.describe(error))); the section leaves it out for now"
                         )
-                        return .failed(error)
+                        return .failed(index, error)
                     }
                 }
             }
@@ -307,16 +320,28 @@ extension AppleMusicBrowsingProvider {
             while let read = try await group.next() {
                 switch read {
                 case .read(let index, let album, let tracks): songsByAlbum[index] = (album, tracks)
-                case .failed(let error): failedReads.append(error)
+                case .failed(let index, let error): failedReads.append((index, error))
                 case .missing: break
                 }
                 addNext()
             }
         }
         // A "Show more" that could read none of its albums fails, so the section stays as it was
-        // and the button asks for the same albums again instead of passing over them (#690).
-        if albumsFrom > 0, !albums.isEmpty, failedReads.count == albums.count, let error = failedReads.first {
+        // and the button asks for the same albums again instead of passing over them (#690). When
+        // it only asked again for albums that failed before, it counts as one more try instead,
+        // so the button doesn't stay for them forever (#889).
+        if albumsFrom > 0, !albums.isEmpty, failedReads.count == albums.count,
+            failedReads.contains(where: { retrying[albums[$0.index].id.rawValue] == nil }),
+            let error = failedReads.first?.error
+        {
             throw error
+        }
+        // Albums that failed this time, for the next read; one tried too often is left out.
+        var unreadAlbums: [String: Int] = [:]
+        for failed in failedReads {
+            let id = albums[failed.index].id.rawValue
+            let attempts = (retrying[id] ?? 0) + 1
+            if attempts < Self.libraryAlbumReadAttempts { unreadAlbums[id] = attempts }
         }
         // Only songs in the library: a saved album also lists songs that are only in a playlist
         // (#401), and an album with none of them isn't saved. MusicKit files a whole saved
@@ -339,7 +364,7 @@ extension AppleMusicBrowsingProvider {
         await lookUpRatings(shown.map(\.track))
         let tracks = shown.map { AppleMusicItemMapping.track($0.track, album: $0.album) }
         let (listedTracks, more) = MusicArtistLibraryContinuation.split(
-            tracks, albumsRead: albumsRead, hasMoreAlbums: hasMoreAlbums)
+            tracks, albumsRead: albumsRead, hasMoreAlbums: hasMoreAlbums, unreadAlbums: unreadAlbums)
         let savedAlbums = albums.filter { savedAlbumIDs.contains($0.id.rawValue) }
         // A card gives the count its page shows (#400): the whole album for one that names its
         // catalog album, which its page opens, else the saved songs (an upload, say).

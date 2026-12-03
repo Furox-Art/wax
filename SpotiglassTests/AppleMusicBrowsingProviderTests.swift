@@ -4910,6 +4910,86 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
         XCTAssertNil(page.libraryMore)
     }
 
+    /// An artist with 25 saved albums of one saved song each, opened with the first 20 read.
+    private func twentyFiveSavedAlbums() async throws
+        -> (MockAppleMusicSource, AppleMusicBrowsingProvider, MusicArtistLibraryContinuation)
+    {
+        let source = try tainy(savedUnderCatalogIDs: true)
+        var saved: [Album] = []
+        for albumIndex in 0..<25 {
+            let id = "-77\(String(format: "%017d", albumIndex))"
+            let album = try AppleMusicFixtures.album(id: id, title: "Saved album \(albumIndex)", trackCount: 1)
+            saved.append(album)
+            source.albumsByID[id] = album
+            source.libraryAlbumsByID[id] = album
+            source.extraTracksByAlbumID[id] = [
+                Track.song(
+                    try AppleMusicFixtures.song(
+                        id: "-88\(String(format: "%015d", albumIndex))",
+                        title: "Song \(albumIndex)",
+                        artist: "Tainy",
+                        album: "Saved album \(albumIndex)"
+                    ))
+            ]
+        }
+        source.extraAlbumsByArtistID[Self.savedArtistID] = saved
+        let provider = provider(source)
+        let opened = try await provider.artistPageExtras(id: Self.catalogArtistID)
+        return (source, provider, try XCTUnwrap(try XCTUnwrap(opened).libraryMore))
+    }
+
+    /// One album of the last "Show more" part that fails for a moment while the others are read
+    /// (#889): the button stays, and the next press reads it and lists its songs.
+    func testShowMoreAsksAgainForAnAlbumOfItsLastPartThatFailedOnce() async throws {
+        let (source, provider, more) = try await twentyFiveSavedAlbums()
+        let flaky = "-77\(String(format: "%017d", 22))"
+        source.albumErrorsByID[flaky] = URLError(.timedOut)
+
+        var extras = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more)
+        XCTAssertEqual(extras.libraryAlbums.count, 4)
+        XCTAssertFalse(extras.libraryTracks.contains { $0.name == "Song 22" })
+        let again = try XCTUnwrap(extras.libraryMore, "Show more went away with an album unread")
+
+        source.albumErrorsByID[flaky] = nil
+        let callsBefore = source.calls.count
+        let page = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: again)
+        XCTAssertEqual(page.libraryTracks.map(\.name), ["Song 22"])
+        XCTAssertEqual(page.libraryAlbums.map(\.name), ["Saved album 22"])
+        XCTAssertNil(page.libraryMore)
+        // Only the album that failed was read again.
+        XCTAssertEqual(
+            Set(source.calls.dropFirst(callsBefore).filter { $0.hasPrefix("album(-77") }), ["album(\(flaky))"])
+        extras = extras.appendingLibrary(page)
+        XCTAssertEqual(extras.libraryAlbums.count, 5)
+    }
+
+    /// An album that keeps failing is asked for a few times, then the button goes (#889).
+    func testAnAlbumThatKeepsFailingDoesNotKeepShowMoreForever() async throws {
+        let (source, provider, opened) = try await twentyFiveSavedAlbums()
+        let broken = "album(-77\(String(format: "%017d", 22)))"
+        source.albumErrorsByID["-77\(String(format: "%017d", 22))"] = URLError(.timedOut)
+
+        var more: MusicArtistLibraryContinuation? = opened
+        var presses = 0
+        while let next = more {
+            presses += 1
+            XCTAssertLessThan(presses, 10, "Show more never ends")
+            more = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: next).libraryMore
+        }
+        XCTAssertEqual(presses, AppleMusicBrowsingProvider.libraryAlbumReadAttempts)
+        XCTAssertEqual(source.calls.filter { $0 == broken }.count, AppleMusicBrowsingProvider.libraryAlbumReadAttempts)
+    }
+
+    /// An album Apple Music says is gone isn't asked for again.
+    func testShowMoreDoesNotAskAgainForAnAlbumThatIsGone() async throws {
+        let (source, provider, more) = try await twentyFiveSavedAlbums()
+        source.albumErrorsByID["-77\(String(format: "%017d", 22))"] = AppleMusicBrowsingError.notFound
+
+        let page = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more)
+        XCTAssertEqual(page.libraryAlbums.count, 4)
+        XCTAssertNil(page.libraryMore)
+    }
+
     /// An artist with no more saved than fits shows no "Show more".
     func testASmallLibrarySectionHasNothingMoreToShow() async throws {
         let read = try await provider(try tainy()).artistPageExtras(id: Self.savedArtistID)
