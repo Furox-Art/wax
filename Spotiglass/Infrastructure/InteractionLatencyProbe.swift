@@ -1718,11 +1718,28 @@ final class InteractionLatencyProbe {
     private func showLongPlaylist() async -> Bool {
         guard let browser, let id = longPlaylistID else { return false }
         // The long one: since the sidebar click shows (#680), another playlist can be open here.
-        if browser.sidebarSelection == .playlist(id), scrollViewUnderTrackList() != nil {
-            return true
+        if browser.sidebarSelection != .playlist(id) {
+            guard await showPage(.playlist(id)) else { return false }
         }
-        guard await showPage(.playlist(id)) else { return false }
-        return await waitUntil(timeout: 10) { $0.scrollViewUnderTrackList() != nil }
+        // Right after it opens, its list holds the first songs only (60 of 1000 on a Mac), and
+        // the first try of the step that opened it found too few rows to get ready (#864).
+        let songs = longPlaylistSongCount
+        return await waitUntil(timeout: 10) {
+            Self.listHoldsWholePlaylist(rows: $0.trackList()?.numberOfRows, songs: songs)
+        }
+    }
+
+    /// How many songs the long playlist has, as the library lists it.
+    private var longPlaylistSongCount: Int? {
+        guard case .loaded(let rows) = browser?.playlistState else { return nil }
+        return rows.first { $0.title == Self.longPlaylist }?.trackCount
+    }
+
+    /// Whether a list with `rows` rows shows every one of the playlist's `songs`. Without a song
+    /// count, more than 400 rows: what the steps in a long list need.
+    nonisolated static func listHoldsWholePlaylist(rows: Int?, songs: Int?) -> Bool {
+        guard let rows else { return false }
+        return rows >= (songs ?? 401)
     }
 
     /// The page's list: the list right of the sidebar, left of the queue.
