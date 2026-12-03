@@ -362,27 +362,29 @@ struct AppleMusicLibraryEditor: Sendable {
         }
     }
 
-    /// Reads the songs of albums saved moments ago whose songs couldn't be read then, and shows
-    /// them in Liked Songs (#760). A read that fails again leaves them for the next one.
+    /// Reads the songs of albums saved moments ago whose songs couldn't be read then, all at
+    /// once, and shows them in Liked Songs (#760). A read that fails again leaves the album for
+    /// the next one.
     func showSongsOfSavedAlbums() async {
-        for (catalogID, album) in pending.albumsAwaitingSongsByCatalogID {
-            // try?: a failed read stays pending and the next Liked Songs read tries again.
-            guard let tracks = try? await lookup.catalogAlbumTracks(albumIDs: [catalogID]) else { continue }
-            // Removed again while the songs were read.
-            guard pending.albumsAwaitingSongsByCatalogID[catalogID] != nil else { continue }
-            pending.forgetAlbumAwaitingSongs(catalogID: catalogID)
-            showInLikedSongs(tracks, requestedAt: album.requestedAt, leavingOutRemovedSince: album.at)
+        let lookup = lookup
+        await withTaskGroup(of: (String, [MusicTrack]?).self) { group in
+            for catalogID in pending.albumIDsAwaitingSongs {
+                // try?: a failed read stays pending and the next Liked Songs read tries again.
+                group.addTask { (catalogID, try? await lookup.catalogAlbumTracks(albumIDs: [catalogID])) }
+            }
+            for await (catalogID, tracks) in group {
+                guard let tracks, let album = pending.takeAlbumAwaitingSongs(catalogID: catalogID) else { continue }
+                showInLikedSongs(tracks, requestedAt: album.requestedAt, leavingOut: album.removedSince)
+            }
         }
     }
 
-    /// `leavingOutRemovedSince`: songs removed from the library at or after this time stay out. A
-    /// removal from before the album was saved doesn't count: saving the album adds them back.
-    private func showInLikedSongs(
-        _ tracks: [MusicTrack], requestedAt: Date, leavingOutRemovedSince removedSince: Date? = nil
-    ) {
+    /// `removed`: keys of songs removed from the library since the album was saved, which stay
+    /// out. A removal from before the save doesn't count: saving the album adds them back.
+    private func showInLikedSongs(_ tracks: [MusicTrack], requestedAt: Date, leavingOut removed: [Set<String>] = []) {
         for track in tracks.reversed() {
             let reference = AppleMusicSongReference(itemID: track.id, catalogID: track.id, isInLibrary: false)
-            if let removedSince, pending.isRemoved(reference.matchKeys, since: removedSince) { continue }
+            if removed.contains(where: { !$0.isDisjoint(with: reference.matchKeys) }) { continue }
             pending.recordSavedSong(track, reference: reference, requestedAt: requestedAt)
             rememberLibraryState(of: reference, isInLibrary: true)
         }

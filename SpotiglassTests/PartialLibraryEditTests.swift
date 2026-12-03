@@ -447,16 +447,14 @@ final class PartialLibraryEditTests: XCTestCase {
 
     // MARK: - Apple Music
 
-    private func appleMusicEditor(
-        pending: AppleMusicPendingLibraryEdits = AppleMusicPendingLibraryEdits()
-    ) -> (AppleMusicLibraryEditor, MockLibraryLookup, MockCloudLibrary) {
+    private func appleMusicEditor() -> (AppleMusicLibraryEditor, MockLibraryLookup, MockCloudLibrary) {
         let lookup = MockLibraryLookup()
         let cloud = MockCloudLibrary()
         let editor = AppleMusicLibraryEditor(
             lookup: lookup,
             cloud: cloud,
             musicApp: MockMusicApp(),
-            pending: pending,
+            pending: AppleMusicPendingLibraryEdits(),
             songReferences: AppleMusicSongReferenceRegistry()
         )
         return (editor, lookup, cloud)
@@ -698,6 +696,26 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(statuses, [true, true])
     }
 
+    /// The album's songs are read again and that read hangs: Liked Songs doesn't wait for it
+    /// past the ratings deadline (the read carries on for the next one).
+    func testAHangingAlbumSongsReadDoesNotHoldUpLikedSongs() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["1440"] = [Self.albumTrack(id: "11", name: "Numbers")]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        try await editor.saveAlbums(ids: ["1440"])
+        lookup.catalogAlbumTracksError = nil
+        let (released, release) = AsyncStream<Void>.makeStream()
+        lookup.catalogAlbumTracksGate = {
+            for await _ in released { break }
+        }
+        var provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+        provider.ratingsDeadline = {}
+
+        let whileHanging = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(whileHanging.tracks.count, 0)
+        release.yield()
+    }
+
     /// I remove the album again before its songs could be read: they don't show up afterwards.
     func testASavedAlbumRemovedBeforeItsSongsWereReadDoesNotBringThemBack() async throws {
         let (editor, lookup, _) = appleMusicEditor()
@@ -717,30 +735,35 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(liked.tracks.count, 0)
     }
 
-    /// I create "Mix", then a second "Mix" while the read of my playlists fails (#760). The
-    /// read from before the first create is all there is, and it doesn't have the first "Mix".
-    /// When the first one shows up in the library (under its library ID), only it ends: the
-    /// second stays until a second new "Mix" shows up.
-    func testASecondSameNamePlaylistCreatedWhileTheReadFailsStaysUntilItShowsUp() async throws {
-        let (editor, _, cloud) = appleMusicEditor()
-        let source = EditTestContentSource()
-        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
-        _ = try await provider.libraryPlaylists(limit: 100)
+    /// I create "Mix", then a second "Mix" (#760). When the second create's read of my
+    /// playlists fails, the read from before the first create is all there is, and it doesn't
+    /// have the first "Mix"; when it works, it has the first only as a pending create. When the
+    /// first one shows up in the library (under its library ID), only it ends: the second stays,
+    /// read after read, until a second new "Mix" shows up.
+    func testASecondSameNamePlaylistStaysUntilItShowsUp() async throws {
+        for secondReadFails in [true, false] {
+            let (editor, _, cloud) = appleMusicEditor()
+            let source = EditTestContentSource()
+            let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+            _ = try await provider.libraryPlaylists(limit: 100)
 
-        cloud.createdPlaylistID = "p.first"
-        _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
-        source.playlistsError = URLError(.notConnectedToInternet)
-        cloud.createdPlaylistID = "p.second"
-        _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
-        source.playlistsError = nil
+            cloud.createdPlaylistID = "p.first"
+            _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+            if secondReadFails { source.playlistsError = URLError(.notConnectedToInternet) }
+            cloud.createdPlaylistID = "p.second"
+            _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+            source.playlistsError = nil
 
-        source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Mix")]
-        let firstArrived = try await provider.libraryPlaylists(limit: 100)
-        XCTAssertEqual(firstArrived.map(\.id), ["p.second", "-2"], "the second Mix stays")
+            source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Mix")]
+            let firstArrived = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(firstArrived.map(\.id), ["p.second", "-2"], "second read fails: \(secondReadFails)")
+            let readAgain = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(readAgain.map(\.id), ["p.second", "-2"], "second read fails: \(secondReadFails)")
 
-        source.playlists += [try AppleMusicFixtures.playlist(id: "-3", name: "Mix")]
-        let bothArrived = try await provider.libraryPlaylists(limit: 100)
-        XCTAssertEqual(bothArrived.map(\.id), ["-2", "-3"])
+            source.playlists += [try AppleMusicFixtures.playlist(id: "-3", name: "Mix")]
+            let bothArrived = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(bothArrived.map(\.id), ["-2", "-3"], "second read fails: \(secondReadFails)")
+        }
     }
 
     /// I removed a song, then saved its whole album: saving the album adds the song back, so
@@ -748,18 +771,15 @@ final class PartialLibraryEditTests: XCTestCase {
     /// only later.
     func testSavingAnAlbumBringsBackASongOfItIRemovedBefore() async throws {
         for lookupFailsAtFirst in [false, true] {
-            let clock = EditClock()
-            let (editor, lookup, _) = appleMusicEditor(pending: AppleMusicPendingLibraryEdits(now: { clock.now }))
+            let (editor, lookup, _) = appleMusicEditor()
             lookup.catalogAlbumTracksByID["1440"] = [
                 Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
             ]
             let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
             editor.pending.recordRemovedSong(["11"])
-            clock.now += 10
 
             if lookupFailsAtFirst { lookup.catalogAlbumTracksError = URLError(.timedOut) }
             try await editor.saveAlbums(ids: ["1440"])
-            clock.now += 10
             lookup.catalogAlbumTracksError = nil
 
             let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
@@ -768,18 +788,20 @@ final class PartialLibraryEditTests: XCTestCase {
     }
 
     /// I save an album whose songs can't be read, then remove one of its songs before they
-    /// could be: that song stays out once the rest show up.
+    /// could be. A read of Liked Songs that doesn't list the song ends its removal while the
+    /// album's songs still can't be read; the song stays out once the rest show up.
     func testASongRemovedAfterItsAlbumWasSavedStaysOutOnceTheAlbumsSongsAreRead() async throws {
-        let clock = EditClock()
-        let (editor, lookup, _) = appleMusicEditor(pending: AppleMusicPendingLibraryEdits(now: { clock.now }))
+        let (editor, lookup, _) = appleMusicEditor()
         lookup.catalogAlbumTracksByID["1440"] = [
             Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
         ]
         lookup.catalogAlbumTracksError = URLError(.timedOut)
         let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
         try await editor.saveAlbums(ids: ["1440"])
-        clock.now += 10
         editor.pending.recordRemovedSong(["11"])
+        let stillFailing = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(stillFailing.tracks.count, 0)
+        XCTAssertFalse(editor.pending.isRemoved(["11"]), "the complete read ended the removal")
 
         lookup.catalogAlbumTracksError = nil
         let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
@@ -792,8 +814,6 @@ final class PartialLibraryEditTests: XCTestCase {
             return nil
         }
     }
-
-    private final class EditClock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 0) }
 
     private static func albumTrack(id: String, name: String) -> MusicTrack {
         MusicTrack(
