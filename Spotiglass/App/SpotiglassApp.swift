@@ -390,8 +390,10 @@ final class SpotiglassApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Until the first key or click, the menu bar looks up a shortcut nobody uses whenever it has
-    /// settled, so the first real one is quick (#862).
+    /// settled, so the first real one is quick (#862). Not in the test host: nothing presses a key
+    /// there, so it would look up after every menu change for the whole run.
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !AppMetadata.isRunningUnitTests else { return }
         MainActor.assumeIsolated { MenuBarWarmUp.shared.start() }
     }
 
@@ -597,8 +599,9 @@ struct QueuePanelWindowMinSize: ViewModifier {
 /// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
 /// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
 /// until the first key or click, each time the menu bar has been quiet for a moment this looks up a
-/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops: later
-/// presses are within 50 ms without it, and it would only add work after every click or command.
+/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops, or a minute
+/// after launch for someone who only uses media keys: later presses are within 50 ms without it,
+/// and it would only add work after every click or command.
 @MainActor
 final class MenuBarWarmUp {
     static let shared = MenuBarWarmUp()
@@ -606,6 +609,9 @@ final class MenuBarWarmUp {
     /// How long the menu bar stays unchanged before the warm-up runs: SwiftUI changes it in
     /// bursts (several at launch, one after a command), and one lookup after a burst covers it.
     static let quietSeconds = 0.3
+    /// Launch is over by then. Media keys and Now Playing don't reach the app as key events, so
+    /// someone who only uses those would otherwise keep it running.
+    static let longestSeconds = 60.0
 
     private var observers: [NSObjectProtocol] = []
     private var inputMonitor: Any?
@@ -630,6 +636,9 @@ final class MenuBarWarmUp {
         ) { event in
             MainActor.assumeIsolated { MenuBarWarmUp.shared.stop() }
             return event
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.longestSeconds) {
+            MainActor.assumeIsolated { MenuBarWarmUp.shared.stop() }
         }
         schedule()
     }
