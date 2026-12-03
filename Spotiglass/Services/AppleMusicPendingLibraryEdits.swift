@@ -1004,10 +1004,11 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     private func remember(_ read: LastRead, playlistID: String) {
         guard playlistEdits[playlistID] == nil else { return }
         // A read that already lacks the songs an earlier read listed and a removal took out is
-        // the same playlist after the removal: keep the read that knows where they were.
-        if read.leftOut.isEmpty, var last = lastReads[playlistID], !last.leftOut.isEmpty, last.shownIDs == read.ids {
-            last.at = read.at
-            lastReads[playlistID] = last
+        // the playlist after the removal, maybe with rows changed elsewhere since: keep where
+        // those songs were, so an edit made from it still knows (#821).
+        if read.leftOut.isEmpty, let last = lastReads[playlistID], let merged = Self.read(read, keepingLeftOutOf: last)
+        {
+            lastReads[playlistID] = merged
             return
         }
         // A read too long to keep doesn't push out the others.
@@ -1026,6 +1027,51 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         {
             lastReads[oldest.key] = nil
         }
+    }
+
+    /// `read` with the rows of `last` that a removal from the library took out put back where
+    /// `last` had them: each before the next row of `last` that `read` still has, or at the end.
+    /// `nil` when `last` knows of no removal, or `read` still lists one of those songs (a read
+    /// from before the removal).
+    private static func read(_ read: LastRead, keepingLeftOutOf last: LastRead) -> LastRead? {
+        guard !last.leftOut.isEmpty else { return nil }
+        let removedIDs = Set(last.leftOut.keys.map { last.ids[$0] })
+        let removedKeys = last.leftOut.values.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
+        guard
+            !read.ids.indices.contains(where: {
+                removedIDs.contains(read.ids[$0]) || !read.keys(at: $0).isDisjoint(with: removedKeys)
+            })
+        else { return nil }
+        // The left-out rows of `last` that go before each row of `read`, matched in order.
+        var before: [Int: [Int]] = [:]
+        var waiting: [Int] = []
+        var next = read.ids.startIndex
+        for index in last.ids.indices {
+            if last.leftOut[index] != nil {
+                waiting.append(index)
+            } else if let match = read.ids[next...].firstIndex(of: last.ids[index]) {
+                if !waiting.isEmpty { before[match, default: []] += waiting }
+                waiting = []
+                next = match + 1
+            }
+        }
+        var ids: [String] = []
+        var keys: [Set<String>] = []
+        var leftOut: [Int: (keys: Set<String>, at: Date)] = [:]
+        func keepLeftOut(_ index: Int) {
+            leftOut[ids.count] = last.leftOut[index]
+            ids.append(last.ids[index])
+            keys.append(last.keys(at: index))
+        }
+        for index in read.ids.indices {
+            before[index]?.forEach(keepLeftOut)
+            ids.append(read.ids[index])
+            keys.append(read.keys(at: index))
+        }
+        waiting.forEach(keepLeftOut)
+        var merged = LastRead(ids: ids, keys: keys, at: read.at)
+        merged.leftOut = leftOut
+        return merged
     }
 
     /// How many playlists' last reads are kept, and how many of their rows in all.
@@ -1064,8 +1110,8 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     }
 
     /// The step a read fits best. Each step is counted per song first (cheap); among the ones
-    /// that list every song as often as the read, the first whose rows are in the read's order
-    /// wins, else the first that leaves the fewest rows and entries unpaired.
+    /// that leave the fewest rows and entries unpaired, the first whose paired rows are in the
+    /// read's order wins, else the first of them.
     private func fitting(_ rows: [(track: MusicTrack, keys: Set<String>)], to playlist: PlaylistEdits, isComplete: Bool)
         -> Fit
     {
@@ -1174,9 +1220,15 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             }
         }
         let steps = playlist.steps(from: playlist.shownStep).map { (step: $0, misses: missesByStep[$0] ?? .max) }
+        // Among the steps with the fewest misses, the first whose paired rows are in the read's
+        // order: a read missing a row from elsewhere still fits the step it was made at (#821).
+        let fewest = steps.map(\.misses).min()
         let inOrder = steps.first { candidate in
-            guard candidate.misses == 0 else { return false }
-            return zip(fit.entries(candidate.step), fit.rowGroups).allSatisfy { fit.group(of: $0) == $1 }
+            guard candidate.misses == fewest else { return false }
+            let entries = fit.entries(candidate.step)
+            let position = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1, $0) })
+            let positions = fit.pairs(candidate.step).compactMap { $0.flatMap { position[$0] } }
+            return zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 }
         }
         fit.step = (inOrder ?? steps.min { $0.misses < $1.misses })?.step ?? playlist.shownStep
         return fit
