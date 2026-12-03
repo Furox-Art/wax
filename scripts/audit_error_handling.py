@@ -355,7 +355,8 @@ TEXT_PROPERTY = re.compile(
     r'(?:(?:private|fileprivate|internal|public)(?:\(set\))?\s+)*'
     r'(?:var|let)\s+(\w+)\s*:\s*(?:String|LocalizedText)\b\??[ \t]*(\{)?',
     re.M)
-TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+\w[^{}]*$')
+# `class func`/`class var` are members, not a type: their bodies are function scope.
+TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+(?!(?:func|var|let|subscript)\b)\w[^{}]*$')
 # `x = value`, `self.x = value`, `x += ...`, `x[k] = ...`, `x.append(...)`: a write to x.
 # A write of a plain literal (nil, false, [], 0) clears or flags, it carries nothing.
 WRITE = re.compile(
@@ -367,6 +368,8 @@ FAILURE_LOG = re.compile(r'\b' + LOGGERS + r'\.(?:error|warning|fault|critical)\
 COPY = re.compile(r'(?<![\w.])(?:self\.)?(\w+)\s*=(?!=)\s*(?:self\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
 MEMBER = re.compile(r'(?<![\w.])(?:var|let)\s+(\w+)\b')
 KEYWORDS = frozenset('let var if guard return self nil true false try await case'.split())
+DECLARES = re.compile(r'\b(?:let|var)\s+$')
+CANCELLATION = re.compile(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*')
 
 
 def member_level(code, offset):
@@ -402,34 +405,49 @@ def without_comments(src, comments):
     return ''.join(' ' if c not in ' \n' else s for s, c in zip(src, comments))
 
 
+def declares(text, offset):
+    """True when the name at `offset` follows `let`/`var` on its line: a new local."""
+    return bool(DECLARES.search(text[text.rfind('\n', 0, offset) + 1:offset]))
+
+
 def written_values(text, values):
-    """Names written in `text` (stripped code). `values` is the same span with string
-    literals kept, so a literal (`notice = "Couldn't save"`) counts as text."""
+    """(name, declared) for each name written in `text` (stripped code) with a failure.
+    `values` is the same span with string literals kept, so a literal
+    (`notice = "Couldn't save"`) counts as text."""
     for m in WRITE.finditer(text):
         if m.group(1) in KEYWORDS:
             continue
         op = text[m.start():m.end() - len(m.group(2))]
         value = values[m.start(2):m.end(2)]
+        if not value.strip():
+            # `notice =` with the value on the next line.
+            nxt = values.find('\n', m.end(2)) + 1
+            end = values.find('\n', nxt)
+            value = values[nxt:end if end != -1 else len(values)] if nxt else ''
         # Collecting into a list (`unusable.append(row)`) is collecting failures.
-        if '=' not in op or op.rstrip().endswith('+='):
-            yield m.group(1)
-        elif FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value) and not is_report_call(value):
-            yield m.group(1)
+        if '=' not in op or (FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value)
+                             and not is_report_call(value)):
+            yield m.group(1), declares(text, m.start(1))
 
 
 def failure_values(code, values):
     """Names that end up holding a failure: written in a catch, or in the same block
-    as an error log, and whatever is then copied from them (`rows = unusable`)."""
-    tainted = set()
+    as an error log, and whatever is then copied from them (`rows = unusable`).
+
+    Only names assigned without `let`/`var` count: a new local (`let title = ...` in a
+    catch) is not the type's `title`, it counts only once copied into something."""
+    written = []
+    cancelled = set()
     for _, pattern, brace, end in catch_blocks(code):
-        if re.fullmatch(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*', pattern):
+        if CANCELLATION.fullmatch(pattern):
+            cancelled.add(brace)
             continue
-        tainted.update(written_values(code[brace + 1:end], values[brace + 1:end]))
+        written += written_values(code[brace + 1:end], values[brace + 1:end])
     for m in FAILURE_LOG.finditer(code):
         open_idx = code.rfind('{', 0, m.start())
         while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
             open_idx = code.rfind('{', 0, open_idx)
-        if open_idx == -1:
+        if open_idx == -1 or open_idx in cancelled:
             continue
         close = matching(code, open_idx, '{', '}')
         block = list(code[open_idx + 1:close])
@@ -438,15 +456,23 @@ def failure_values(code, values):
             for k in range(b, e + 1):
                 if block[k] != '\n':
                     block[k] = ' '
-        tainted.update(written_values(''.join(block), values[open_idx + 1:close]))
+        written += written_values(''.join(block), values[open_idx + 1:close])
+    held = {name for name, declared in written if not declared}
+    sources = {name for name, _ in written}
     grew = True
     while grew:
         grew = False
         for m in COPY.finditer(code):
-            if m.group(2) in tainted and m.group(1) not in tainted and m.group(1) not in KEYWORDS:
-                tainted.add(m.group(1))
+            name = m.group(1)
+            if m.group(2) not in sources or name in KEYWORDS:
+                continue
+            assigned = not declares(code, m.start(1))
+            if name not in sources or (assigned and name not in held):
+                sources.add(name)
+                if assigned:
+                    held.add(name)
                 grew = True
-    return tainted
+    return held
 
 
 def rule_string_error(code, values):
@@ -466,8 +492,11 @@ def rule_string_error(code, values):
         name = m.group(1)
         if name == 'errorDescription' or not member_level(code, m.start(1)):
             continue
-        if m.group(2):
-            getter = code[m.start(2) + 1:matching(code, m.start(2), '{', '}')]
+        getter = code[m.start(2) + 1:matching(code, m.start(2), '{', '}')] if m.group(2) else ''
+        # A stored property with observers (`var notice: LocalizedText? { didSet ... }`).
+        if re.match(r'\s*(?:didSet|willSet)\b', getter):
+            getter = ''
+        if getter:
             if any(t != name and t in members and re.search(r'(?<![\w.])(?:self\.)?' + t + r'\b', getter) for t in tainted):
                 yield line_of(code, m.start(1))
         elif name in tainted:

@@ -470,6 +470,62 @@ class RulesFailOnNewCode(Fixture):
         self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
         self.assertEqual(out.count('[string-error]'), 1, out)
 
+    def test_failure_text_on_the_next_line_or_behind_an_observer(self):
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                var keptCopyNotice: LocalizedText? {
+                    didSet { objectWillChange.send() }
+                }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.pins, "could not read: \\(error)")
+                        fileNotice =
+                            LocalizedText(SpotiglassL10n.string("browser.pinned.notSaved"))
+                        keptCopyNotice = "Kept a copy"
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_locals_counters_and_cancellation_are_not_failures(self):
+        # A catch-local `title` only logged is not the model's `title`; a retry counter
+        # isn't text; a cancelled task isn't a failure, even when it logs.
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String = ""
+                @Published var notice: String?
+                @Published var error: DisplayError?
+                private var retryCount = 0
+                var retryLabel: String { "\\(retryCount)" }
+                class func make() -> Store {
+                    let label: String = "x"
+                    return Store(label)
+                }
+                func load() async {
+                    do {
+                        try await read()
+                    } catch is CancellationError {
+                        SpotiglassLog.warning(.api, "cancelled")
+                        notice = "Cancelled"
+                    } catch {
+                        let title = "Read failed"
+                        retryCount += 1
+                        SpotiglassLog.error(.api, "\\(title): \\(error)")
+                        self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
     def test_text_read_from_a_display_error_is_not_a_failure(self):
         # Holding the DisplayError is what the rule asks for; text read from it is fine.
         self.write('Spotiglass/Browse/Store.swift', '''\
