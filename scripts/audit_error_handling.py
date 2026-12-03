@@ -424,9 +424,11 @@ def written_values(text, values):
             nxt = values.find('\n', m.end(2)) + 1
             end = values.find('\n', nxt)
             value = values[nxt:end if end != -1 else len(values)] if nxt else ''
-        # Collecting into a list (`unusable.append(row)`) is collecting failures.
-        if '=' not in op or (FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value)
-                             and not is_report_call(value)):
+        # Collecting into a list (`unusable.append(row)`, `unusable += [row]`) is
+        # collecting failures; a counter (`retryCount += 1`) is not.
+        collects = '=' not in op or (op.rstrip().endswith('+=') and not EMPTY_VALUE.match(value))
+        if collects or (FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value)
+                        and not is_report_call(value)):
             yield m.group(1), declares(text, m.start(1))
 
 
@@ -437,17 +439,17 @@ def failure_values(code, values):
     Only names assigned without `let`/`var` count: a new local (`let title = ...` in a
     catch) is not the type's `title`, it counts only once copied into something."""
     written = []
-    cancelled = set()
+    cancelled = []
     for _, pattern, brace, end in catch_blocks(code):
         if CANCELLATION.fullmatch(pattern):
-            cancelled.add(brace)
+            cancelled.append((brace, end))
             continue
         written += written_values(code[brace + 1:end], values[brace + 1:end])
     for m in FAILURE_LOG.finditer(code):
         open_idx = code.rfind('{', 0, m.start())
         while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
             open_idx = code.rfind('{', 0, open_idx)
-        if open_idx == -1 or open_idx in cancelled:
+        if open_idx == -1 or any(b <= m.start() <= e for b, e in cancelled):
             continue
         close = matching(code, open_idx, '{', '}')
         block = list(code[open_idx + 1:close])
@@ -464,7 +466,8 @@ def failure_values(code, values):
         grew = False
         for m in COPY.finditer(code):
             name = m.group(1)
-            if m.group(2) not in sources or name in KEYWORDS:
+            # `self.title = title` in an init copies the parameter, not a local.
+            if m.group(2) not in sources or name in KEYWORDS or name == m.group(2):
                 continue
             assigned = not declares(code, m.start(1))
             if name not in sources or (assigned and name not in held):

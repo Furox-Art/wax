@@ -495,9 +495,35 @@ class RulesFailOnNewCode(Fixture):
         self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:3: [string-error]', out)
         self.assertEqual(out.count('[string-error]'), 2, out)
 
+    def test_rows_added_with_plus_equals_are_collected_failures(self):
+        self.write('Spotiglass/CommandPalette/KeymapStore.swift', '''\
+            final class KeymapStore: ObservableObject {
+                @Published private(set) var unusableRows: [Row] = []
+                var unusableRowsText: LocalizedText? {
+                    unusableRows.isEmpty ? nil : LocalizedText(SpotiglassL10n.format("keymap.unusableRows", unusableRows.count))
+                }
+                private func apply(_ rows: [Row]) {
+                    var unusable: [Row] = []
+                    for row in rows {
+                        do {
+                            try check(row)
+                        } catch {
+                            unusable += [row]
+                        }
+                    }
+                    unusableRows = unusable
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/CommandPalette/KeymapStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
     def test_locals_counters_and_cancellation_are_not_failures(self):
         # A catch-local `title` only logged is not the model's `title`; a retry counter
-        # isn't text; a cancelled task isn't a failure, even when it logs.
+        # isn't text; an init copying its parameter isn't a copy of that local; a
+        # cancelled task isn't a failure, even when it logs.
         self.write('Spotiglass/Browse/Store.swift', '''\
             final class Store: ObservableObject {
                 @Published var title: String = ""
@@ -505,6 +531,9 @@ class RulesFailOnNewCode(Fixture):
                 @Published var error: DisplayError?
                 private var retryCount = 0
                 var retryLabel: String { "\\(retryCount)" }
+                init(title: String) {
+                    self.title = title
+                }
                 class func make() -> Store {
                     let label: String = "x"
                     return Store(label)
@@ -513,8 +542,10 @@ class RulesFailOnNewCode(Fixture):
                     do {
                         try await read()
                     } catch is CancellationError {
-                        SpotiglassLog.warning(.api, "cancelled")
-                        notice = "Cancelled"
+                        if verbose {
+                            SpotiglassLog.warning(.api, "cancelled")
+                            notice = "Cancelled"
+                        }
                     } catch {
                         let title = "Read failed"
                         retryCount += 1
