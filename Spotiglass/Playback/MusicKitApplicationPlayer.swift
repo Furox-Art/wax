@@ -597,30 +597,37 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         return receipt
     }
 
-    func restoreUpcoming(_ receipt: QueueRemovalReceipt) throws {
+    func restoreUpcoming(_ receipt: QueueRemovalReceipt, isCurrent: @escaping @MainActor () -> Bool) async throws {
         guard let found = removals.firstIndex(where: { $0.receipt == receipt.id }) else {
             throw MusicPlaybackError(
                 service: .appleMusic, reason: .notFound, detail: "That removal can no longer be undone")
         }
         let removal = removals.remove(at: found)
-        noteEntries()
-        let entries = Array(player.queue.entries)
-        let currentIndex = player.queue.currentEntry.flatMap { current in entries.firstIndex { $0.id == current.id } }
-        guard let currentIndex else {
-            throw MusicPlaybackError(
-                service: .appleMusic, reason: .notFound, detail: "Nothing plays to put the songs back after")
-        }
-        var count = entries.count
+        let songs = Array(zip(receipt.positions, AppleMusicQueueStarts<RestorePoint>.fresh(removal.entries)))
         var indices: [Int] = []
-        // Ascending, so each song lands where it was with the ones before it back in place.
-        for (position, entry) in zip(receipt.positions, AppleMusicQueueStarts<RestorePoint>.fresh(removal.entries)) {
-            let index = min(currentIndex + 1 + position, count)
+        // Also when it stops partway: the songs already back are in the queue.
+        defer { PlaybackTrace.shared.command("restoreToQueue", "\(indices.count) of \(songs.count) at \(indices)") }
+        // Ascending, so each song lands where it was with the ones before it back in place. Each
+        // one waits until MusicKit took in the one before it, like Add to Queue (#851).
+        try await adds.addInTurn(songs.count) { offset in
+            // Signed out while the song before this one settled.
+            guard isCurrent() else { throw CancellationError() }
+            noteEntries()
+            let entries = Array(player.queue.entries)
+            guard
+                let currentIndex = player.queue.currentEntry.flatMap({ current in
+                    entries.firstIndex { $0.id == current.id }
+                })
+            else {
+                throw MusicPlaybackError(
+                    service: .appleMusic, reason: .notFound, detail: "Nothing plays to put the songs back after")
+            }
+            let (position, entry) = songs[offset]
+            let index = min(currentIndex + 1 + position, entries.count)
             player.queue.entries.insert(entry, at: index)
+            book.restore(removal.book.song(offset), at: [index], entryCount: entries.count)
             indices.append(index)
-            count += 1
         }
-        PlaybackTrace.shared.command("restoreToQueue", "\(indices.count) at \(indices)")
-        book.restore(removal.book, at: indices, entryCount: entries.count)
     }
 
     // MARK: - Mapping

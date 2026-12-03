@@ -335,7 +335,7 @@ final class QueueAutoplay: ObservableObject {
     static let plainFailureLimit = 2
     /// Songs the listener took out of the queue this session (#628): Autoplay doesn't bring
     /// them back.
-    private var removedKeys: Set<String> = []
+    private(set) var removedKeys: Set<String> = []
     private var currentKeys: Set<String> = []
     private var currentSeed: QueueAutoplaySeed?
     /// The player's last position report, to tell the song starting again from the top. The
