@@ -103,10 +103,10 @@ the test does; the report says so next to those steps' names. Shift-click and �
 arrow keys after a shift-click (#718) are the list's own there too, so a slowdown in them fails CI
 (#840). What CI can't hold is the table's own selection on a plain click. Their `ci` times: the
 first click, a click and the flick are the slower median of two runs (51, 50 and 62 ms). The rest
-showed in one run so far and have half again on top: ⌘A 140 ms (210), the click after a range 40
-(60) and the right-click 24 (36) on 2026-12-02, and on 2026-12-03, once they went through the
-list's own handling, the 30-song shift-click 46 ms (69), shift-↓ 50 (74) and ↓ 51 (77). Before
-that the table made the range there, at 163, 97 and 106 ms.
+showed in one run so far and have half again on top: the click after a range 40 ms (60) and the
+right-click 24 (36) on 2026-12-02, and on 2026-12-03, once they went through the list's own
+handling, the 30-song shift-click 46 ms (69), shift-↓ 50 (74), ↓ 51 (77) and ⌘A 65 (98). Before
+that the table made the range there, at 163, 97, 106 and 140 ms.
 
 #694 has ⌘A at 7.7 s and a shift-click over 30 songs at 98 ms in the test's 2,000-song playlist.
 Here ⌘A and the shift-click are still over 50 ms. Going from a range back to one song, with ↓ or a
