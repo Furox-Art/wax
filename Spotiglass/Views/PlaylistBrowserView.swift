@@ -245,7 +245,7 @@ struct PlaylistBrowserView: View {
                 .modifier(
                     HiddenUnderLyrics(
                         presentation: lyricsOverlay.presentation,
-                        chromePresentation: lyricsOverlay.chromePresentation
+                        coverPresentation: lyricsOverlay.coverPresentation
                     )
                 )
                 // Lyrics take the place of the page in this column only, so the sidebar,
@@ -277,7 +277,7 @@ struct PlaylistBrowserView: View {
             // (#495).
             .toolbar {
                 BrowserToolbarItems(
-                    presentation: lyricsOverlay.chromePresentation,
+                    presentation: lyricsOverlay.toolbarPresentation,
                     viewModel: viewModel,
                     queuePanel: queuePanel,
                     pageShowsTitle: pageShowsTitleInToolbar,

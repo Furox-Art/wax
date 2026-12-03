@@ -36,6 +36,9 @@ enum InteractionLatency {
         /// For each try that never showed, what went wrong and what the app showed then, so a
         /// failure can be told apart from a probe that lost its way.
         var problems: [String] = []
+        /// What this one is held to, when not ``InteractionLatency/budgetMilliseconds``: the work
+        /// of a follow-up frame gets one display refresh (#752).
+        var budgetMilliseconds: Double?
 
         var median: Double? {
             let sorted = milliseconds.sorted()
@@ -56,7 +59,7 @@ enum InteractionLatency {
 
         var isWithinBudget: Bool {
             guard let gated else { return false }
-            return gated <= InteractionLatency.budgetMilliseconds
+            return gated <= budgetMilliseconds ?? InteractionLatency.budgetMilliseconds
         }
     }
 

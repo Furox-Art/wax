@@ -211,13 +211,13 @@ struct LyricsAwareWindowTitle: ViewModifier {
 /// where it was, instead of building it and every row on screen again (#674); hidden, and out of
 /// reach of VoiceOver, Tab and the page's own shortcuts, since you can't see its rows (#438).
 /// It fades with the lyrics; switching it off for the keyboard and VoiceOver reaches every view
-/// of the page, so that follows a frame later with the toolbar (the lyrics cover it meanwhile).
+/// of the page, so that follows in a frame of its own (``LyricsOverlayController/coverPresentation``).
 struct HiddenUnderLyrics: ViewModifier {
     @ObservedObject var presentation: LyricsPresentationState
-    @ObservedObject var chromePresentation: LyricsPresentationState
+    @ObservedObject var coverPresentation: LyricsPresentationState
 
     func body(content: Content) -> some View {
-        let covered = chromePresentation.isPresented
+        let covered = coverPresentation.isPresented
         content
             .disabled(covered)
             .accessibilityHidden(covered)

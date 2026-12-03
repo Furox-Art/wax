@@ -155,6 +155,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
+| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 15-16 | 42 → 15-18 | #752‖ |
 | `page.search` | ⌘F opens Search | 86 | 89 | #675 |
 | `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
 | `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
@@ -237,6 +238,29 @@ Opening takes 28-41 ms. Closed, the lyrics do the same as before, so skipping is
 `playback.previous` had medians of 39-44 ms in those runs (main 38-42), `playback.next` 38-42 ms
 in four of them and 50 ms in the first, right after the load average fell from 48 (main 38-42).
 Their tries that come a frame late are #704's.
+‖ The lyrics fade in and out over 0.22 s, and a frame that takes longer than one display refresh
+makes the fade skip a step, however soon its first frame came. `lyrics.toggle.frames` times every
+frame Core Animation commits during the fade: from one commit to the next, without the time the main
+thread slept in between, so it is the work of that frame. The slowest one counts, and it is held to
+one refresh (`budgetMilliseconds` in the report) instead of 50 ms. Before #752 everything ⌥⌘L left
+for after its first frame ran right after it: the toolbar's items, the window's name, the player
+bar's Lyrics buttons, the page under the lyrics switching off for the keyboard and VoiceOver, the
+keyboard moving into the lyrics and the lyrics catching up with the song, 32-42 ms in one frame, and
+the menu bar rebuilding in the next two (20-37 ms each). A Time Profiler trace put most of the first
+on the window's toolbar laying out its items again (about 20 ms) and the page's cover (about 15 ms).
+Now work left for after a frame runs one piece per frame (`AfterThisFrame`), and the toolbar, the
+cover (opening; closing it comes back while the page fades in, so the page is usable as it shows)
+and the menu bar follow once the fade has played, where a long frame skips nothing. For those
+0.22 s the menus keep the old Show/Hide Lyrics title and dimming (until #752, about three frames):
+⌥⌘L itself reads the lyrics' state when pressed, and a page shortcut like ⌘F in that moment opens
+its page and closes the lyrics, as it does once they are closed. Four Release runs of
+0.8.153 on 2026-12-03 with only `lyrics.toggle`, on the Mac mini at a load average of 6-53: medians
+14.8-16.1 ms, checked 15.2, 15.8, 17.8 and 30.4 ms (main before it: median 40.9, checked 42.0). The
+frame right after ⌥⌘L, now only the window's name and the bar's buttons, takes 8-14 ms; the slowest
+left come two or three frames in, where by their order the lyrics start following the song
+(opening) and the page draws again as it fades in (closing), 12-20 ms each, so on a busy Mac the
+fade can still skip a step there.
+`lyrics.toggle` itself stays at medians of 33-35 ms.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state

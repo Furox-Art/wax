@@ -104,6 +104,7 @@
     "sidebar.toggle": 145,
     "queue.toggle": 209,
     "lyrics.toggle": 48,
+    "lyrics.toggle.frames": null,
     "page.search": 104,
     "page.back": 79,
     "page.sidebarClick": 129,

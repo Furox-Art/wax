@@ -56,7 +56,9 @@ def judge(report, baseline, mode):
     for m in report["measurements"]:
         mid = median(m["milliseconds"])
         chk = checked(m["milliseconds"], m["timedOut"])
-        ok = chk is not None and chk <= BUDGET
+        # The work of a follow-up frame is held to one display refresh (#752).
+        budget = m.get("budgetMilliseconds") or BUDGET
+        ok = chk is not None and chk <= budget
         entry = known.get(m["id"], {})
         issue = entry.get("issue")
         if mode == "ci":

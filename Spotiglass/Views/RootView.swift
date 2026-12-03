@@ -180,7 +180,7 @@ final class SpotiglassSceneRegistry: ObservableObject {
         guard let scene else { return }
         // The scene's palette, and the lyrics opening or closing: Show/Hide Lyrics and the items
         // dimmed while they are open (#438) read both.
-        for publisher in [scene.objectWillChange, scene.lyricsOverlayController.chromePresentation.objectWillChange] {
+        for publisher in [scene.objectWillChange, scene.lyricsOverlayController.menuPresentation.objectWillChange] {
             publisher
                 .sink { [weak self] _ in
                     self?.forwardAfterThisFrame()
