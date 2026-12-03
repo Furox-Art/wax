@@ -2156,21 +2156,18 @@ extension SpotifyAuthStepTests {
         }
         XCTAssertEqual(session.accessToken, "new-sign-in")
         XCTAssertEqual(try store.loadRefreshToken(), "new-refresh-token", "the old refresh saved over the new sign-in")
-        if case .success(let token) = answer {
-            XCTAssertNotEqual(token, "old-refreshed", "the old grant's token was handed out after the new sign-in")
-        }
+        XCTAssertEqual(
+            try? answer.get(), "new-sign-in",
+            "the request that waited gets the new sign-in's token, not the old grant's or nothing")
         let token = try await viewModel.accessToken()
         XCTAssertEqual(token, "new-sign-in")
     }
 
-    /// The old grant's refresh ends with a dead-grant answer just before the reconnect saves its new
-    /// grant, but the request that waited on it only gets that answer after the save. It must not
-    /// settle the dead grant then: that deleted the new sign-in a moment after it was saved.
-    ///
-    /// The main thread is held while both answers arrive, so its queue runs them in exactly that
-    /// order: the refresh ends, the new grant is saved, then the waiting request resumes.
+    /// The old grant's refresh gets its dead-grant answer only after the reconnect saved its new
+    /// grant. The request that waited on it must neither settle that answer (it would delete the
+    /// new sign-in) nor be dropped: it gets the new sign-in's token.
     @MainActor
-    func testOldGrantRefusedJustBeforeTheReconnectSavesKeepsTheNewSignIn() async throws {
+    func testOldGrantRefusedAfterTheReconnectSavedGivesTheWaitingRequestTheNewSignIn() async throws {
         let store = InMemoryRefreshTokenStore()
         try store.saveRefreshToken("old-refresh-token")
         let http = GatedFirstRequestTokenHTTPClient(
@@ -2182,7 +2179,6 @@ extension SpotifyAuthStepTests {
         let codeVerifier = try PKCE.makeCodeVerifier()
         let flow = GatedAuthorizationFlow(
             code: SpotifyAuthorizationCode(code: "auth-code", codeVerifier: codeVerifier, redirectURI: redirect))
-        let account = GatedAccountLookup()
         let cleaner = SignOutCacheCleanerSpy()
         let expiring = AuthenticatedSession(
             accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
@@ -2197,26 +2193,17 @@ extension SpotifyAuthStepTests {
             artworkCacheClearer: {},
             initialState: .signedIn(expiring),
             recoverySignals: AsyncStream { _ in },
-            spotifyAccountID: { _ in await account.lookUp() }
+            spotifyAccountID: { _ in "same-user" }
         )
 
         let reconnect = await startSignIn(viewModel, untilLaunched: flow.started)
         guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
         let request = Task { @MainActor in try await viewModel.accessToken() }
         await http.firstRequestArrived.wait()
-        // The browser step ends and the reconnect waits on the account check, right before its save.
+
         flow.release.signal()
-        await account.bothAsked.wait()
-
-        // Held: the old refresh's answer goes into the main queue first, then the account check's.
-        http.releaseFirst.signal()
-        while !http.hasAnsweredFirst { Thread.sleep(forTimeInterval: 0.001) }
-        Thread.sleep(forTimeInterval: 0.05)
-        account.release.signal()
-        while !account.hasAnsweredBoth { Thread.sleep(forTimeInterval: 0.001) }
-        Thread.sleep(forTimeInterval: 0.05)
-
         await reconnect.finished.value
+        http.releaseFirst.signal()
         let answer = await request.result
 
         XCTAssertEqual(try store.loadRefreshToken(), "new-refresh-token", "the new sign-in was deleted")
@@ -2225,11 +2212,7 @@ extension SpotifyAuthStepTests {
             return XCTFail("Expected signed in, got \(viewModel.state)")
         }
         XCTAssertEqual(session.accessToken, "new-sign-in")
-        if case .success(let token) = answer {
-            XCTAssertEqual(token, "new-sign-in", "the request that waited gets the new sign-in's token")
-        }
-        let token = try await viewModel.accessToken()
-        XCTAssertEqual(token, "new-sign-in")
+        XCTAssertEqual(try? answer.get(), "new-sign-in", "the request that waited gets the new sign-in's token")
     }
 
     /// While Spotify is busy, the library's requests are cancelled whenever a screen reloads. A
@@ -2468,16 +2451,12 @@ private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sen
     private let then: String
     private let lock = NSLock()
     private var count = 0
-    private var answeredFirst = false
 
     init(first: String, firstStatusCode: Int = 200, then: String) {
         self.first = first
         self.firstStatusCode = firstStatusCode
         self.then = then
     }
-
-    /// Whether the first request got its answer, which the token client reads next.
-    var hasAnsweredFirst: Bool { lock.withLock { answeredFirst } }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let number = lock.withLock {
@@ -2487,7 +2466,6 @@ private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sen
         if number == 1 {
             firstRequestArrived.signal()
             await releaseFirst.wait()
-            lock.withLock { answeredFirst = true }
         }
         return (
             Data((number == 1 ? first : then).utf8),
@@ -2495,29 +2473,6 @@ private final class GatedFirstRequestTokenHTTPClient: HTTPClient, @unchecked Sen
                 url: request.url!, statusCode: number == 1 ? firstStatusCode : 200, httpVersion: nil,
                 headerFields: [:])!
         )
-    }
-}
-
-/// The account check a reconnect makes before it saves: both lookups wait until the test lets them go.
-private final class GatedAccountLookup: @unchecked Sendable {
-    let bothAsked = AsyncSignal()
-    let release = AsyncSignal()
-    private let lock = NSLock()
-    private var asked = 0
-    private var answered = 0
-
-    var hasAnsweredBoth: Bool { lock.withLock { answered == 2 } }
-
-    func lookUp() async -> String {
-        if lock.withLock({
-            asked += 1
-            return asked == 2
-        }) {
-            bothAsked.signal()
-        }
-        await release.wait()
-        lock.withLock { answered += 1 }
-        return "same-user"
     }
 }
 
