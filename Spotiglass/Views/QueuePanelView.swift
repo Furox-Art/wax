@@ -9,6 +9,10 @@ struct QueuePanelView: View {
     /// selection when the clicked row is in it, else the clicked row. The browser owns the
     /// mutation model, while the queue keeps its row design and selection logic independent of it.
     let trackOpsMenuItems: (([QueueItem]) -> AnyView)?
+    /// Looks up what the menus of the rows on screen show, such as whether a song is in Liked
+    /// Songs, before a right-click opens one (#728).
+    let prepareMenus: (@MainActor ([TrackRowViewModel]) -> Void)?
+    @State private var rowsOnScreen = TrackListRealizedRows()
 
     /// Drives the list's own selection, which is what makes the rows reachable
     /// with the arrow keys and gives them a de-emphasized highlight when the
@@ -25,12 +29,20 @@ struct QueuePanelView: View {
         queueViewModel: QueueViewModel,
         playbackViewModel: PlaybackSessionViewModel,
         openArtist: @escaping (ArtistTapTarget) -> Void,
-        trackOpsMenuItems: (([QueueItem]) -> AnyView)? = nil
+        trackOpsMenuItems: (([QueueItem]) -> AnyView)? = nil,
+        prepareMenus: (@MainActor ([TrackRowViewModel]) -> Void)? = nil
     ) {
         _queueViewModel = ObservedObject(wrappedValue: queueViewModel)
         _playbackViewModel = ObservedObject(wrappedValue: playbackViewModel)
         self.openArtist = openArtist
         self.trackOpsMenuItems = trackOpsMenuItems
+        self.prepareMenus = prepareMenus
+    }
+
+    /// Looks the row's song up for its menu once the row is on screen (#728).
+    private func preparesMenu(of item: QueueItem) -> PreparesTrackMenu {
+        PreparesTrackMenu(
+            track: TrackRowViewModel(queueItem: item), rowsOnScreen: rowsOnScreen, prepareMenus: prepareMenus)
     }
 
     var body: some View {
@@ -266,6 +278,7 @@ struct QueuePanelView: View {
                             { builder(menuTargets(for: item)) }
                         }
                     )
+                    .modifier(preparesMenu(of: item))
                     .id("now-playing-row:\(item.id)")
                     .tag(item.id)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -315,6 +328,7 @@ struct QueuePanelView: View {
                             { builder(menuTargets(for: item)) }
                         }
                     )
+                    .modifier(preparesMenu(of: item))
                     .tag(item.id)
                     .transition(
                         .asymmetric(

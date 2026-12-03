@@ -209,25 +209,7 @@ struct TrackListView<Row: View>: View {
     }
 
     private func setRowRealized(_ isRealized: Bool, track: TrackRowViewModel) {
-        if isRealized {
-            realizedRows.rowsOnScreen[track.id] = track
-            prepareMenus()
-        } else {
-            realizedRows.rowsOnScreen[track.id] = nil
-        }
-    }
-
-    /// Hands the rows on screen to ``TrackListRowActions/prepareMenus`` when new ones came, once
-    /// per turn of the run loop.
-    private func prepareMenus() {
-        guard let prepare = rowActions?.prepareMenus else { return }
-        let realizedRows = realizedRows
-        guard !realizedRows.isPreparingMenus else { return }
-        realizedRows.isPreparingMenus = true
-        DispatchQueue.main.async {
-            realizedRows.isPreparingMenus = false
-            prepare(Array(realizedRows.rowsOnScreen.values))
-        }
+        realizedRows.setRow(track, onScreen: isRealized, prepareMenus: rowActions?.prepareMenus)
     }
 }
 
@@ -385,6 +367,22 @@ final class TrackListTableFocus {
     }
 }
 
+/// Looks up what the menu of a row in a plain SwiftUI list shows (whether the song is in Liked
+/// Songs) once it comes on screen, before a right-click opens it, as ``TrackListView`` does for
+/// its table (#728). A menu is built when it opens, and an answer that arrives after that
+/// doesn't reach it.
+struct PreparesTrackMenu: ViewModifier {
+    let track: TrackRowViewModel
+    let rowsOnScreen: TrackListRealizedRows
+    let prepareMenus: (@MainActor ([TrackRowViewModel]) -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { rowsOnScreen.setRow(track, onScreen: true, prepareMenus: prepareMenus) }
+            .onDisappear { rowsOnScreen.setRow(track, onScreen: false, prepareMenus: prepareMenus) }
+    }
+}
+
 /// The rows the table currently has realized, for their menus (#689). A table only realizes
 /// what it draws, so this stays about a viewport deep however long the playlist is.
 @MainActor
@@ -394,6 +392,25 @@ final class TrackListRealizedRows {
     var isPreparingMenus = false
 
     private let tracksGeneration = TrackListTracksGeneration()
+
+    /// Notes `track` coming on or off screen. When one came, hands the rows on screen to
+    /// `prepareMenus` once per turn of the run loop, so a scroll that brings many rows at once
+    /// asks once (#689). The queue and the search results use it too (#728).
+    func setRow(
+        _ track: TrackRowViewModel, onScreen: Bool, prepareMenus: (@MainActor ([TrackRowViewModel]) -> Void)?
+    ) {
+        guard onScreen else {
+            rowsOnScreen[track.id] = nil
+            return
+        }
+        rowsOnScreen[track.id] = track
+        guard let prepareMenus, !isPreparingMenus else { return }
+        isPreparingMenus = true
+        DispatchQueue.main.async { [self] in
+            isPreparingMenus = false
+            prepareMenus(Array(rowsOnScreen.values))
+        }
+    }
 
     /// The counter for the list's songs, moved on if they are new.
     func generation(of tracks: [TrackRowViewModel]) -> Int {

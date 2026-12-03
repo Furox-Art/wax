@@ -669,3 +669,58 @@ private actor CatalogSearchErrorGate {
         releaseWaiter = nil
     }
 }
+
+// MARK: - Menus looked up before they open (#728)
+
+extension CatalogSearchViewTests {
+    /// The first right-click on a liked song in the search results showed "Add to Liked Songs"
+    /// greyed out, as in the queue: its menu asked only as it opened. The result rows on screen
+    /// are now looked up once they settle, in one request, before any menu opens.
+    func testSearchResultRowsOnScreenAreLookedUpBeforeAMenuOpens() async throws {
+        let menuClock = ManualPlaybackClock()
+        let api = MockBrowsingAPI(
+            playlistResults: [.success([PlaylistBrowsingTestFixtures.playlist(id: "one", name: "One")])],
+            trackResults: [:],
+            savedTrackStatusesHandler: { ids in ids.map { $0 == "t1" } })
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache(), menuPreparationClock: menuClock)
+        await browser.selectSidebar(.search)
+        let search = makeSearchViewModel()
+        search.query = "found"
+        search.queryDidChange()
+        await search.waitForSearchCompletion()
+        let session = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander()),
+            defaults: makeEphemeralDefaults())
+        let view = CatalogSearchView(
+            viewModel: browser,
+            searchViewModel: search,
+            playbackViewModel: session,
+            queueViewModel: QueueViewModel(
+                provider: SpotifyPlaybackProvider(playbackAPI: MockPlaybackAPI()), playbackSession: session),
+            hasPlaybackDevice: false
+        )
+        .pinnedItemsStore(PinnedItemsStore(cache: InMemoryPinnedItemsCache()))
+        let window = try XCTUnwrap(ViewTestHost.host(view, size: CGSize(width: 900, height: 600)).view.window)
+        // In the window list, as a real window is: rows off it never come on screen.
+        window.orderFrontRegardless()
+        // The window starts at the page's ideal size; a real window has its size, and the rows
+        // come on screen.
+        window.setContentSize(NSSize(width: 900, height: 600))
+        await AppKitTestSupport.settle()
+
+        let armed = await menuClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "the result rows on screen never waited to have their menus prepared")
+        XCTAssertEqual(api.savedTrackStatusesCalls, [], "nothing is asked before the rows settle")
+        menuClock.advance(by: PlaylistBrowserViewModel.menuPreparationSettle)
+        let lookedUp = await AppKitTestSupport.settle(until: { browser.savedTrackState(for: "t1") != nil })
+        XCTAssertTrue(lookedUp, "the result rows on screen weren't looked up")
+        XCTAssertEqual(api.savedTrackStatusesCalls, [["t1"]])
+
+        let row = try XCTUnwrap(search.visibleResults.tracks.first)
+        let menu = TrackOpsMenuItems(targets: [row], browserViewModel: browser)
+            .pinnedItemsStore(PinnedItemsStore(cache: InMemoryPinnedItemsCache()))
+        let remove = SpotiglassL10n.format(
+            "playlist.detail.likedSongs.remove", SpotiglassL10n.format("playlist.mutation.trackLabel", Int64(1)))
+        XCTAssertNoThrow(try menu.inspect().find(text: remove))
+    }
+}

@@ -23,6 +23,8 @@ struct CatalogSearchView: View {
     @FocusState private var isQueryFieldFocused: Bool
     /// Several result rows can be selected and acted on together, like any track list (#628).
     @State private var trackSelection = TrackStackSelection()
+    /// The result rows on screen, looked up for their menus before a right-click opens one (#728).
+    @State private var trackRowsOnScreen = TrackListRealizedRows()
     /// The palette searches too: while it is open this page's field steps aside, so the window
     /// never shows two search fields stacked (#472). It keeps its place, so nothing moves.
     @Environment(\.commandPalettePresence) private var palettePresence
@@ -293,6 +295,10 @@ struct CatalogSearchView: View {
                         }
                     )
                     .trackStackSelectable(track.id, in: order, selection: $trackSelection)
+                    .modifier(
+                        PreparesTrackMenu(
+                            track: track, rowsOnScreen: trackRowsOnScreen,
+                            prepareMenus: { viewModel.prepareTrackMenus(for: $0) }))
                 }
             }
         }

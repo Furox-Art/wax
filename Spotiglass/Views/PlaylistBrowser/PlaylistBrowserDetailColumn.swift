@@ -96,7 +96,8 @@ struct QueuePanelColumn: View {
                         // meaningless for a row already in it.
                         copyableURI: items.first?.uri
                     ))
-            }
+            },
+            prepareMenus: { browserViewModel.prepareTrackMenus(for: $0, on: .queue) }
         )
         .background(.background)
         .frame(
