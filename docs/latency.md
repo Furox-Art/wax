@@ -95,16 +95,18 @@ Measured on 2026-12-02, Release build of 0.8.118, Mac mini M4 with other builds 
 | `list.selectAll` | 77-84 | 78-93 |
 | `menu.song` | 18 | 21 |
 
-On CI's runner, as `LongListScrollCostTests` found, a click posted to the app's event queue doesn't
-reach the list. The probe tries one before the first click step; where it doesn't select, the
-table selects the rows itself for each click step, as a click makes it do, and the report says so
-next to the step's name. That leaves out the list's own handling of the click, but not the redraw
-of the rows, which is what made long lists slow (#655). Their `ci` times: the first click, a click
-and the flick are the slower median of two runs (51, 50 and 62 ms). The rest showed in one run so
-far and have half again on top: ⌘A 140 ms (210), and on 2026-12-02 the 30-song shift-click 163 ms
-(245), shift-↓ 97 (146), ↓ 106 (159), the click after a range 40 (60) and the right-click 24 (36).
-There the table makes the range the arrow keys start from, so they go on from the table's own idea
-of it rather than from the clicked song (#718); the probe checks #718's selection only on a Mac.
+On CI's runner, as `LongListScrollCostTests` found (#748), a plain click posted to the app's event
+queue reaches the window and the list's own handling of clicks, but the table never selects its
+row. The probe tries one before the first click step; where it doesn't select, each click is still
+posted, and handed out at once, and for a plain click the table then selects the row itself, as
+the test does; the report says so next to those steps' names. Shift-click and ⌘A (#710) and the
+arrow keys after a shift-click (#718) are the list's own there too, so a slowdown in them fails CI
+(#840). What CI can't hold is the table's own selection on a plain click. Their `ci` times: the
+first click, a click and the flick are the slower median of two runs (51, 50 and 62 ms). The rest
+showed in one run so far and have half again on top: the click after a range 40 ms (60) and the
+right-click 24 (36) on 2026-12-02, and on 2026-12-03, once they went through the list's own
+handling, the 30-song shift-click 46 ms (69), shift-↓ 50 (74), ↓ 51 (77) and ⌘A 65 (98). Before
+that the table made the range there, at 163, 97, 106 and 140 ms.
 
 #694 has ⌘A at 7.7 s and a shift-click over 30 songs at 98 ms in the test's 2,000-song playlist.
 Here ⌘A and the shift-click are still over 50 ms. Going from a range back to one song, with ↓ or a
