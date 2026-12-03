@@ -426,11 +426,11 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     }
 
     /// The saved albums whose songs are still to be read, by catalog ID, with when each save
-    /// went out.
-    var albumsAwaitingSongsByCatalogID: [String: Date] {
+    /// went out (`requestedAt`) and when it was recorded here (`at`, this clock).
+    var albumsAwaitingSongsByCatalogID: [String: (requestedAt: Date, at: Date)] {
         locked {
             expire()
-            return albumsAwaitingSongs.mapValues(\.requestedAt)
+            return albumsAwaitingSongs
         }
     }
 
@@ -715,6 +715,14 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         locked {
             expire()
             return removedSongs.keys.contains { !$0.isDisjoint(with: keys) }
+        }
+    }
+
+    /// Whether a removal of these keys was recorded at or after `date` (this clock).
+    func isRemoved(_ keys: Set<String>, since date: Date) -> Bool {
+        locked {
+            expire()
+            return removedSongs.contains { $0.value >= date && !$0.key.isDisjoint(with: keys) }
         }
     }
 

@@ -447,14 +447,16 @@ final class PartialLibraryEditTests: XCTestCase {
 
     // MARK: - Apple Music
 
-    private func appleMusicEditor() -> (AppleMusicLibraryEditor, MockLibraryLookup, MockCloudLibrary) {
+    private func appleMusicEditor(
+        pending: AppleMusicPendingLibraryEdits = AppleMusicPendingLibraryEdits()
+    ) -> (AppleMusicLibraryEditor, MockLibraryLookup, MockCloudLibrary) {
         let lookup = MockLibraryLookup()
         let cloud = MockCloudLibrary()
         let editor = AppleMusicLibraryEditor(
             lookup: lookup,
             cloud: cloud,
             musicApp: MockMusicApp(),
-            pending: AppleMusicPendingLibraryEdits(),
+            pending: pending,
             songReferences: AppleMusicSongReferenceRegistry()
         )
         return (editor, lookup, cloud)
@@ -740,6 +742,58 @@ final class PartialLibraryEditTests: XCTestCase {
         let bothArrived = try await provider.libraryPlaylists(limit: 100)
         XCTAssertEqual(bothArrived.map(\.id), ["-2", "-3"])
     }
+
+    /// I removed a song, then saved its whole album: saving the album adds the song back, so
+    /// Liked Songs lists it with the rest, whether the album's songs could be read at once or
+    /// only later.
+    func testSavingAnAlbumBringsBackASongOfItIRemovedBefore() async throws {
+        for lookupFailsAtFirst in [false, true] {
+            let clock = EditClock()
+            let (editor, lookup, _) = appleMusicEditor(pending: AppleMusicPendingLibraryEdits(now: { clock.now }))
+            lookup.catalogAlbumTracksByID["1440"] = [
+                Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
+            ]
+            let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+            editor.pending.recordRemovedSong(["11"])
+            clock.now += 10
+
+            if lookupFailsAtFirst { lookup.catalogAlbumTracksError = URLError(.timedOut) }
+            try await editor.saveAlbums(ids: ["1440"])
+            clock.now += 10
+            lookup.catalogAlbumTracksError = nil
+
+            let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+            XCTAssertEqual(Self.trackIDs(liked), ["11", "12"], "lookup fails at first: \(lookupFailsAtFirst)")
+        }
+    }
+
+    /// I save an album whose songs can't be read, then remove one of its songs before they
+    /// could be: that song stays out once the rest show up.
+    func testASongRemovedAfterItsAlbumWasSavedStaysOutOnceTheAlbumsSongsAreRead() async throws {
+        let clock = EditClock()
+        let (editor, lookup, _) = appleMusicEditor(pending: AppleMusicPendingLibraryEdits(now: { clock.now }))
+        lookup.catalogAlbumTracksByID["1440"] = [
+            Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
+        ]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+        try await editor.saveAlbums(ids: ["1440"])
+        clock.now += 10
+        editor.pending.recordRemovedSong(["11"])
+
+        lookup.catalogAlbumTracksError = nil
+        let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(Self.trackIDs(liked), ["12"])
+    }
+
+    private static func trackIDs(_ result: MusicSavedTracksResult) -> [String] {
+        result.tracks.compactMap { item in
+            if case .track(let track) = item.content { return track.id }
+            return nil
+        }
+    }
+
+    private final class EditClock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 0) }
 
     private static func albumTrack(id: String, name: String) -> MusicTrack {
         MusicTrack(
