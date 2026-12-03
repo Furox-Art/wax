@@ -503,7 +503,8 @@ final class LyricsOverlayController: ObservableObject {
     /// (``AfterThisFrame``), so no frame of the fade takes longer than the display's refresh.
     private func scheduleFollowUps() {
         if !presentation.isPresented { follow(coverPresentation) }
-        follow(chromePresentation)
+        // Animated as before #752: the bar's Lyrics buttons change their tint with the fade.
+        follow(chromePresentation, animated: true)
         afterFade?.invalidate()
         afterFade = nil
         fadeGeneration += 1
@@ -516,9 +517,11 @@ final class LyricsOverlayController: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.afterFade = nil
-                    self.follow(self.toolbarPresentation, animated: true)
-                    self.follow(self.coverPresentation)
-                    self.follow(self.menuPresentation)
+                    // Only for this toggle: if the lyrics toggle again before these frames,
+                    // its own fade is playing and its own wait brings them up to date.
+                    self.follow(self.toolbarPresentation, animated: true, onlyFor: generation)
+                    self.follow(self.coverPresentation, onlyFor: generation)
+                    self.follow(self.menuPresentation, onlyFor: generation)
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -526,10 +529,11 @@ final class LyricsOverlayController: ObservableObject {
         }
     }
 
-    /// Brings `state` up to date with the lyrics right after the next frame that can take it.
-    private func follow(_ state: LyricsPresentationState, animated: Bool = false) {
+    /// Brings `state` up to date with the lyrics right after the next frame that can take it;
+    /// with `generation`, only if the lyrics haven't toggled again since.
+    private func follow(_ state: LyricsPresentationState, animated: Bool = false, onlyFor generation: Int? = nil) {
         AfterThisFrame.run { [weak self] in
-            guard let self else { return }
+            guard let self, generation.map({ $0 == self.fadeGeneration }) ?? true else { return }
             let presented = presentation.isPresented
             guard state.isPresented != presented else { return }
             if animated {

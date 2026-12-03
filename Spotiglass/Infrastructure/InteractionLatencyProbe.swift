@@ -905,9 +905,10 @@ final class InteractionLatencyProbe {
                 let end = menuOpenedAt.map { min($0, committed) } ?? committed
                 times.append((end - started) * 1000 + frameMilliseconds)
                 if let followUp {
-                    // The frames drawn while the animation runs, and one to spare.
+                    // The frames that start while the animation runs, with 100 ms for the last of
+                    // them to end.
                     // try?: only cancelled when the app quits
-                    try? await Task.sleep(for: .seconds(followUp.seconds + frameMilliseconds / 1000))
+                    try? await Task.sleep(for: .seconds(followUp.seconds + 0.1))
                     let frames = followingFrames ?? []
                     followingFrames = nil
                     if followUp.settled(), let slowest = frames.max() {
@@ -1068,7 +1069,8 @@ final class InteractionLatencyProbe {
         let now = CACurrentMediaTime()
         // From the last commit to this one, without the time the main thread slept in between
         // (waiting for input or the display): the work of this frame.
-        if now <= followingFramesEnd {
+        // Every frame that started during the animation, so one that stalls across its end counts.
+        if lastCommitAt < followingFramesEnd {
             followingFrames?.append((now - lastCommitAt - (sleptSeconds - sleptAtLastCommit)) * 1000)
         }
         lastCommitAt = now

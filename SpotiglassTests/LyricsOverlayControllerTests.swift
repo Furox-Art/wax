@@ -179,6 +179,36 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertEqual(toolbarChanges, 1, "the toolbar swapped for a state the lyrics had already left")
     }
 
+    /// Opening again while a close's toolbar, cover and menus are still on their way, a frame each
+    /// once its fade has played: what's left of them waits for the new fade instead of switching
+    /// the page off for the keyboard and VoiceOver in the middle of it (about 15 ms).
+    func testOpeningAgainWhileACloseCatchesUpLeavesTheRestToTheNewFade() throws {
+        let controller = LyricsOverlayController()
+        controller.isPresented = true
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { controller.menuPresentation.isPresented }))
+
+        // Reopen right as the close's toolbar swaps, the first of the three.
+        var reopened: Date?
+        let reopen = controller.toolbarPresentation.$isPresented.dropFirst().sink { presented in
+            guard !presented, reopened == nil else { return }
+            reopened = Date()
+            controller.isPresented = true
+        }
+        defer { reopen.cancel() }
+        var coveredAt: Date?
+        let cover = controller.coverPresentation.$isPresented.dropFirst().sink { covered in
+            if covered, reopened != nil, coveredAt == nil { coveredAt = Date() }
+        }
+        defer { cover.cancel() }
+
+        controller.isPresented = false
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { coveredAt != nil }), "the page never got covered again")
+        let reopenedAt = try XCTUnwrap(reopened)
+        XCTAssertGreaterThanOrEqual(
+            try XCTUnwrap(coveredAt).timeIntervalSince(reopenedAt), LyricsOverlayController.fadeSeconds,
+            "the close's cover switched the page off during the new fade")
+    }
+
     /// ⌥⌘L's frame only shows the built lyrics. Catching up with the song (the current line, the
     /// style of every line around it, the scroll to it) starts in the frame after it: in the same
     /// frame it took 20-30 ms at the full window size and pushed ⌥⌘L to 50-58 ms (#870). Closing
