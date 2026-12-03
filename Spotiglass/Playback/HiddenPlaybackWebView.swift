@@ -300,15 +300,17 @@ final class SpotiglassPlaybackHost: ObservableObject {
     private var mountedContainers: [ObjectIdentifier: WeakContainer] = [:]
 
     /// `catalogTokenProvider` lets Spotify's Autoplay search the catalog (#617); without one
-    /// Spotify has no Autoplay.
+    /// Spotify has no Autoplay. `playerHTTPClient` is where the Web API player calls go: tests
+    /// that need the real SDK page pass one that never reaches Spotify (#731).
     init(
         tokenProvider: PlaybackAccessTokenProviding,
         catalogTokenProvider: (any SpotifyAccessTokenProviding)? = nil,
-        equalizerEngine: AudioEqualizerEngine? = nil
+        equalizerEngine: AudioEqualizerEngine? = nil,
+        playerHTTPClient: HTTPClient = URLSession.shared
     ) {
         let commander = WebPlaybackViewCommander()
         let playbackProvider = SpotifyPlaybackProvider(
-            playbackAPI: SpotifyPlaybackAPI(tokenProvider: tokenProvider),
+            playbackAPI: SpotifyPlaybackAPI(tokenProvider: tokenProvider, httpClient: playerHTTPClient),
             webCommander: commander
         )
         let playbackViewModel = PlaybackSessionViewModel(

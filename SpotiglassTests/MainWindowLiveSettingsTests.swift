@@ -189,11 +189,11 @@ final class MainWindowLiveSettingsTests: XCTestCase {
         await session.refresh()
         // A stand-in library, so the test never reads the Mac's own Apple Music library.
         let appleMusic = Self.standInLibrary()
-        let spotifyHost = Self.standInPlayer()
+        let spotifyHost = SpotiglassPlaybackHost.standIn()
         let root = RootView(
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
-            playbackHosts: SpotiglassPlaybackHosts(spotify: spotifyHost) { Self.standInPlayer() },
+            playbackHosts: SpotiglassPlaybackHosts(spotify: spotifyHost) { SpotiglassPlaybackHost.standIn() },
             serviceStore: services,
             appleMusicSession: session,
             appleMusicCatalog: { appleMusic }
@@ -228,7 +228,7 @@ final class MainWindowLiveSettingsTests: XCTestCase {
             libraries[service] = AnyView(
                 PlaylistBrowserView(
                     viewModel: browser,
-                    playbackHost: Self.standInPlayer(),
+                    playbackHost: SpotiglassPlaybackHost.standIn(),
                     catalogProvider: api,
                     commandPaletteManager: palette,
                     signOut: {},
@@ -256,14 +256,6 @@ final class MainWindowLiveSettingsTests: XCTestCase {
             .environmentObject(LyricsOverlayController())
             .spotiglassLanguage(settings)
         return (try showLikeTheMainWindow(content, settings: settings, rendered: rendered), services)
-    }
-
-    /// A player on stand-ins: no Web Playback SDK page, no MusicKit player, no requests.
-    private static func standInPlayer() -> SpotiglassPlaybackHost {
-        SpotiglassPlaybackHost(
-            provider: SpotifyPlaybackProvider(
-                playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander()
-            ))
     }
 
     /// Two playlists and the account's profile, read from memory.

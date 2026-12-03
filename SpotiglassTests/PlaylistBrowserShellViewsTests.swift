@@ -19,15 +19,14 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
     }
 
     func testBrowserScenesShareTheAppScopedPlaybackHost() {
-        let tokens = ShellTestTokenProvider()
-        let playbackHost = SpotiglassPlaybackHost(tokenProvider: tokens)
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let first = PlaylistBrowserView(
             viewModel: PlaylistBrowserViewModel(
                 api: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
                 cache: MockBrowsingCache()
             ),
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -37,7 +36,7 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
                 cache: MockBrowsingCache()
             ),
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -261,12 +260,11 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         store.bind(userID: "u1")
         store.pin(PinnedItem.playlist(PlaylistBrowsingTestFixtures.playlist(id: "pin", name: "Pinned")))
         let palette = CommandPaletteManager()
-        let tokens = ShellTestTokenProvider()
-        let playbackHost = SpotiglassPlaybackHost(tokenProvider: tokens)
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: palette,
             signOut: {}
         )
@@ -301,13 +299,12 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         XCTAssertTrue(browserVM.canNavigateBack)
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
-        let tokens = ShellTestTokenProvider()
         let palette = CommandPalettePresence()
         let view = PalettePresentationHost(presentation: palette) {
             PlaylistBrowserView(
                 viewModel: browserVM,
-                playbackHost: SpotiglassPlaybackHost(tokenProvider: tokens),
-                catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+                playbackHost: SpotiglassPlaybackHost.standIn(),
+                catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
                 commandPaletteManager: CommandPaletteManager(),
                 signOut: {}
             )
@@ -425,7 +422,6 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         let settings = try ViewTestHost.makeSettingsStore()
         let lyricsOverlay = LyricsOverlayController()
         let palette = CommandPaletteManager()
-        let tokens = ShellTestTokenProvider()
         // A stand-in player: a real one reads Spotify with this fake token, gets a 401 and drops
         // the song, and the lyrics close with it, whenever Spotify answers before the test's
         // checks (#754, the same as the player bar test above).
@@ -436,7 +432,7 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: palette,
             signOut: {}
         )
@@ -613,7 +609,6 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
         let settings = try ViewTestHost.makeSettingsStore()
-        let tokens = ShellTestTokenProvider()
         // A stand-in player: a real one reads Spotify with this fake token, gets a 401 and the
         // bar rightly turns into "Sign in again", taking the controls this test measures with it.
         let playbackHost = SpotiglassPlaybackHost(
@@ -623,7 +618,7 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -773,14 +768,6 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         let own = view as? NSButton
         return (own.map { [$0] } ?? []) + view.subviews.flatMap { allNSButtons(in: $0) }
     }
-}
-
-@MainActor
-private final class ShellTestTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "shell-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "shell-token" }
-    func accessToken() async throws -> String { "shell-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "shell-token" }
 }
 
 /// Stands in for the root view's palette state, applied the way the root view applies it.

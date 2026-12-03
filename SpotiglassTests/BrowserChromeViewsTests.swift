@@ -472,11 +472,10 @@ final class BrowserWindowTitleTests: XCTestCase {
         AppKitTestSupport.activateAppIfNeeded()
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
-        let tokens = TitleTestTokenProvider()
         let view = PlaylistBrowserView(
             viewModel: viewModel,
-            playbackHost: SpotiglassPlaybackHost(tokenProvider: tokens),
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            playbackHost: SpotiglassPlaybackHost.standIn(),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
@@ -641,13 +640,6 @@ final class BrowserWindowTitleTests: XCTestCase {
         XCTAssertEqual(window.titleVisibility, .hidden)
         XCTAssertEqual(window.title, AppMetadata.displayName)
     }
-}
-
-private final class TitleTestTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "title-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "title-token" }
-    func accessToken() async throws -> String { "title-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "title-token" }
 }
 
 /// The height a waveform bar rests at while paused.

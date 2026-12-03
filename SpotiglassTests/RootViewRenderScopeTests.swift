@@ -24,9 +24,7 @@ final class RootViewRenderScopeTests: XCTestCase {
             initialState: .signedOut
         )
         let palette = CommandPaletteManager()
-        let playbackHost = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "test", refreshedAccessToken: "test-refresh")
-        )
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let view = RootView(commandPaletteManager: palette, playbackHost: playbackHost)
             .environmentObject(try ViewTestHost.makeSettingsStore())
             .environmentObject(auth)

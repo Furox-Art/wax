@@ -63,10 +63,7 @@ final class CommandPaletteRenderScopeTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: registry,
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )

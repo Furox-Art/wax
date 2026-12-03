@@ -16,8 +16,7 @@ final class RootViewTests: XCTestCase {
         auth: AuthViewModel,
         palette: CommandPaletteManager
     ) throws -> some View {
-        let tokens = MockPlaybackTokenProvider(accessToken: "test", refreshedAccessToken: "test-refresh")
-        let playbackHost = SpotiglassPlaybackHost(tokenProvider: tokens)
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         return RootView(commandPaletteManager: palette, playbackHost: playbackHost)
             .environmentObject(try ViewTestHost.makeSettingsStore())
             .environmentObject(auth)
@@ -111,10 +110,7 @@ final class RootViewTests: XCTestCase {
         let session = AppleMusicSession(authorization: DeniedMusicAuthorization())
         await session.refresh()
         let settings = try ViewTestHost.makeSettingsStore()
-        let playbackHost = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(
-                accessToken: "test", refreshedAccessToken: "test-refresh"
-            ))
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         let root = RootView(
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
@@ -157,10 +153,7 @@ final class RootViewTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )
@@ -231,10 +224,7 @@ final class RootViewTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )
@@ -425,10 +415,7 @@ final class RootViewTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: registry,
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )
@@ -518,10 +505,7 @@ final class RootViewPinsAfterAddingTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )
@@ -677,10 +661,7 @@ final class RootViewToolbarLayoutTests: XCTestCase {
             keymapStore: CommandPaletteKeymapStore(settingsStore: settings),
             sceneRegistry: SpotiglassSceneRegistry(),
             playbackHosts: .forTests(
-                spotify: SpotiglassPlaybackHost(
-                    tokenProvider: MockPlaybackTokenProvider(
-                        accessToken: "test", refreshedAccessToken: "test-refresh"
-                    ))),
+                spotify: SpotiglassPlaybackHost.standIn()),
             serviceStore: services,
             appleMusicSession: session
         )

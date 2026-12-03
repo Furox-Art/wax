@@ -49,8 +49,7 @@ final class PlaylistBrowserNarrowWindowTests: XCTestCase {
                 services: [.spotify, .appleMusic], active: service
             ))
         let palette = CommandPaletteManager()
-        let tokens = NarrowWindowTokenProvider()
-        let playbackHost = SpotiglassPlaybackHost(tokenProvider: tokens)
+        let playbackHost = SpotiglassPlaybackHost.standIn()
         // The same browser both services show; Apple Music's is set up as AppleMusicBrowserRoot
         // sets it up (no Disconnect, its own player bar state).
         let header = AnyView(
@@ -61,7 +60,7 @@ final class PlaylistBrowserNarrowWindowTests: XCTestCase {
         let view = PlaylistBrowserView(
             viewModel: browserVM,
             playbackHost: playbackHost,
-            catalogProvider: SpotifyAPIClient(tokenProvider: tokens, getResponseCache: .shared),
+            catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: palette,
             signOut: {},
             playbackMode: service == .appleMusic
@@ -281,12 +280,4 @@ final class PlaylistBrowserNarrowWindowTests: XCTestCase {
         }
         return nil
     }
-}
-
-@MainActor
-private final class NarrowWindowTokenProvider: PlaybackAccessTokenProviding, SpotifyAccessTokenProviding {
-    func playbackAccessToken() async throws -> String { "narrow-token" }
-    func refreshedPlaybackAccessToken() async throws -> String { "narrow-token" }
-    func accessToken() async throws -> String { "narrow-token" }
-    func refreshAccessTokenAfterUnauthorized(rejectedToken: String) async throws -> String { "narrow-token" }
 }

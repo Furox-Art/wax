@@ -23,7 +23,9 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testAppScopedHostRepresentableBuildsWebView() {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b")
+            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            // The real SDK page, but the player's Web API calls stay on the Mac (#731).
+            playerHTTPClient: QueueHTTPClient([])
         )
         let view = SpotiglassPlaybackHostView(host: host)
             .frame(width: 4, height: 4)
@@ -49,7 +51,9 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testMultipleSceneContainersReuseAndTransferOneWebView() {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b")
+            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            // The real SDK page, but the player's Web API calls stay on the Mac (#731).
+            playerHTTPClient: QueueHTTPClient([])
         )
         let first = SpotiglassPlaybackHostContainer(frame: .zero)
         let second = SpotiglassPlaybackHostContainer(frame: .zero)
@@ -71,7 +75,9 @@ final class HiddenPlaybackWebViewSmokeTests: XCTestCase {
 
     func testPlaybackStateSurvivesLanguageKeyedSceneReplacement() throws {
         let host = SpotiglassPlaybackHost(
-            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b")
+            tokenProvider: MockPlaybackTokenProvider(accessToken: "a", refreshedAccessToken: "b"),
+            // The real SDK page, but the player's Web API calls stay on the Mac (#731).
+            playerHTTPClient: QueueHTTPClient([])
         )
         let playbackViewModel = host.playbackViewModel
         playbackViewModel.handle(.ready(deviceID: "device-1"))
