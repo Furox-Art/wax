@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.173] - 2026-12-03
+
+### Fixed
+
+- When an Apple Music album started with some of its songs missing, Wax put them back outside the line that Autoplay and Add to Queue wait in. An Autoplay song added at the same moment could land in the wrong place, and it could stop the song that was playing. The missing songs now wait in the same line as other additions, so they land in the right order and the playing song keeps going. ([#872](https://github.com/isaaclins/wax/issues/872), [#955](https://github.com/isaaclins/wax/pull/955))
+
 ## [0.8.172] - 2026-12-03
 
 ### Fixed
