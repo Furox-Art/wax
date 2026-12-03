@@ -31,7 +31,7 @@ struct SpotiglassApp: App {
     @StateObject private var playbackHosts: SpotiglassPlaybackHosts
     /// Apple Music access is a system permission for the whole app, so one session serves every
     /// window, the menu bar and Settings.
-    @StateObject private var appleMusicSession = AppleMusicSession()
+    @StateObject private var appleMusicSession: AppleMusicSession
     /// The added services and the one on screen (#373), shared by every window, the menu bar
     /// and Settings.
     @StateObject private var serviceStore: MusicServiceStore
@@ -96,6 +96,12 @@ struct SpotiglassApp: App {
             authVM = AuthViewModel(spotifyAccountID: AuthViewModel.liveSpotifyAccountID)
         }
         _authViewModel = StateObject(wrappedValue: authVM)
+        // Screenshot mode's Apple Music is a stand-in that needs no account (#805).
+        let standIn = ScreenshotAppleMusic.isActive
+        _appleMusicSession = StateObject(
+            wrappedValue: standIn
+                ? AppleMusicSession(authorization: ScreenshotAppleMusicAuthorization()) : AppleMusicSession()
+        )
         let services = MusicServiceStore.live()
         services.followSpotifySignIn(authVM.$state)
         _serviceStore = StateObject(wrappedValue: services)
@@ -124,7 +130,9 @@ struct SpotiglassApp: App {
             spotify: SpotiglassPlaybackHost(
                 tokenProvider: authVM, catalogTokenProvider: authVM, equalizerEngine: equalizer),
             makeAppleMusic: {
-                SpotiglassPlaybackHost(provider: AppleMusicPlaybackProvider(), equalizerEngine: equalizer)
+                SpotiglassPlaybackHost(
+                    provider: AppleMusicPlaybackProvider(player: standIn ? ScreenshotAppleMusicPlayer() : nil),
+                    equalizerEngine: equalizer)
             }
         )
         // Signing out of a service stops its player, even with no window open (#396).
@@ -238,7 +246,9 @@ struct SpotiglassApp: App {
                 appleMusicSession: appleMusicSession,
                 // Screenshot mode keeps them in memory: its captures go public, so they must
                 // never show (or add to) the searches of whoever runs it.
-                recentSearches: ScreenshotMode.isActive ? .inMemory() : .userDefaults(.standard)
+                recentSearches: ScreenshotMode.isActive ? .inMemory() : .userDefaults(.standard),
+                appleMusicCatalog: ScreenshotAppleMusic.isActive
+                    ? { ScreenshotAppleMusicLibrary() } : { AppleMusicBrowsingProvider(catalogMatches: .shared) }
             )
             .environmentObject(authViewModel)
             .environmentObject(settingsStore)

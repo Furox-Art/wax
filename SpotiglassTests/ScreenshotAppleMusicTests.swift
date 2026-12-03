@@ -1,0 +1,121 @@
+import XCTest
+
+@testable import Spotiglass
+
+/// Screenshot mode's Apple Music stand-in (#805). Before it, screenshot mode had Spotify's
+/// stand-in only: the switcher listed one service, so ⌃1 / ⌃2 had nowhere to go, and Spotify's
+/// queue has no Remove (#628), so the latency probe could time neither.
+@MainActor
+final class ScreenshotAppleMusicTests: XCTestCase {
+    private let deviceID = AppleMusicPlaybackProvider.deviceID
+
+    // MARK: - The switcher
+
+    func testScreenshotModeListsBothServicesAndSwitchesWithoutAnAccount() {
+        let store = MusicServiceStore.screenshotMode(
+            storage: InMemoryMusicServiceSelectionStorage(), appleMusicStandIn: true)
+
+        XCTAssertEqual(store.orderedServices, [.appleMusic, .spotify], "⌃1 is Apple Music, ⌃2 Spotify")
+        XCTAssertEqual(store.active, .spotify, "a run starts on Spotify, as before")
+        XCTAssertTrue(store.activate(.appleMusic))
+        XCTAssertEqual(store.active, .appleMusic)
+        XCTAssertTrue(store.activate(.spotify))
+        XCTAssertEqual(store.active, .spotify)
+    }
+
+    /// `--with-apple-music` runs the real Apple Music: it is added through "Add a service…", as
+    /// before, so no capture starts on a MusicKit permission prompt.
+    func testTheRealAppleMusicIsLeftToAddAServiceAsBefore() {
+        let store = MusicServiceStore.screenshotMode(
+            storage: InMemoryMusicServiceSelectionStorage(), appleMusicStandIn: false)
+
+        XCTAssertEqual(store.orderedServices, [.spotify])
+        XCTAssertEqual(store.addableServices, [.appleMusic])
+    }
+
+    func testTheStandInIsAuthorizedAndCanPlayWithoutAnAccount() async {
+        let session = AppleMusicSession(authorization: ScreenshotAppleMusicAuthorization())
+
+        await session.refresh()
+
+        XCTAssertEqual(session.state, .authorized)
+        XCTAssertEqual(session.canPlayCatalogContent, true)
+    }
+
+    // MARK: - The library and the player
+
+    func testTheLibraryListsThePlaylistsThePlayerPlays() async throws {
+        let library = ScreenshotAppleMusicLibrary()
+        let playlists = try await library.currentUserPlaylists(limit: 50)
+        XCTAssertEqual(playlists.map(\.id), ScreenshotAppleMusic.playlists.map(\.id))
+        let profile = try await library.currentUserProfile()
+        XCTAssertEqual(profile.id, ScreenshotAppleMusic.userID)
+
+        let h = try await playing(radio: library)
+        let listed = try await library.playlistTracks(
+            playlistID: ScreenshotAppleMusic.radioPlaylistID, limit: 100, maxPages: 1)
+        let listedURIs = listed.compactMap { item -> String? in
+            guard case .track(let track) = item.content else { return nil }
+            return track.uri
+        }
+        XCTAssertEqual(
+            [h.player.readState().current?.uri].compactMap { $0 } + h.player.readUpcoming().map(\.uri),
+            listedURIs,
+            "the queue is the playlist the sidebar lists, in its order"
+        )
+        XCTAssertEqual(h.player.readState().current?.name, listed.first.flatMap(Self.title))
+    }
+
+    /// What the probe's `queue.remove` step does, try by try: the queue offers Remove, and each
+    /// removal leaves the panel one row shorter. The panel lists at most 20 songs, so the radio
+    /// playlist has to fit in it, or a removal brings the 21st song up and no row leaves; and
+    /// it needs a song left for each of the probe's 8 tries.
+    func testEveryRemovalLeavesThePanelOneRowShorterForAllOfTheProbesTries() async throws {
+        let h = try await playing(radio: ScreenshotAppleMusicLibrary())
+        XCTAssertTrue(h.queue.canEditQueue, "the queue offers Remove")
+        XCTAssertLessThan(h.queue.upcomingItems.count, h.queue.maxUpcomingItems)
+
+        var receipts: [QueueRemovalReceipt] = []
+        for attempt in 1...8 {
+            let before = h.queue.upcomingItems
+            let first = try XCTUnwrap(before.first, "a song left to remove on try \(attempt)")
+            let receipt = await h.queue.removeItems(withIDs: [first.id])
+            receipts.append(try XCTUnwrap(receipt))
+            XCTAssertEqual(h.queue.upcomingItems.count, before.count - 1, "try \(attempt)")
+            XCTAssertEqual(h.queue.upcomingItems.map(\.uri), before.dropFirst().map(\.uri), "try \(attempt)")
+            XCTAssertEqual(h.player.readUpcoming().map(\.uri), before.dropFirst().map(\.uri), "try \(attempt)")
+        }
+
+        let removedLast = try XCTUnwrap(receipts.last)
+        await h.queue.undoRemoval(removedLast)
+        XCTAssertEqual(h.queue.upcomingItems.first?.uri, removedLast.tracks.first?.uri, "Undo puts it back")
+    }
+
+    // MARK: - Helpers
+
+    private struct Harness {
+        let player: ScreenshotAppleMusicPlayer
+        let queue: QueueViewModel
+    }
+
+    /// The stand-in playing the radio playlist, as the probe starts it, with the queue open.
+    private func playing(radio library: ScreenshotAppleMusicLibrary) async throws -> Harness {
+        let player = ScreenshotAppleMusicPlayer()
+        let provider = AppleMusicPlaybackProvider(player: player)
+        let session = PlaybackSessionViewModel(provider: provider)
+        session.deviceID = deviceID
+        session.setActivePlaybackDeviceID(deviceID)
+        let queue = QueueViewModel(provider: provider, playbackSession: session)
+        let uri = "\(AppleMusicItemMapping.uriScheme):playlist:\(ScreenshotAppleMusic.radioPlaylistID)"
+        try await provider.play(.context(uri: uri), deviceID: deviceID)
+        await session.syncTransportFromSpotify()
+        queue.isPanelVisible = true
+        await queue.requestQueueRefresh(trigger: .event, allowsHiddenPanel: false)
+        return Harness(player: player, queue: queue)
+    }
+
+    private static func title(_ item: MusicPlaylistTrackItem) -> String? {
+        guard case .track(let track) = item.content else { return nil }
+        return track.name
+    }
+}

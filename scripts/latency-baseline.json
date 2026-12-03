@@ -92,6 +92,10 @@
     "sidebar.toggle": {
       "issue": 873,
       "measuredMs": 54
+    },
+    "service.switch": {
+      "issue": 939,
+      "measuredMs": 118
     }
   },
   "ci": {
@@ -141,6 +145,8 @@
     "popOut.holdLine": 72,
     "popOut.holdRelease": 69,
     "popOut.strip.holdLine": 53,
-    "popOut.strip.holdRelease": 62
+    "popOut.strip.holdRelease": 62,
+    "service.switch": null,
+    "queue.remove": null
   }
 }
