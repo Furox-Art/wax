@@ -634,6 +634,48 @@ final class LyricsOverlayControllerTests: XCTestCase {
         )
     }
 
+    /// #753: closed lyrics stay built (#674), so a list scrolled away from the current line before
+    /// it closed would open there again. Opened again, it starts on the current line, as when each
+    /// open built it anew.
+    func testLyricsScrolledAwayBeforeClosingOpenAgainOnTheCurrentLine() throws {
+        defer { ViewTestHost.tearDownAll() }
+        let showing = ReopenProbeShowing()
+        let size = CGSize(width: 360, height: 420)
+        let controller = ViewTestHost.host(ReopenProbeLyrics(showing: showing), size: size, measuresLayout: true)
+        AppKitTestSupport.settle()
+        let scrollView = try XCTUnwrap(Self.firstScrollView(in: controller.view))
+        // In the list: half its height of room before the first line, then the lines.
+        let currentLineMidY =
+            size.height / 2 + (CGFloat(ReopenProbeLyrics.activeLine) + 0.5) * ReopenProbeLyrics.lineHeight
+        func isCentred() -> Bool {
+            abs(scrollView.contentView.bounds.midY - currentLineMidY) < ReopenProbeLyrics.lineHeight / 2
+        }
+        XCTAssertTrue(isCentred(), "the lyrics didn't open on the current line: \(scrollView.contentView.bounds)")
+
+        // Scrolled to the top, far from the current line, then closed.
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        AppKitTestSupport.settle()
+        XCTAssertFalse(isCentred(), "scrolling to the top left the current line in the middle")
+        showing.isShowing = false
+        AppKitTestSupport.settle()
+        XCTAssertFalse(isCentred(), "closing alone scrolled the lyrics")
+
+        showing.isShowing = true
+        AppKitTestSupport.settle()
+        XCTAssertTrue(
+            isCentred(),
+            "opened again, the lyrics are where they were scrolled before closing: \(scrollView.contentView.bounds)")
+    }
+
+    private static func firstScrollView(in view: NSView) -> NSScrollView? {
+        if let scrollView = view as? NSScrollView { return scrollView }
+        for subview in view.subviews {
+            if let found = firstScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+
     private func assertOpensCentred(
         openingSize: CGSize,
         finalSize: CGSize?,
@@ -759,6 +801,31 @@ private struct CentreProbeLyrics: View {
             box.viewMidY = frame.midY
             box.viewHeight = frame.height
         }
+    }
+}
+
+/// Opens and closes ``ReopenProbeLyrics`` the way the main window does (#674).
+@MainActor
+private final class ReopenProbeShowing: ObservableObject {
+    @Published var isShowing = true
+}
+
+/// The real lyrics list on line 30 of 60, kept built while it is closed.
+private struct ReopenProbeLyrics: View {
+    static let lineHeight: CGFloat = 32
+    static let activeLine = 30
+    @ObservedObject var showing: ReopenProbeShowing
+
+    var body: some View {
+        ImmersiveLyricsScrollCore(activeID: Self.activeLine, reduceMotion: true, usesLyricsScrollEdgeFade: false) { _ in
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(0..<60) { index in
+                    Text("Line \(index)").frame(height: Self.lineHeight).id(index)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .environment(\.lyricsAreShowing, showing.isShowing)
     }
 }
 

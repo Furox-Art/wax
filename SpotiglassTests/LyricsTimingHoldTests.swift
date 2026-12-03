@@ -628,6 +628,19 @@ final class LyricsTimingHoldTests: XCTestCase {
         XCTAssertNil(surface.route(down), "opened again, a right click starts a hold")
     }
 
+    /// #753: closed lyrics stay built under the page (#674), and the page scrolls with the wheel.
+    /// Closed, the hold leaves scroll-wheel events to it; opened again, it takes them for a hold.
+    func testClosedLyricsLeaveScrollingToThePage() throws {
+        let (surface, window, _) = try makeHostedSurface(lyrics: .synced(lines))
+        let wheel = try XCTUnwrap(WheelInWindow.make(deltaY: 12, in: window))
+        XCTAssertTrue(wheel.window === window)
+        XCTAssertEqual(surface.holdEvent(for: wheel), .scroll(deltaY: 12, precise: true), "open lyrics take the wheel")
+
+        surface.startsHolds = false
+        XCTAssertNil(surface.holdEvent(for: wheel), "closed lyrics took the wheel from the page")
+        XCTAssertTrue(surface.route(wheel) === wheel, "the page didn't get the wheel")
+    }
+
     func testPlainLyricsCantBeHeld() throws {
         let (surface, window, _) = try makeHostedSurface(lyrics: .unsyncedPlain(["a", "b"]))
         let down = mouse(.rightMouseDown, at: CGPoint(x: 200, y: 150), in: window)
@@ -708,4 +721,23 @@ extension NSView {
         return nil
     }
 
+}
+
+/// A scroll-wheel event in a test window. A made-up wheel event belongs to no window (the window
+/// server assigns it when it delivers one), so this one names the window itself.
+private final class WheelInWindow: NSEvent {
+    private var ownWindow: NSWindow?
+    private var wheelDeltaY: CGFloat = 0
+
+    static func make(deltaY: CGFloat, in window: NSWindow) -> WheelInWindow? {
+        let event = WheelInWindow()
+        event.ownWindow = window
+        event.wheelDeltaY = deltaY
+        return event
+    }
+
+    override var type: NSEvent.EventType { .scrollWheel }
+    override var window: NSWindow? { ownWindow }
+    override var scrollingDeltaY: CGFloat { wheelDeltaY }
+    override var hasPreciseScrollingDeltas: Bool { true }
 }
