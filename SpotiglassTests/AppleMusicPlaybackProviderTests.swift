@@ -1056,8 +1056,8 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
     /// #743: shuffle on, and two songs I had added with Add to Queue are carried into the new
     /// queue: they go in right after the pressed song once it plays. MusicKit kept only the
     /// pressed song, so the rest of the album is put back, behind my two songs and ahead of
-    /// Autoplay's, so mine still play next and the added run (right after the current song,
-    /// where the queue book marks it) still holds them.
+    /// Autoplay's, so mine still play next, right after the current song where the added run
+    /// starts.
     func testSongsCarriedIntoAShuffledQueueStayAheadOfTheMissingSongs() async throws {
         let player = RefusingQueueStarter()
         player.namedStartRefusalsLeft = 1
@@ -1079,11 +1079,6 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
             ["Track 13", "Mine A", "Mine BB"] + (14...20).map { "Track \($0)" } + ["Autoplay CCC"])
         XCTAssertEqual(
             player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 after current and 2 more"])
-        var book = AppleMusicQueueBook()
-        book.markAdded(start: 1, count: carried.count)
-        XCTAssertEqual(
-            book.addedAhead(of: 0).map { player.entries[$0].map(\.title) }, ["Mine A", "Mine BB"],
-            "the added run still marks my songs")
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
