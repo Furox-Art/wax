@@ -11,6 +11,10 @@ import XCTest
 /// an `HTTPClient`, fails at once without leaving the Mac, and the test that was running when it
 /// was sent fails with the request's address. Use the stand-ins instead:
 /// `SpotiglassPlaybackHost.standIn()` and a `MockBrowsingAPI` or a `QueueHTTPClient`.
+///
+/// LRCLIB, the free lyrics service, is stopped the same way (#747): `LrcLibClient` uses the shared
+/// session too, and a test loop ran into its rate limit. Give a test's lyrics model its own
+/// `fetchLyrics`, or an `LrcLibClient` with a stubbed session.
 @objc(SpotiglassTestsPrincipal)
 final class SpotiglassTestsPrincipal: NSObject {
     override init() {
@@ -30,15 +34,26 @@ enum SpotifyNetworkGuard {
     }
 
     static func isSpotify(_ url: URL?) -> Bool {
+        isHost(url, "spotify.com")
+    }
+
+    /// The outside service a request would reach, if it's one the tests must never reach.
+    static func stoppedService(for url: URL?) -> String? {
+        if isSpotify(url) { return "Spotify" }
+        if isHost(url, "lrclib.net") { return "LRCLIB" }
+        return nil
+    }
+
+    private static func isHost(_ url: URL?, _ domain: String) -> Bool {
         guard let host = url?.host?.lowercased() else { return false }
-        return host == "spotify.com" || host.hasSuffix(".spotify.com")
+        return host == domain || host.hasSuffix(".\(domain)")
     }
 }
 
 /// Stops the request and reports it; nothing reaches the network.
 final class SpotifyNetworkGuardURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
-        SpotifyNetworkGuard.isSpotify(request.url)
+        SpotifyNetworkGuard.stoppedService(for: request.url) != nil
     }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {
@@ -117,11 +132,15 @@ final class SpotifyNetworkGuardObserver: NSObject, XCTestObservation {
 
     private static func issue(for request: String, late: Bool) -> XCTIssue {
         let when = late ? " (sent after an earlier test had ended)" : ""
+        let url = request.split(separator: " ").last.flatMap { URL(string: String($0)) }
+        let service = SpotifyNetworkGuard.stoppedService(for: url) ?? "Spotify"
+        let instead =
+            service == "LRCLIB"
+            ? "Give the lyrics model its own fetchLyrics, or an LrcLibClient with a stubbed session (#747)."
+            : "Use SpotiglassPlaybackHost.standIn() and a MockBrowsingAPI or QueueHTTPClient (#731)."
         return XCTIssue(
             type: .assertionFailure,
-            compactDescription:
-                "A test sent a real request to Spotify\(when): \(request). "
-                + "Use SpotiglassPlaybackHost.standIn() and a MockBrowsingAPI or QueueHTTPClient (#731)."
+            compactDescription: "A test sent a real request to \(service)\(when): \(request). \(instead)"
         )
     }
 }

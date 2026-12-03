@@ -145,8 +145,8 @@ final class ImmersiveLyricsViewModel: ObservableObject {
         } catch let failure as LrcLibClient.Failure {
             // LRCLIB answered: no lyrics, a rate limit or an error. The song waits like after a
             // failed load, so resuming it doesn't ask LRCLIB the same question again (#747);
-            // opening lyrics shows what it answered.
-            SpotiglassLog.debug(.api, "Lyrics prefetch got no lyrics (\(Self.logKind(of: failure)))")
+            // opening lyrics shows what it answered. The backoff logs how long it waits.
+            SpotiglassLog.debug(.api, "Lyrics prefetch failed (\(Self.logKind(of: failure)))")
             registerFailureBackoff(trackId: tid, failure: failure, shown: false)
         } catch {
             // Prefetch is best-effort; failures surface when the user opens lyrics and `load` runs.

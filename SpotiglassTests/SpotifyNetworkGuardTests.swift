@@ -39,6 +39,39 @@ final class SpotifyNetworkGuardTests: XCTestCase {
         XCTAssertFalse(SpotifyNetworkGuard.isSpotify(URL(string: "https://lrclib.net/api/get")))
         XCTAssertFalse(SpotifyNetworkGuard.isSpotify(URL(string: "https://notspotify.com/")))
     }
+
+    /// #747: the view tests' lyrics prefetch went to the real LRCLIB and a test loop ran into its
+    /// rate limit. The app's own client, on the shared session, is stopped the same way.
+    func testARealRequestToLRCLIBIsStoppedBeforeItLeavesTheMac() async {
+        let stopped = StoppedRequests()
+        SpotifyNetworkGuardObserver.shared.capturingReports { request in stopped.append(request) }
+        let track = PlaybackNowPlaying(
+            name: "Title", artists: ["Artist"], albumName: "Album", albumID: nil, albumArtURL: nil,
+            durationMilliseconds: 180_000, positionMilliseconds: 0, uri: "spotify:track:guard")
+        do {
+            _ = try await LrcLibClient().fetchLyrics(for: track)
+            XCTFail("the request got an answer, so it reached LRCLIB")
+        } catch {
+            XCTAssertFalse(error is LrcLibClient.Failure, "LRCLIB answered: \(error)")
+        }
+        XCTAssertFalse(stopped.all.isEmpty)
+        XCTAssertTrue(stopped.all.allSatisfy { $0.hasPrefix("GET https://lrclib.net/api/") }, "\(stopped.all)")
+    }
+
+    func testAStoppedLRCLIBRequestNamesLRCLIBAndItsStandIn() {
+        XCTExpectFailure("the guard fails the test that reached LRCLIB") { issue in
+            issue.compactDescription.contains("A test sent a real request to LRCLIB: GET https://lrclib.net/api/get")
+                && issue.compactDescription.contains("fetchLyrics")
+        }
+        SpotifyNetworkGuardObserver.shared.report("GET https://lrclib.net/api/get?track_name=Title")
+    }
+
+    func testOnlyLRCLIBAndSpotifyHostsAreStopped() {
+        XCTAssertEqual(SpotifyNetworkGuard.stoppedService(for: URL(string: "https://lrclib.net/api/get")), "LRCLIB")
+        XCTAssertEqual(SpotifyNetworkGuard.stoppedService(for: URL(string: "https://api.spotify.com/v1/me")), "Spotify")
+        XCTAssertNil(SpotifyNetworkGuard.stoppedService(for: URL(string: "https://notlrclib.net/")))
+        XCTAssertNil(SpotifyNetworkGuard.stoppedService(for: URL(string: "https://lyrics.example/api/get")))
+    }
 }
 
 private final class StoppedRequests: @unchecked Sendable {

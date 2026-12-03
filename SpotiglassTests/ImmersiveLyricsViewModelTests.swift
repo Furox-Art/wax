@@ -890,44 +890,19 @@ final class ImmersiveLyricsViewModelTests: XCTestCase {
     /// The browser window the view tests host makes its lyrics model with `init()`, and
     /// `PlayPauseRenderScopeTests` play songs in it: that prefetch went to the real LRCLIB.
     func testTheTestHostsOwnLyricsModelSendsNoRequestToLRCLIB() async {
-        LRCLIBRequestRecorder.reset()
-        XCTAssertTrue(URLProtocol.registerClass(LRCLIBRequestRecorder.self))
-        defer { URLProtocol.unregisterClass(LRCLIBRequestRecorder.self) }
+        var stopped: [String] = []
+        let lock = NSLock()
+        SpotifyNetworkGuardObserver.shared.capturingReports { request in lock.withLock { stopped.append(request) } }
+        defer { SpotifyNetworkGuardObserver.shared.capturingReports(nil) }
 
         let vm = ImmersiveLyricsViewModel()
         let track = sampleTrack(spotifyID: "testHostPrefetch")
         await vm.preload(track: track)
         await vm.load(track: track)
 
-        XCTAssertEqual(LRCLIBRequestRecorder.requestedURLs, [], "A test sent a request to the real LRCLIB.")
+        XCTAssertEqual(lock.withLock { stopped }, [], "A test sent a request to the real LRCLIB.")
         XCTAssertEqual(failedMessage(vm), LrcLibClient.Failure.noLyrics.userFacingMessage)
     }
-}
-
-/// Catches requests to LRCLIB on the shared session (the one `LrcLibClient` uses by default)
-/// and answers them itself with a 404, so the test never reaches the real service.
-private final class LRCLIBRequestRecorder: URLProtocol {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var urls: [URL] = []
-
-    static var requestedURLs: [URL] { lock.withLock { urls } }
-    static func reset() { lock.withLock { urls.removeAll() } }
-
-    override class func canInit(with request: URLRequest) -> Bool {
-        request.url?.host?.hasSuffix("lrclib.net") == true
-    }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        if let url = request.url { Self.lock.withLock { Self.urls.append(url) } }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data())
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
 }
 
 /// Synchronizes lyrics fetch tests so assertions can run while a fetch is in flight.
