@@ -242,6 +242,51 @@ final class ImmersiveLyricsViewsTests: XCTestCase {
         XCTAssertFalse(dismissed, "a playing song must keep the lyrics open")
     }
 
+    /// #753: the lyrics fetch the queue for their "Next in queue" when they show a song. Kept
+    /// built while closed (#674), they fetch nothing on a new song; opened again, they do.
+    func testClosedLyricsDontFetchTheQueueAndOpeningAgainDoes() async throws {
+        let settings = try ViewTestHost.makeSettingsStore()
+        let api = MockPlaybackAPI()
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: MockWebPlaybackCommander()))
+        let queue = QueueViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api),
+            playbackSession: playback,
+            pollIntervalNanoseconds: 60_000_000_000
+        )
+        let first = sampleTrack(spotifyID: "queue-first-\(UUID().uuidString)")
+        let second = sampleTrack(spotifyID: "queue-second-\(UUID().uuidString)")
+        playback.handle(.ready(deviceID: "device-1"))
+        playback.handle(.stateChanged(first, isPaused: false, nextTracks: []))
+        let lyrics = ImmersiveLyricsViewModel { _ in .unsyncedPlain(["One", "Two", "Three"]) }
+        let showing = LyricsShowingFlag()
+        defer { ViewTestHost.tearDownAll() }
+        ViewTestHost.host(
+            ClosableLyrics(showing: showing) {
+                ImmersiveLyricsView(
+                    playbackViewModel: playback,
+                    queueViewModel: queue,
+                    lyricsModel: lyrics,
+                    navigateToArtist: { _ in },
+                    navigateToAlbum: { _, _, _ in },
+                    onDismiss: {}
+                )
+            }
+            .environmentObject(settings)
+            .frame(width: 800, height: 600),
+            size: CGSize(width: 800, height: 600)
+        )
+
+        await AppKitTestSupport.settle(passes: 5)
+        playback.handle(.stateChanged(second, isPaused: false, nextTracks: []))
+        await AppKitTestSupport.settle(passes: 5)
+        XCTAssertFalse(api.actions.contains("fetchQueue"), "closed lyrics fetched the queue: \(api.actions)")
+
+        showing.isShowing = true
+        let fetched = await AppKitTestSupport.settle(until: { api.actions.contains("fetchQueue") }, timeout: 10)
+        XCTAssertTrue(fetched, "opening the lyrics didn't fetch the queue")
+    }
+
     /// #867: the main window keeps its lyrics built while closed (#674), and they followed every
     /// song's saved timing: letting go of a hold in the pop-out built the closed lyrics again,
     /// the whole layout with its queue, for nobody to see. Closed they leave a new timing alone;
