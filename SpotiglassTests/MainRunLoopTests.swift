@@ -87,8 +87,8 @@ final class MainRunLoopTests: XCTestCase {
         }
     }
 
-    /// Work that holds more work (the palette moves the keyboard to its field two frames after it
-    /// opens) gets the next frame's commit, even when nothing else wakes the run loop for one. A
+    /// Work that holds more work (the menu bar's titles are updated a frame after the scene's
+    /// change is forwarded) gets the next frame's commit, even when nothing else wakes the run loop for one. A
     /// run loop left asleep would only run it when it next exits.
     func testWorkHeldFromHeldWorkRunsAtTheNextCommit() {
         var commits = 0
