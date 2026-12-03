@@ -26,6 +26,9 @@ Rules (each finding prints as `path:line: [rule] message`):
                     *failure* in a file with a view, an ObservableObject or an
                     @Observable model: a failure on screen is a `DisplayError`
                     from `ErrorReporting.report`, which logs it (#608).
+                    Whatever its name, a text property in such a file also
+                    fails when it is set in a `catch` or next to an error log,
+                    or computed from a value that is (#772).
 
 Sites that existed when the audit went in are listed in
 scripts/error-handling-baseline.json by file, rule and line text (not line
@@ -346,13 +349,186 @@ STRING_ERROR = re.compile(
 UI_TYPE = re.compile(r':\s*(?:some\s+)?View\b|\bObservableObject\b|@Observable\b')
 
 
-def rule_string_error(code):
+# Any text property, whatever its name (#772). Same shape as STRING_ERROR.
+TEXT_PROPERTY = re.compile(
+    r'^[ \t]*(?:@\w+(?:\([^)\n]*\))?\s+)*'
+    r'(?:(?:private|fileprivate|internal|public)(?:\(set\))?\s+)*'
+    r'(?:var|let)\s+(\w+)\s*:\s*(?:String|LocalizedText)\b\??[ \t]*(\{)?',
+    re.M)
+# `class func`/`class var` are members, not a type: their bodies are function scope.
+TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+(?!(?:func|var|let|subscript)\b)\w[^{}]*$')
+# `x = value`, `self.x = value`, `let x: String = value`, `x += ...`, `x[k] = ...`,
+# `x.append(...)`: a write to x. A type (capitalised) keeps `default: x = ...` apart.
+# A write of a plain literal (nil, false, [], 0) clears or flags, it carries nothing.
+WRITE = re.compile(
+    r'(?<![\w.])(?:self\??\.)?(\w+)\s*(?::\s*[A-Z][\w.?<>\[\]]*\s*(?==))?'
+    r'(?:\[[^\]\n]*\]\s*=(?!=)|\+=|=(?!=)|\.\s*(?:append|insert|formUnion|merge)\s*\()'
+    r'([^\n]*)')
+EMPTY_VALUE = re.compile(r'\s*(?:nil|true|false|\[\s*:?\s*\]|\d+|"\s*")\s*$')
+FAILURE_LOG = re.compile(r'\b' + LOGGERS + r'\.(?:error|warning|fault|critical)\s*\(')
+COPY = re.compile(r'(?<![\w.])(?:self\??\.)?(\w+)\s*(?::\s*[A-Z][\w.?<>\[\]]*\s*)?=(?!=)\s*(?:self\??\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
+MEMBER = re.compile(r'(?<![\w.])(?:var|let)\s+(\w+)\b')
+KEYWORDS = frozenset('let var if guard return self nil true false try await case'.split())
+DECLARES = re.compile(r'\b(?:let|var)\s+$')
+ARRAY_LITERAL = re.compile(r'\s*\[\s*[^\s\]:]')
+CANCELLATION = re.compile(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*')
+
+
+def member_level(code, offset):
+    """True when `offset` sits directly in a type's body, not in a function or closure."""
+    depth, k = 0, offset - 1
+    while k >= 0:
+        ch = code[k]
+        if ch == '}':
+            depth += 1
+        elif ch == '{':
+            if depth == 0:
+                start = max(code.rfind('{', 0, k), code.rfind('}', 0, k), code.rfind(';', 0, k)) + 1
+                return bool(TYPE_HEADER.search(code[start:k]))
+            depth -= 1
+        k -= 1
+    return False
+
+
+# A value made in the failure path: text written there, or the error itself. Copying
+# other state there (`cachedQuery = query`) doesn't make that state a failure.
+FAILURE_VALUE = re.compile(r'"|\b(?:LocalizedText|String)\s*\(|\bSpotiglassL10n\.|\berror\b|\blocalizedDescription\b')
+# The DisplayError the rule asks for, from `ErrorReporting.report` or a type's own
+# wrapper around it (`report(...)`, `reportFileError(...)`): holding it is the fix.
+REPORT_CALL = re.compile(r'\s*(?:try\s+)?(?:\w+\.)*report\w*\s*\(')
+
+
+def is_report_call(value):
+    m = REPORT_CALL.match(value)
+    return bool(m) and value[matching(value, m.end() - 1, '(', ')') + 1:].strip() == ''
+
+
+def without_comments(src, comments):
+    """`src` with comments blanked and string literals kept, aligned with `code`."""
+    return ''.join(' ' if c not in ' \n' else s for s, c in zip(src, comments))
+
+
+def declares(text, offset):
+    """True when the name at `offset` follows `let`/`var` on its line: a new local."""
+    return bool(DECLARES.search(text[text.rfind('\n', 0, offset) + 1:offset]))
+
+
+def written_values(text, values):
+    """(name, declared, offset) for each name written in `text` (stripped code) with a failure.
+    `values` is the same span with string literals kept, so a literal
+    (`notice = "Couldn't save"`) counts as text."""
+    for m in WRITE.finditer(text):
+        if m.group(1) in KEYWORDS:
+            continue
+        op = text[m.start():m.end() - len(m.group(2))]
+        value = values[m.start(2):m.end(2)]
+        if not value.strip():
+            # `notice =` with the value on the next line.
+            nxt = values.find('\n', m.end(2)) + 1
+            end = values.find('\n', nxt)
+            value = values[nxt:end if end != -1 else len(values)] if nxt else ''
+        # Collecting into a list (`unusable.append(row)`, `unusable += [row]`) is
+        # collecting failures; a number added (`retryCount += 1`, `delay += step`) is not.
+        collects = '=' not in op or (op.rstrip().endswith('+=') and ARRAY_LITERAL.match(value))
+        if collects or (FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value)
+                        and not is_report_call(value)):
+            yield m.group(1), declares(text, m.start(1)), m.start(1)
+
+
+def own_statements(body):
+    """`body` with every block nested in it blanked: a log speaks for the statements
+    next to it, not for an `if`, loop or closure further in."""
+    out, depth = list(body), 0
+    for k, ch in enumerate(body):
+        if ch == '{':
+            depth += 1
+        if depth and ch != '\n':
+            out[k] = ' '
+        if ch == '}' and depth:
+            depth -= 1
+    return ''.join(out)
+
+
+def failure_values(code, values):
+    """Names that end up holding a failure: written in a catch, or in the same block
+    as an error log, and whatever is then copied from them (`rows = unusable`).
+
+    Only names assigned without `let`/`var` count: a new local (`let title = ...` in a
+    catch) is not the type's `title`. It counts once copied into something inside the
+    block that declared it, so an init's `self.title = title` elsewhere doesn't."""
+    written = []  # (name, declared, (block start, block end))
+    cancelled = []
+    for _, pattern, brace, end in catch_blocks(code):
+        if CANCELLATION.fullmatch(pattern):
+            cancelled.append((brace, end))
+            continue
+        # A nested catch is its own failure path (or a cancellation), scanned on its own.
+        written += [(n, d, (brace, end)) for n, d, _ in
+                    written_values(without_nested_catches(code[brace + 1:end]), values[brace + 1:end])]
+    for m in FAILURE_LOG.finditer(code):
+        open_idx = code.rfind('{', 0, m.start())
+        while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
+            open_idx = code.rfind('{', 0, open_idx)
+        if open_idx == -1 or any(b <= m.start() <= e for b, e in cancelled):
+            continue
+        close = matching(code, open_idx, '{', '}')
+        written += [(n, d, (open_idx, close)) for n, d, _ in
+                    written_values(own_statements(code[open_idx + 1:close]), values[open_idx + 1:close])]
+    held = {name for name, declared, _ in written if not declared}
+    # Where each name holds a failure: anywhere (None) once assigned, else inside the
+    # block that declared it.
+    scopes = {}
+    for name, declared, span in written:
+        scopes.setdefault(name, set()).add(span if declared else None)
+    for name in held:
+        scopes[name] = {None}
+    grew = True
+    while grew:
+        grew = False
+        for m in COPY.finditer(code):
+            name, source = m.group(1), m.group(2)
+            if name in KEYWORDS:
+                continue
+            spans = [s for s in scopes.get(source, ()) if s is None or s[0] < m.start(1) < s[1]]
+            if not spans:
+                continue
+            if not declares(code, m.start(1)):
+                if name not in held:
+                    held.add(name)
+                    scopes[name] = {None}
+                    grew = True
+            elif not (scopes.get(name, set()) >= set(spans)):
+                scopes.setdefault(name, set()).update(spans)
+                grew = True
+    return held
+
+
+def rule_string_error(code, values):
     if not UI_TYPE.search(code):
         return
     for m in STRING_ERROR.finditer(code):
         if m.group(1) == 'errorDescription':
             continue
         yield line_of(code, m.start(1))
+    # Whatever its name (#772): a text property set from a catch or next to an error
+    # log, or computed from a value that is.
+    tainted = failure_values(code, values)
+    if not tainted:
+        return
+    members = {m.group(1) for m in MEMBER.finditer(code) if member_level(code, m.start(1))}
+    for m in TEXT_PROPERTY.finditer(code):
+        name = m.group(1)
+        if name == 'errorDescription' or not member_level(code, m.start(1)):
+            continue
+        getter = code[m.start(2) + 1:matching(code, m.start(2), '{', '}')] if m.group(2) else ''
+        # A stored property with observers (`var notice: LocalizedText? { didSet ... }`).
+        if re.match(r'\s*(?:didSet|willSet)\b', getter):
+            getter = ''
+        if getter:
+            if any(t != name and t in members and re.search(r'(?<![\w.])(?:self\.)?' + t + r'\b', getter) for t in tainted):
+                yield line_of(code, m.start(1))
+        elif name in tainted:
+            yield line_of(code, m.start(1))
 
 
 def rule_localized(code):
@@ -457,7 +633,7 @@ def scan(root):
             if top == APP_DIR:
                 add('blocking-wait', relp, raw_lines, rule_blocking(code))
                 add('localized-text', relp, raw_lines, rule_localized(code))
-                add('string-error', relp, raw_lines, rule_string_error(code))
+                add('string-error', relp, raw_lines, rule_string_error(code, without_comments(src, comments)))
 
     for relp, path in files_under(root, DRIVER_DIR, C_SUFFIXES):
         src = path.read_text(encoding='utf-8', errors='replace')

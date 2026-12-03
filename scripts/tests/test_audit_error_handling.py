@@ -394,6 +394,301 @@ class RulesFailOnNewCode(Fixture):
             ''')
         self.assertClean()
 
+    def test_a_failure_held_as_text_under_any_name(self):
+        # The pins store and the shortcut rows before #770 (#772): neither name says error.
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        fileNotice = LocalizedText(SpotiglassL10n.string("browser.pinned.notSaved"), comparedByKey: "x")
+                    }
+                }
+            }
+            ''')
+        self.write('Spotiglass/CommandPalette/KeymapStore.swift', '''\
+            final class KeymapStore: ObservableObject {
+                @Published private(set) var unusableRows: [Row] = []
+                var unusableRowsText: LocalizedText? {
+                    guard !unusableRows.isEmpty else { return nil }
+                    return LocalizedText(SpotiglassL10n.format("keymap.unusableRows", unusableRows.count))
+                }
+                private func apply(_ rows: [Row]) {
+                    var unusable: [Row] = []
+                    for row in rows {
+                        do {
+                            try check(row)
+                        } catch {
+                            unusable.append(row)
+                        }
+                    }
+                    unusableRows = unusable
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/CommandPalette/KeymapStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_text_set_next_to_an_error_log_is_a_failure(self):
+        self.write('Spotiglass/Settings/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published private(set) var backupNotice: LocalizedText?
+                func save() {
+                    guard copied else {
+                        SpotiglassLog.error(.settings, "could not copy the file")
+                        backupNotice = LocalizedText(SpotiglassL10n.string("settings.notSaved"))
+                        return
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Settings/Store.swift', 2, 'string-error')
+
+    def test_a_plain_literal_set_in_a_catch_is_a_failure(self):
+        # LocalizedText takes a string literal; the literal is the failure's text.
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                @Published private(set) var lastFile: String = ""
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        lastFile = ""  // cleared, "nothing" to show
+                        fileNotice = "Couldn't read the pins"
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
+    def test_failure_text_on_the_next_line_or_behind_an_observer(self):
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                var keptCopyNotice: LocalizedText? {
+                    didSet { objectWillChange.send() }
+                }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.pins, "could not read: \\(error)")
+                        fileNotice =
+                            LocalizedText(SpotiglassL10n.string("browser.pinned.notSaved"))
+                        keptCopyNotice = "Kept a copy"
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_rows_added_with_plus_equals_are_collected_failures(self):
+        self.write('Spotiglass/CommandPalette/KeymapStore.swift', '''\
+            final class KeymapStore: ObservableObject {
+                @Published private(set) var unusableRows: [Row] = []
+                var unusableRowsText: LocalizedText? {
+                    unusableRows.isEmpty ? nil : LocalizedText(SpotiglassL10n.format("keymap.unusableRows", unusableRows.count))
+                }
+                private func apply(_ rows: [Row]) {
+                    var unusable: [Row] = []
+                    for row in rows {
+                        do {
+                            try check(row)
+                        } catch {
+                            unusable += [row]
+                        }
+                    }
+                    unusableRows = unusable
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/CommandPalette/KeymapStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
+    def test_a_catch_local_copied_into_its_property_is_a_failure(self):
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String
+                init(title: String) {
+                    self.title = title
+                }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.api, "read failed")
+                        let title = "Read failed"
+                        self.title = title
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Browse/Store.swift:2: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
+    def test_typed_locals_and_weak_self_writes_are_tracked(self):
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                @Published private(set) var keptCopyNotice: LocalizedText?
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.pins, "could not read")
+                        let message: LocalizedText = "Couldn't read the pins"
+                        fileNotice = message
+                    }
+                    Task { [weak self] in
+                        do {
+                            try await copy()
+                        } catch {
+                            SpotiglassLog.error(.pins, "could not copy")
+                            self?.keptCopyNotice = "Kept a copy"
+                        }
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_nested_blocks_and_report_wrappers_are_not_failures(self):
+        # Text in an `if` past a function-level warning isn't that warning's failure; a
+        # nested cancellation stays exempt inside an outer catch; a type's own wrapper
+        # around ErrorReporting.report returns the DisplayError the rule asks for.
+        self.write('Spotiglass/Settings/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String = ""
+                @Published var notice: String?
+                @Published var lastError: DisplayError?
+                var bannerTitle: String? { lastError?.title }
+                func refresh(_ items: [Item]) {
+                    SpotiglassLog.warning(.settings, "refreshing after a stale read")
+                    if !items.isEmpty {
+                        title = "Updated"
+                    }
+                }
+                func save() async {
+                    do {
+                        try await write()
+                    } catch {
+                        do {
+                            try await retry()
+                        } catch is CancellationError {
+                            notice = "Cancelled"
+                        }
+                        lastError = reportFileError(error, while: "saving")
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
+    def test_locals_counters_and_cancellation_are_not_failures(self):
+        # A catch-local `title` only logged is not the model's `title`; a retry counter
+        # isn't text; an init copying its parameter isn't a copy of that local; a
+        # cancelled task isn't a failure, even when it logs.
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String = ""
+                @Published var notice: String?
+                @Published var error: DisplayError?
+                private var retryCount = 0
+                private var retryDelay = 0.0
+                var retryLabel: String { "\\(retryCount) after \\(retryDelay)" }
+                init(title: String) {
+                    self.title = title
+                }
+                class func make() -> Store {
+                    let label: String = "x"
+                    return Store(label)
+                }
+                func load() async {
+                    do {
+                        try await read()
+                    } catch is CancellationError {
+                        if verbose {
+                            SpotiglassLog.warning(.api, "cancelled")
+                            notice = "Cancelled"
+                        }
+                    } catch {
+                        let title = "Read failed"
+                        retryCount += 1
+                        retryDelay += 0.5
+                        SpotiglassLog.error(.api, "\\(title): \\(error)")
+                        self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
+    def test_text_read_from_a_display_error_is_not_a_failure(self):
+        # Holding the DisplayError is what the rule asks for; text read from it is fine.
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var error: DisplayError?
+                var bannerTitle: String? { error?.title }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
+    def test_plain_text_in_a_view_model_is_not_a_failure(self):
+        # A catch that also resets the query, and text shown next to an info log, are not
+        # failures (the palette's search keeps its query through a failed search).
+        self.write('Spotiglass/CommandPalette/Palette.swift', '''\
+            final class Palette: ObservableObject {
+                @Published var query: String = ""
+                private var cachedQuery: String?
+                @Published var title: String = ""
+                @Published var error: DisplayError?
+                var heading: String { cachedQuery ?? query }
+                func search(_ text: String) async {
+                    do {
+                        try await run(text)
+                        title = "Results"
+                        SpotiglassLog.info(.api, "searched")
+                    } catch {
+                        cachedQuery = text
+                        self.error = ErrorReporting.report(error, while: "searching", in: .browsing)
+                    }
+                }
+                func describe() -> String {
+                    let message: String = "x"
+                    return message
+                }
+            }
+            ''')
+        self.assertClean()
+
     def test_ignored_core_audio_status(self):
         self.write('SpotiglassEQDriver/SpotiglassEQPlugin.cpp', '''\
             static void sync() {
