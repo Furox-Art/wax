@@ -2,6 +2,16 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.164] - 2026-12-03
+
+### Improved
+
+- Opening an artist page with a long list of saved songs took a noticeable moment, around 40 ms with 250 songs, compared with about 15 ms for an artist page with no saved songs. Most of that time went into building the song rows on screen. The page opens a few milliseconds faster, because each song row builds its artist name links only while the pointer is on that row. ([#910](https://github.com/isaaclins/wax/issues/910), [#926](https://github.com/isaaclins/wax/pull/926))
+
+### Behind the scenes
+
+- Some interactions that the latency check times on GitHub's macOS runner had no CI time in the baseline, so CI could not warn when they slowed down. Every timed interaction now has a CI time, so a slowdown on the runner gets flagged. ([#802](https://github.com/isaaclins/wax/issues/802), [#935](https://github.com/isaaclins/wax/pull/935))
+
 ## [0.8.163] - 2026-12-03
 
 ### Fixed
