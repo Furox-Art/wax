@@ -827,11 +827,6 @@
   {
     "file": "Spotiglass/Services/AppleMusicLibraryEditor.swift",
     "rule": "try-reason",
-    "code": "for track in ((try? await lookup.catalogAlbumTracks(albumIDs: catalogIDs)) ?? []).reversed() {"
-  },
-  {
-    "file": "Spotiglass/Services/AppleMusicLibraryEditor.swift",
-    "rule": "try-reason",
     "code": "let tracks = catalogIDs.isEmpty ? [] : ((try? await lookup.catalogTracks(ids: catalogIDs)) ?? [])"
   },
   {

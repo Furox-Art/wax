@@ -670,6 +670,168 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(liked.first?.name, "Computer Love")
     }
 
+    /// I save an album; the save goes through, then reading its songs fails (#760). Liked Songs
+    /// can't list them yet, and lists them once a later read of Liked Songs can read them.
+    func testASavedAlbumsSongsShowInLikedSongsOnceTheirLookupWorksAgain() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["1440"] = [
+            Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
+        ]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+
+        try await editor.saveAlbums(ids: ["1440"])
+        XCTAssertEqual(cloud.calls, ["addToLibrary(songs: albums:1440)"])
+        let whileFailing = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(whileFailing.tracks.count, 0)
+
+        lookup.catalogAlbumTracksError = nil
+        let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        let likedIDs = liked.tracks.compactMap { item -> String? in
+            if case .track(let track) = item.content { return track.id }
+            return nil
+        }
+        XCTAssertEqual(likedIDs, ["11", "12"], "in album order")
+        let statuses = try await editor.songStatuses(ids: ["11", "12"])
+        XCTAssertEqual(statuses, [true, true])
+    }
+
+    /// The album's songs are read again and that read hangs: Liked Songs waits for it no longer
+    /// than for its ratings, in the same wait rather than one after the other, and the read
+    /// carries on for the next one. The deadline only passes once both waits are in it.
+    func testAHangingAlbumSongsReadDoesNotHoldUpLikedSongs() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["1440"] = [Self.albumTrack(id: "11", name: "Numbers")]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        try await editor.saveAlbums(ids: ["1440"])
+        lookup.catalogAlbumTracksError = nil
+        let (lookupReleased, releaseLookup) = AsyncStream<Void>.makeStream()
+        lookup.catalogAlbumTracksGate = {
+            for await _ in lookupReleased { break }
+        }
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (deadlinePassed, passDeadline) = AsyncStream<Void>.makeStream()
+        var provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+        provider.ratingsDeadline = {
+            enter.yield()
+            for await _ in deadlinePassed {}
+        }
+
+        let read = Task { try await provider.currentUserSavedTracks(limit: 50, maxPages: nil) }
+        var waits = entered.makeAsyncIterator()
+        _ = await waits.next()
+        _ = await waits.next()
+        passDeadline.finish()
+        let whileHanging = try await read.value
+        XCTAssertEqual(whileHanging.tracks.count, 0)
+        releaseLookup.yield()
+    }
+
+    /// I remove the album again before its songs could be read: they don't show up afterwards.
+    func testASavedAlbumRemovedBeforeItsSongsWereReadDoesNotBringThemBack() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["1440"] = [Self.albumTrack(id: "11", name: "Numbers")]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+        try await editor.saveAlbums(ids: ["1440"])
+        lookup.albumsByID["1440"] = AppleMusicAlbumReference(
+            itemID: "1440", catalogID: "1440", isInLibrary: true,
+            librarySongs: [
+                AppleMusicSongReference(itemID: "-11", musicAppPersistentID: "000000000000000B", isInLibrary: true)
+            ])
+        try await editor.removeAlbums(ids: ["1440"])
+
+        lookup.catalogAlbumTracksError = nil
+        let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(liked.tracks.count, 0)
+    }
+
+    /// I create "Mix", then a second "Mix" (#760). When the second create's read of my
+    /// playlists fails, the read from before the first create is all there is, and it doesn't
+    /// have the first "Mix"; when it works, it has the first only as a pending create. When the
+    /// first one shows up in the library (under its library ID), only it ends: the second stays,
+    /// read after read, until a second new "Mix" shows up.
+    func testASecondSameNamePlaylistStaysUntilItShowsUp() async throws {
+        for secondReadFails in [true, false] {
+            let (editor, _, cloud) = appleMusicEditor()
+            let source = EditTestContentSource()
+            let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+            _ = try await provider.libraryPlaylists(limit: 100)
+
+            cloud.createdPlaylistID = "p.first"
+            _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+            if secondReadFails { source.playlistsError = URLError(.notConnectedToInternet) }
+            cloud.createdPlaylistID = "p.second"
+            _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+            source.playlistsError = nil
+
+            source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Mix")]
+            let firstArrived = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(firstArrived.map(\.id), ["p.second", "-2"], "second read fails: \(secondReadFails)")
+            let readAgain = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(readAgain.map(\.id), ["p.second", "-2"], "second read fails: \(secondReadFails)")
+
+            source.playlists += [try AppleMusicFixtures.playlist(id: "-3", name: "Mix")]
+            let bothArrived = try await provider.libraryPlaylists(limit: 100)
+            XCTAssertEqual(bothArrived.map(\.id), ["-2", "-3"], "second read fails: \(secondReadFails)")
+        }
+    }
+
+    /// I removed a song, then saved its whole album: saving the album adds the song back, so
+    /// Liked Songs lists it with the rest, whether the album's songs could be read at once or
+    /// only later.
+    func testSavingAnAlbumBringsBackASongOfItIRemovedBefore() async throws {
+        for lookupFailsAtFirst in [false, true] {
+            let (editor, lookup, _) = appleMusicEditor()
+            lookup.catalogAlbumTracksByID["1440"] = [
+                Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
+            ]
+            let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+            editor.pending.recordRemovedSong(["11"])
+
+            if lookupFailsAtFirst { lookup.catalogAlbumTracksError = URLError(.timedOut) }
+            try await editor.saveAlbums(ids: ["1440"])
+            lookup.catalogAlbumTracksError = nil
+
+            let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+            XCTAssertEqual(Self.trackIDs(liked), ["11", "12"], "lookup fails at first: \(lookupFailsAtFirst)")
+        }
+    }
+
+    /// I save an album whose songs can't be read, then remove one of its songs before they
+    /// could be. A read of Liked Songs that doesn't list the song ends its removal while the
+    /// album's songs still can't be read; the song stays out once the rest show up.
+    func testASongRemovedAfterItsAlbumWasSavedStaysOutOnceTheAlbumsSongsAreRead() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["1440"] = [
+            Self.albumTrack(id: "11", name: "Numbers"), Self.albumTrack(id: "12", name: "Computer World"),
+        ]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        let provider = AppleMusicBrowsingProvider(source: EditTestContentSource(), editor: editor)
+        try await editor.saveAlbums(ids: ["1440"])
+        editor.pending.recordRemovedSong(["11"])
+        let stillFailing = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(stillFailing.tracks.count, 0)
+        XCTAssertFalse(editor.pending.isRemoved(["11"]), "the complete read ended the removal")
+
+        lookup.catalogAlbumTracksError = nil
+        let liked = try await provider.currentUserSavedTracks(limit: 50, maxPages: nil)
+        XCTAssertEqual(Self.trackIDs(liked), ["12"])
+    }
+
+    private static func trackIDs(_ result: MusicSavedTracksResult) -> [String] {
+        result.tracks.compactMap { item in
+            if case .track(let track) = item.content { return track.id }
+            return nil
+        }
+    }
+
+    private static func albumTrack(id: String, name: String) -> MusicTrack {
+        MusicTrack(
+            id: id, name: name, artists: ["Kraftwerk"], albumArtworkURL: nil, durationMilliseconds: 1000,
+            isExplicit: false, isPlayable: true, linkedFromID: nil, uri: "applemusic:song:\(id)")
+    }
+
     // MARK: - The snapshot after an edit (#893)
 
     /// Spotify counts a removal's positions in the snapshot it names. I remove a song, then the

@@ -1463,8 +1463,14 @@ final class MockLibraryLookup: AppleMusicLibraryLookup, @unchecked Sendable {
     }
 
     var catalogAlbumTracksByID: [String: [MusicTrack]] = [:]
+    /// Thrown by the album songs read while set.
+    var catalogAlbumTracksError: Error?
+    /// Awaited by the album songs read before it answers, while set.
+    var catalogAlbumTracksGate: (@Sendable () async -> Void)?
     func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
-        albumIDs.flatMap { catalogAlbumTracksByID[$0] ?? [] }
+        await catalogAlbumTracksGate?()
+        if let catalogAlbumTracksError { throw catalogAlbumTracksError }
+        return albumIDs.flatMap { catalogAlbumTracksByID[$0] ?? [] }
     }
 
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference] {

@@ -341,17 +341,52 @@ struct AppleMusicLibraryEditor: Sendable {
             let requestedAt = Date()
             try await cloud.addToLibrary(songCatalogIDs: [], albumCatalogIDs: catalogIDs)
             // Liked Songs are the library: the album's songs show there at once, in album order
-            // (each pending save goes on top).
-            for track in ((try? await lookup.catalogAlbumTracks(albumIDs: catalogIDs)) ?? []).reversed() {
-                let reference = AppleMusicSongReference(itemID: track.id, catalogID: track.id, isInLibrary: false)
-                pending.recordSavedSong(track, reference: reference, requestedAt: requestedAt)
-                rememberLibraryState(of: reference, isInLibrary: true)
+            // (each pending save goes on top). When they can't be read now, the next Liked Songs
+            // read tries again (#760).
+            do {
+                showInLikedSongs(try await lookup.catalogAlbumTracks(albumIDs: catalogIDs), requestedAt: requestedAt)
+            } catch {
+                SpotiglassLog.error(
+                    .browsing,
+                    "Saved album's songs could not be read; Liked Songs tries again — \(SpotiglassLog.describe(error))"
+                )
+                for catalogID in catalogIDs {
+                    pending.recordAlbumAwaitingSongs(catalogID: catalogID, requestedAt: requestedAt)
+                }
             }
         } else if references.contains(where: { !$0.isInLibrary }) {
             throw AppleMusicLibraryEditError.notEditable
         }
         for reference in references {
             pending.recordSavedAlbum(reference.itemID)
+        }
+    }
+
+    /// Reads the songs of albums saved moments ago whose songs couldn't be read then, all at
+    /// once, and shows them in Liked Songs (#760). A read that fails again leaves the album for
+    /// the next one.
+    func showSongsOfSavedAlbums() async {
+        let lookup = lookup
+        await withTaskGroup(of: (String, [MusicTrack]?).self) { group in
+            for catalogID in pending.albumIDsAwaitingSongs {
+                // try?: a failed read stays pending and the next Liked Songs read tries again.
+                group.addTask { (catalogID, try? await lookup.catalogAlbumTracks(albumIDs: [catalogID])) }
+            }
+            for await (catalogID, tracks) in group {
+                guard let tracks, let album = pending.takeAlbumAwaitingSongs(catalogID: catalogID) else { continue }
+                showInLikedSongs(tracks, requestedAt: album.requestedAt, leavingOut: album.removedSince)
+            }
+        }
+    }
+
+    /// `removed`: keys of songs removed from the library since the album was saved, which stay
+    /// out. A removal from before the save doesn't count: saving the album adds them back.
+    private func showInLikedSongs(_ tracks: [MusicTrack], requestedAt: Date, leavingOut removed: [Set<String>] = []) {
+        for track in tracks.reversed() {
+            let reference = AppleMusicSongReference(itemID: track.id, catalogID: track.id, isInLibrary: false)
+            if removed.contains(where: { !$0.isDisjoint(with: reference.matchKeys) }) { continue }
+            pending.recordSavedSong(track, reference: reference, requestedAt: requestedAt)
+            rememberLibraryState(of: reference, isInLibrary: true)
         }
     }
 
@@ -373,6 +408,9 @@ struct AppleMusicLibraryEditor: Sendable {
         }
         for reference in references {
             pending.recordRemovedAlbum(reference.itemID)
+            if let catalogID = reference.catalogID {
+                pending.forgetAlbumAwaitingSongs(catalogID: catalogID)
+            }
         }
     }
 

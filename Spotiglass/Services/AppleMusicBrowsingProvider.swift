@@ -353,6 +353,12 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
     ) async throws -> MusicSavedTracksResult {
         let pageSize = max(limit, Self.librarySongsPageSize)
         let cap = maxPages.map { min(Self.maxLibrarySongs, max(1, $0) * max(1, limit)) } ?? Self.maxLibrarySongs
+        // Songs of an album saved moments ago that couldn't be read then (#760), read alongside
+        // the library. The list waits for them at most as long as for its ratings; a slower read
+        // carries on and the next read of Liked Songs has them.
+        let albumSongsShown: Task<Void, Never>? =
+            editor.pending.albumIDsAwaitingSongs.isEmpty
+            ? nil : Task { [editor] in await editor.showSongsOfSavedAlbums() }
         var songs: [Song] = []
         var read = 0
         while read < cap {
@@ -373,7 +379,12 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
                         tracks: AppleMusicItemMapping.playlistItems(shown), totalAvailable: shown.count))
             }
         }
-        await lookUpRatings(songs)
+        // Both waits run side by side, so the list waits at most one deadline for the two.
+        async let ratingsLookedUp: Void = lookUpRatings(songs)
+        if let albumSongsShown {
+            await AppleMusicContentRatings.first(of: albumSongsShown, or: ratingsDeadline)
+        }
+        await ratingsLookedUp
         let tracks = applyingPendingEdits(toLibrarySongs: songs, isComplete: read < cap)
         return MusicSavedTracksResult(
             tracks: AppleMusicItemMapping.playlistItems(tracks),
