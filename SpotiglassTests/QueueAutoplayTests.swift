@@ -670,6 +670,28 @@ final class QueueAutoplayTests: XCTestCase {
 
     // MARK: - Queue book
 
+    /// Undo puts a removal's songs back one at a time (#851): song by song, the book ends up as it
+    /// was before the removal, with the songs I added back in their run.
+    func testABookPutBackSongBySongIsTheBookBeforeTheRemoval() {
+        var book = AppleMusicQueueBook()
+        book.replace(with: ["now", "a", "b", "c", "d"].map { AppleMusicQueueBook.Row(uri: $0, title: $0) })
+        for uri in ["mine1", "mine2"] {
+            let plan = book.planAdd(.init(uri: uri, title: uri), currentIndex: 0, entryCount: book.rows.count)
+            book.finishAdd(plan)
+        }
+        let before = book
+        XCTAssertEqual(before.rows.map(\.uri), ["now", "mine1", "mine2", "a", "b", "c", "d"])
+
+        let indices = [2, 3, 5]
+        let removal = book.remove(at: indices, entryCount: 7)
+        for (offset, index) in indices.enumerated() {
+            book.restore(removal.song(offset), at: [index], entryCount: book.rows.count)
+        }
+
+        XCTAssertEqual(book.rows, before.rows)
+        XCTAssertEqual(book.added, before.added)
+    }
+
     /// Autoplay appends after everything; a later Add to Queue still goes right after the
     /// songs added before it, ahead of Autoplay's.
     func testAppendGoesToTheEndAndAddToQueueStaysAheadOfIt() {

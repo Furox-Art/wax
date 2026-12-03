@@ -65,8 +65,10 @@ protocol AppleMusicPlayerControlling: AnyObject {
     /// Takes the entries at these places in ``readUpcoming()`` out of the queue (#628) and keeps
     /// them under the receipt's id for ``restoreUpcoming(_:)``. Places past the end are left out.
     func removeUpcoming(at positions: [Int]) -> QueueRemovalReceipt
-    /// Puts the entries of a removal back at their places, counted from the current entry.
-    func restoreUpcoming(_ receipt: QueueRemovalReceipt) throws
+    /// Puts the entries of a removal back at their places, counted from the current entry, one
+    /// after another (#851). `isCurrent` is asked before each: once the session ended, the rest
+    /// stay out.
+    func restoreUpcoming(_ receipt: QueueRemovalReceipt, isCurrent: @escaping @MainActor () -> Bool) async throws
 }
 
 /// Apple Music behind ``MusicPlaybackProvider``, played by MusicKit's `ApplicationMusicPlayer`.
@@ -276,7 +278,7 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
 
     /// Edits wait for the play and the adds before them, like an add, so they work on the
     /// queue the listener saw once those are in.
-    private func edit<Result>(_ change: @escaping @MainActor () throws -> Result) async throws -> Result {
+    private func edit<Result>(_ change: @escaping @MainActor () async throws -> Result) async throws -> Result {
         let previous = enqueueTail
         let pendingPlay = latestPlay
         let session = session
@@ -284,7 +286,7 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
             await pendingPlay?.value
             await previous?.value
             guard let self, self.session == session, !self.isSessionEnded else { throw CancellationError() }
-            return try change()
+            return try await change()
         }
         enqueueTail = Task { _ = await run.result }
         var result: Result?
@@ -463,7 +465,15 @@ extension AppleMusicPlaybackProvider: MusicQueueEditing {
     }
 
     func restoreToQueue(_ receipt: QueueRemovalReceipt) async throws {
-        try await edit { [player] in try player.restoreUpcoming(receipt) }
+        let session = session
+        try await edit { [weak self, player] in
+            try await player.restoreUpcoming(
+                receipt,
+                isCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.session == session && !self.isSessionEnded
+                })
+        }
     }
 }
 
@@ -734,6 +744,14 @@ struct AppleMusicQueueBook: Equatable {
         let rows: [Row?]
         /// Which of the removed entries were songs added with Add to Queue.
         let wereAdded: [Bool]
+
+        /// What the book held for the removed entry at `offset` alone, to put it back by itself.
+        func song(_ offset: Int) -> Removal {
+            Removal(
+                rows: rows.indices.contains(offset) ? [rows[offset]] : [nil],
+                wereAdded: wereAdded.indices.contains(offset) ? [wereAdded[offset]] : [false]
+            )
+        }
     }
 
     /// The entries at `indices` (queue positions, any order) were taken out of a queue of

@@ -27,6 +27,13 @@ final class AppleMusicQueueAddsTests: XCTestCase {
             return id
         }
 
+        /// `entries.insert(_:at:)` returning: the entry is in at `index`, under a stand-in id.
+        func insertStandIn(at index: Int) -> String {
+            let id = UUID().uuidString
+            ids.insert(id, at: index)
+            return id
+        }
+
         /// MusicKit gives `standIn` its own id and announces the change.
         func takeIn(_ standIn: String, as own: String) {
             ids = ids.map { $0 == standIn ? own : $0 }
@@ -294,6 +301,59 @@ final class AppleMusicQueueAddsTests: XCTestCase {
             try await adds.add(waitingForIt: false) { throw CancellationError() }
             XCTFail("the insert threw")
         } catch is CancellationError {}
+
+        var next = false
+        try await adds.add(waitingForIt: false) { next = true }
+        XCTAssertTrue(next)
+    }
+
+    /// #851: undoing the removal of three songs put them back with three inserts in a row, the
+    /// pattern that stopped the playing song in #613. Each one now goes in only once MusicKit
+    /// took in the one before it, and an Add to Queue right after the undo waits for the last.
+    func testUndoPutsEachSongBackOnlyOnceMusicKitTookInTheOneBefore() async throws {
+        let queue = Queue([current, "i.after"])
+        let adds = AppleMusicQueueAdds(changes: queue.changes(clock: ManualPlaybackClock()))
+        var standIns: [String] = []
+        let wentIn = (0..<3).map { _ in AsyncSignal() }
+        let undo = await started {
+            try await adds.addInTurn(3) { offset in
+                standIns.append(queue.insertStandIn(at: 1 + offset))
+                wentIn[offset].signal()
+            }
+        }
+        XCTAssertEqual(standIns.count, 1, "the second song went in while the first still had its stand-in id")
+
+        queue.takeIn(standIns[0], as: "i.first")
+        await wentIn[1].wait()
+        XCTAssertEqual(standIns.count, 2, "the third song went in while the second still had its stand-in id")
+
+        queue.takeIn(standIns[1], as: "i.second")
+        await wentIn[2].wait()
+        try await undo.value
+        XCTAssertEqual(queue.ids, [current, "i.first", "i.second", standIns[2], "i.after"])
+
+        var queueWhenAddWentIn: [String]?
+        let add = await started { try await adds.add(waitingForIt: false) { queueWhenAddWentIn = queue.ids } }
+        XCTAssertNil(queueWhenAddWentIn, "an add went in while the last restored song still had its stand-in id")
+        queue.takeIn(standIns[2], as: "i.third")
+        try await add.value
+        XCTAssertEqual(queueWhenAddWentIn, [current, "i.first", "i.second", "i.third", "i.after"])
+    }
+
+    /// A song of the undo that can't go back in (nothing plays any more) stops the rest, and
+    /// doesn't hold up the next add.
+    func testAnUndoThatFailsPartwayStopsAndDoesNotHoldUpTheNext() async throws {
+        let queue = Queue([current])
+        let adds = AppleMusicQueueAdds(changes: queue.changes(clock: ManualPlaybackClock()))
+        var tried: [Int] = []
+        do {
+            try await adds.addInTurn(3) { offset in
+                tried.append(offset)
+                throw CancellationError()
+            }
+            XCTFail("the insert threw")
+        } catch is CancellationError {}
+        XCTAssertEqual(tried, [0])
 
         var next = false
         try await adds.add(waitingForIt: false) { next = true }
