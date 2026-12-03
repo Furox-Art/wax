@@ -693,18 +693,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
     }
 
     private static func keys(_ entry: MusicPlayer.Queue.Entry) -> [String] {
-        let duration: TimeInterval?
-        switch entry.item {
-        case .song(let song): duration = song.duration
-        case .musicVideo(let video): duration = video.duration
-        case nil: duration = nil
-        @unknown default: duration = nil
-        }
-        return entryKeys(
-            title: entry.title,
-            subtitle: entry.subtitle,
-            durationSeconds: duration.map { Int($0.rounded()) }
-        )
+        entryKeys(title: entry.title, subtitle: entry.subtitle, durationSeconds: entry.durationSeconds)
     }
 
     /// The keys a queued entry is matched by, most precise first. Two recordings with the same
@@ -1199,11 +1188,17 @@ final class AppleMusicQueueStarts<Rows> {
         let asked = started.following.count + 1
         await player.settle { [self] in !holdsQueue(started) || Self.missing(started, from: player)?.isEmpty == true }
         guard holdsQueue(started), !Task.isCancelled else { return nil }
-        guard let held = Self.following(in: player), player.currentEntry?.title == pressed.title,
-            let missing = Self.missing(started, from: player)
+        guard let held = Self.following(in: player), let current = player.currentEntry,
+            Self.sameSong(current, pressed)
         else {
             SpotiglassLog.info(
                 .playback, "Apple Music moved on from the pressed song before its queue settled; leaving it alone")
+            return nil
+        }
+        guard let missing = Self.missing(started, from: player) else {
+            SpotiglassLog.info(
+                .playback,
+                "Apple Music started a queue with too many look-alike songs to tell which it holds; leaving it alone")
             return nil
         }
         var holds = asked - missing.count
@@ -1249,23 +1244,106 @@ final class AppleMusicQueueStarts<Rows> {
     /// songs go at the end when nothing follows the ones it holds, right after the current song
     /// when it holds none of them; between the two MusicKit's insert can't place them.
     private static func placeForMissing(_ started: Started, held: ArraySlice<MusicPlayer.Queue.Entry>) -> Bool? {
-        let asked = started.following.map(\.title)
+        let asked = started.following
         if started.shuffles {
-            var askedLeft = Dictionary(asked.map { ($0, 1) }, uniquingKeysWith: +)
-            let others = held.filter { entry in
-                guard let count = askedLeft[entry.title], count > 0 else { return true }
-                askedLeft[entry.title] = count - 1
-                return false
-            }
-            return !others.isEmpty
+            return unmatched(Array(held), against: asked).map { !$0.isEmpty }
         }
-        let titles = held.map(\.title)
-        let inOrder = zip(titles, asked).prefix { $0 == $1 }.count
-        let rest = titles.dropFirst(inOrder)
-        guard Set(rest).isDisjoint(with: asked.dropFirst(inOrder)) else { return nil }
+        let inOrder = zip(held, asked).prefix { sameSong($0, $1) }.count
+        let rest = held.dropFirst(inOrder)
+        var askedLeftByTitle: [String: [MusicPlayer.Queue.Entry]] = [:]
+        for entry in asked.dropFirst(inOrder) { askedLeftByTitle[entry.title, default: []].append(entry) }
+        var comparisonsLeft = matchStepLimit
+        for entry in rest {
+            for other in askedLeftByTitle[entry.title] ?? [] {
+                comparisonsLeft -= 1
+                // An asked-for song behind one nobody asked for, or too many look-alikes to tell.
+                if comparisonsLeft < 0 || sameSong(entry, other) { return nil }
+            }
+        }
         if rest.isEmpty { return false }
         return inOrder == 0 ? true : nil
     }
+
+    /// Whether two queue entries are the same song. MusicKit gives the entries it takes new ids,
+    /// so they are compared by title, artist and length (#742): a song Autoplay adds with the
+    /// title of an album song (another edition, a live version) is told apart by its artist or
+    /// its length. An artist or length either side doesn't report doesn't count against a match
+    /// (a song without an artist is queued with an empty subtitle); lengths a second apart are
+    /// taken as rounding.
+    static func sameSong(_ lhs: MusicPlayer.Queue.Entry, _ rhs: MusicPlayer.Queue.Entry) -> Bool {
+        guard lhs.title == rhs.title else { return false }
+        if let left = lhs.subtitle, let right = rhs.subtitle, !left.isEmpty, !right.isEmpty, left != right {
+            return false
+        }
+        if let left = lhs.durationSeconds, let right = rhs.durationSeconds, abs(left - right) > 1 { return false }
+        return true
+    }
+
+    /// The entries of `entries` left over once each entry of `others` has taken one that is the
+    /// same song, in their order. Each takes the first free one that fits; when only taken ones
+    /// fit, one of their takers moves on to another that fits, if there is one. Because lengths a
+    /// second apart count as the same song, first come first served isn't enough: asked-for
+    /// lengths 200 and 202 held as 201 and 200 are both held, but 201 taking 200 would leave 202
+    /// missing and put a second copy of it in. This runs on the main actor while a queue of up to
+    /// ``MusicKitApplicationPlayer/contextTrackLimit`` songs settles, so only entries with the
+    /// other's title are compared, a title's taken entries at its start are skipped, and a search
+    /// for a taker to move on that failed isn't tried again until a match changes. `nil` when
+    /// that still takes more than ``matchStepLimit`` steps: only hundreds of songs with one
+    /// title and artist and lengths a second or two apart get there, and such a queue is left
+    /// alone.
+    private static func unmatched(
+        _ entries: [MusicPlayer.Queue.Entry], against others: [MusicPlayer.Queue.Entry]
+    ) -> [MusicPlayer.Queue.Entry]? {
+        var byTitle: [String: [Int]] = [:]
+        for index in entries.indices { byTitle[entries[index].title, default: []].append(index) }
+        // The entry of `others` that took each entry. A taken entry stays taken.
+        var takenBy = [Int?](repeating: nil, count: entries.count)
+        // How many entries at the start of each title's list are taken.
+        var takenAtStart: [String: Int] = [:]
+        // Taken entries whose takers can't move on while the matches stay as they are.
+        var tried = Set<Int>()
+        var stepsLeft = matchStepLimit
+        func step() -> Bool {
+            stepsLeft -= 1
+            return stepsLeft >= 0
+        }
+        func take(for other: Int) -> Bool {
+            let title = others[other].title
+            guard let group = byTitle[title] else { return false }
+            var start = takenAtStart[title, default: 0]
+            while start < group.count, takenBy[group[start]] != nil { start += 1 }
+            takenAtStart[title] = start
+            // Moving takers on ends at a free entry of this title: without one it can't work.
+            guard start < group.count else { return false }
+            for index in group[start...] {
+                guard step() else { return false }
+                if takenBy[index] == nil, sameSong(entries[index], others[other]) {
+                    takenBy[index] = other
+                    return true
+                }
+            }
+            for index in group {
+                guard step() else { return false }
+                guard !tried.contains(index), sameSong(entries[index], others[other]) else { continue }
+                tried.insert(index)
+                if let taker = takenBy[index], take(for: taker) {
+                    takenBy[index] = other
+                    return true
+                }
+            }
+            return false
+        }
+        for other in others.indices {
+            if take(for: other) { tried.removeAll(keepingCapacity: true) }
+            guard stepsLeft >= 0 else { return nil }
+        }
+        return entries.indices.filter { takenBy[$0] == nil }.map { entries[$0] }
+    }
+
+    /// How many songs ``unmatched(_:against:)`` looks at, at most, and the check for songs out
+    /// of order in ``placeForMissing(_:held:)`` compares: a few milliseconds on the main actor. A
+    /// queue of 999 songs takes about 1,000, also when they are copies of one song.
+    private static var matchStepLimit: Int { 20_000 }
 
     /// What the player holds after its current entry; `nil` when it has none.
     private static func following(in player: any AppleMusicQueueStarting) -> ArraySlice<MusicPlayer.Queue.Entry>? {
@@ -1277,19 +1355,15 @@ final class AppleMusicQueueStarts<Rows> {
     }
 
     /// The songs `started` asked to follow the pressed one that the player doesn't hold after
-    /// its current entry, in their order; `nil` when it has no current entry. Matched by title,
-    /// since MusicKit gives the entries it takes new ids; shuffle may reorder what it holds.
+    /// its current entry, in their order; `nil` when it has no current entry, or holds too many
+    /// look-alike songs to tell (``unmatched(_:against:)``). Matched with
+    /// ``sameSong(_:_:)``, since MusicKit gives the entries it takes new ids; shuffle may reorder
+    /// what it holds.
     private static func missing(_ started: Started, from player: any AppleMusicQueueStarting) -> [MusicPlayer.Queue
         .Entry]?
     {
         guard let held = following(in: player) else { return nil }
-        var heldTitles: [String: Int] = [:]
-        for entry in held { heldTitles[entry.title, default: 0] += 1 }
-        return started.following.filter { entry in
-            guard let count = heldTitles[entry.title], count > 0 else { return true }
-            heldTitles[entry.title] = count - 1
-            return false
-        }
+        return unmatched(started.following, against: Array(held))
     }
 
     /// Gives back what last played: a song that was playing plays on, a paused one is loaded
@@ -1722,5 +1796,20 @@ final class AppleMusicPlayerStateObserver {
         case .seekingBackward: "seekingBackward"
         @unknown default: "unknown(\(status))"
         }
+    }
+}
+
+extension MusicPlayer.Queue.Entry {
+    /// The length of the song or video behind the entry, in whole seconds; `nil` when the entry
+    /// doesn't carry one.
+    fileprivate var durationSeconds: Int? {
+        let duration: TimeInterval?
+        switch item {
+        case .song(let song): duration = song.duration
+        case .musicVideo(let video): duration = video.duration
+        case nil: duration = nil
+        @unknown default: duration = nil
+        }
+        return duration.map { Int($0.rounded()) }
     }
 }

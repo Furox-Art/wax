@@ -1162,6 +1162,125 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
+    /// #742: Autoplay adds songs that share a title with album songs before the queue settles,
+    /// a live version by someone else and another edition by the same artist with a different
+    /// length. Matched by title alone they counted as the album's songs 14 and 15, so those two
+    /// stayed missing. They are other songs: the whole rest of the album goes back in right
+    /// after the pressed song, ahead of them.
+    func testAnAutoplaySongWithAnAlbumSongsTitleDoesNotCountAsThatSong() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+
+        let started = try await Self.press(starts, try Self.album(20), at: 12, rows: "album")
+        let live = MusicPlayer.Queue.Entry(
+            try AppleMusicFixtures.song(
+                id: "1799100014", title: "Track 14", artist: "Someone", album: "Live", durationMs: 200_000))
+        let edition = MusicPlayer.Queue.Entry(
+            try AppleMusicFixtures.song(
+                id: "1799100015", title: "Track 15", artist: "Artist", album: "Album (Deluxe)", durationMs: 236_000))
+        try await player.insertEntries([live, edition], afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started)
+
+        XCTAssertEqual(player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 after current"])
+        XCTAssertEqual(
+            player.entries.map { "\($0.title) by \($0.subtitle ?? "?")" },
+            (13...20).map { "Track \($0) by Artist" } + ["Track 14 by Someone", "Track 15 by Artist"])
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
+    /// Two versions of one song by the same artist, two seconds apart, follow the pressed song in
+    /// a shuffled queue. MusicKit holds both, shuffled, and reports one of them a second off, so
+    /// the 201-second one could be either. Both are held: nothing goes in a second time.
+    func testTwoCloseVersionsOfASongHeldShuffledAreBothHeld() async throws {
+        let player = RefusingQueueStarter()
+        player.shuffles = true
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        func song(_ id: Int, _ title: String, _ durationMs: Int) throws -> MusicPlayer.Queue.Entry {
+            MusicPlayer.Queue.Entry(
+                try AppleMusicFixtures.song(
+                    id: "\(1_799_400_000 + id)", title: title, artist: "Artist", album: "Album", durationMs: durationMs)
+            )
+        }
+        let asked = [try song(1, "Intro", 90_000), try song(2, "Song", 200_000), try song(3, "Song", 202_000)]
+
+        let started = try await starts.start(
+            asked, at: 0, shuffles: true, currentRows: "P", rowsPlayed: { _ in "playlist" })
+        try await player.insertEntries(
+            [try song(4, "Song", 201_000), try song(5, "Song", 200_000)], afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started)
+
+        XCTAssertFalse(player.commands.dropFirst(sentBefore).contains { $0.hasPrefix("add") })
+        XCTAssertEqual(player.entries.count, 3)
+        XCTAssertEqual(fill, Starts.Fill(holds: 3, asked: 3))
+    }
+
+    /// A shuffled queue of 999 songs with one title and artist whose lengths alternate two seconds
+    /// apart, held a second off. Telling which are held can take more steps than the main actor
+    /// gets; then the queue is left alone instead of guessed at. Either way nothing that is held
+    /// goes in a second time.
+    func testAQueueOfManyLookAlikeSongsGetsNoSecondCopies() async throws {
+        let player = RefusingQueueStarter()
+        player.shuffles = true
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        func song(_ id: Int, _ title: String, _ durationMs: Int) throws -> MusicPlayer.Queue.Entry {
+            MusicPlayer.Queue.Entry(
+                try AppleMusicFixtures.song(
+                    id: "\(1_799_500_000 + id)", title: title, artist: "Artist", album: "Album", durationMs: durationMs)
+            )
+        }
+        let lookAlikes = try (1...999).map { try song($0, "Same", $0.isMultiple(of: 2) ? 202_000 : 200_000) }
+        let asked = [try song(0, "Intro", 90_000)] + lookAlikes
+        var order = SeededOrder(seed: 742)
+        let held = try (1...999).map { try song(1_000 + $0, "Same", $0.isMultiple(of: 2) ? 200_000 : 201_000) }
+            .shuffled(using: &order)
+
+        let started = try await starts.start(
+            asked, at: 0, shuffles: true, currentRows: "P", rowsPlayed: { _ in "playlist" })
+        try await player.insertEntries(held, afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started)
+
+        XCTAssertTrue(fill == nil || fill == Starts.Fill(holds: 1_000, asked: 1_000), "\(String(describing: fill))")
+        XCTAssertFalse(player.commands.dropFirst(sentBefore).contains { $0.hasPrefix("add") })
+        XCTAssertEqual(player.entries.count, 1_000)
+    }
+
+    /// The same title, artist and length is the same song even when MusicKit reports the
+    /// length a second off, and a different artist or length makes it another song.
+    func testQueueEntriesAreTheSameSongByTitleArtistAndLength() throws {
+        func entry(_ title: String, _ artist: String, _ durationMs: Int) throws -> MusicPlayer.Queue.Entry {
+            MusicPlayer.Queue.Entry(
+                try AppleMusicFixtures.song(
+                    id: "\(1_799_200_000 + durationMs)", title: title, artist: artist, album: "Album",
+                    durationMs: durationMs))
+        }
+        let song = try entry("Track 1", "Artist", 200_000)
+        XCTAssertTrue(Starts.sameSong(song, try entry("Track 1", "Artist", 201_000)))
+        XCTAssertFalse(Starts.sameSong(song, try entry("Track 2", "Artist", 200_000)))
+        XCTAssertFalse(Starts.sameSong(song, try entry("Track 1", "Someone", 200_000)))
+        XCTAssertFalse(Starts.sameSong(song, try entry("Track 1", "Artist", 236_000)))
+        let noArtist = MusicPlayer.Queue.Entry(
+            try AppleMusicFixtures.song(
+                id: "1799200001", title: "Track 1", artist: nil, album: "Album", durationMs: 236_000))
+        XCTAssertEqual(noArtist.subtitle ?? "", "")
+        XCTAssertFalse(Starts.sameSong(song, noArtist), "a length that differs still counts without an artist")
+        XCTAssertTrue(
+            Starts.sameSong(
+                song,
+                MusicPlayer.Queue.Entry(
+                    try AppleMusicFixtures.song(
+                        id: "1799200002", title: "Track 1", artist: nil, album: "Album", durationMs: 200_000))),
+            "an artist one side doesn't report doesn't count against a match")
+    }
+
     /// A player that holds some of the asked-for songs with another song behind them, or holds
     /// them out of order, is left alone: MusicKit's insert can only put the rest at the end or
     /// right after the current song, and either would play them out of order.
@@ -2962,5 +3081,15 @@ final class RefusingQueueStarter: AppleMusicQueueStarting {
         throw NSError(
             domain: "MPMusicPlayerControllerErrorDomain", code: 6,
             userInfo: [NSDebugDescriptionErrorKey: "Failed to prepare to play"])
+    }
+}
+
+/// The same shuffle on every run.
+private struct SeededOrder: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state
     }
 }
