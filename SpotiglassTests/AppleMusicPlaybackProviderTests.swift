@@ -989,6 +989,60 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
+    /// #743: shuffle on, and two songs I had added with Add to Queue are carried into the new
+    /// queue: they go in right after the pressed song once it plays. MusicKit kept only the
+    /// pressed song, so the rest of the album is put back, behind my two songs and ahead of
+    /// Autoplay's, so mine still play next and the added run (right after the current song,
+    /// where the queue book marks it) still holds them.
+    func testSongsCarriedIntoAShuffledQueueStayAheadOfTheMissingSongs() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        let album = try Self.album(20)
+
+        let started = try await starts.start(
+            album, at: 12, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
+        let carried = [try Self.otherSong("Mine A"), try Self.otherSong("Mine BB")]
+        // As the player inserts carried songs: each right after the current one, the last first.
+        for song in carried.reversed() { try await player.insertEntries([song], afterCurrent: true) }
+        try await player.insertEntries([try Self.otherSong("Autoplay CCC")], afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started) { ["Mine A", "Mine BB"] }
+
+        XCTAssertEqual(
+            player.entries.map(\.title),
+            ["Track 13", "Mine A", "Mine BB"] + (14...20).map { "Track \($0)" } + ["Autoplay CCC"])
+        XCTAssertEqual(
+            player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 after current and 2 more"])
+        var book = AppleMusicQueueBook()
+        book.markAdded(start: 1, count: carried.count)
+        XCTAssertEqual(
+            book.addedAhead(of: 0).map { player.entries[$0].map(\.title) }, ["Mine A", "Mine BB"],
+            "the added run still marks my songs")
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
+    /// #743: a song I add with Add to Queue while the start still waits for MusicKit goes right
+    /// after the pressed song, before the check begins. The album's missing songs go behind it,
+    /// so it still plays next.
+    func testASongAddedWhileTheStartRunsStaysAheadOfTheMissingSongs() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+
+        let started = try await Self.press(starts, try Self.album(20), at: 12, rows: "album")
+        try await player.insertEntries([try Self.otherSong("Added")], afterCurrent: true)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started) { ["Added"] }
+
+        XCTAssertEqual(player.entries.map(\.title), ["Track 13", "Added"] + (14...20).map { "Track \($0)" })
+        XCTAssertEqual(
+            player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 7 at the end"])
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
     /// A player that holds some of the asked-for songs with another song behind them, or holds
     /// them out of order, is left alone: MusicKit's insert can only put the rest at the end or
     /// right after the current song, and either would play them out of order.
@@ -2701,6 +2755,12 @@ final class RefusingQueueStarter: AppleMusicQueueStarting {
             ? currentEntry.flatMap { current in self.entries.firstIndex { $0.id == current.id } }.map { $0 + 1 } ?? 0
             : self.entries.count
         self.entries.insert(contentsOf: entries, at: index)
+    }
+
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], after count: Int) {
+        commands.append("add \(entries.count) after current and \(count) more")
+        let currentIndex = currentEntry.flatMap { current in self.entries.firstIndex { $0.id == current.id } }
+        self.entries.insert(contentsOf: entries, at: min((currentIndex ?? -1) + 1 + count, self.entries.count))
     }
 
     /// Holds every play and prepare until ``releasePlay()``, like MusicKit working on it, so a

@@ -35,6 +35,10 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         player: MusicKitQueueStarter(player: player, watch: queueWatch))
     /// Checks that the player took every song the last start asked for (#736).
     private var fillInTask: Task<Void, Never>?
+    /// The titles of the songs I put right after the current one since the last start began:
+    /// the ones carried into a shuffled queue and the ones added with Add to Queue meanwhile.
+    /// The fill-in puts the songs MusicKit left out behind them, so mine still play next (#743).
+    private var ownSinceStart: [String] = []
     /// Holds each add to the queue until MusicKit has taken in the one before it (#613, #625).
     private lazy var adds = AppleMusicQueueAdds(changes: queueWatch.changes)
 
@@ -181,6 +185,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
             return RestorePoint(book: book, uris: ownURIs)
         }
         let started: AppleMusicQueueStarts<RestorePoint>.Started
+        ownSinceStart = []
         let requestedAt = PlaybackTrace.shared.recentRequestAt
         let sentAt = ContinuousClock.now
         let before = soundWatch.readNow()
@@ -230,6 +235,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         if shuffleWanted, !carried.isEmpty {
             // Each goes right after the current song, so inserting the last first keeps the
             // order they were added in.
+            ownSinceStart += carried.map(\.entry.title)
             for item in carried.reversed() {
                 guard starts.holdsQueue(started) else { return }
                 PlaybackTrace.shared.command(
@@ -254,7 +260,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
     private func fillInLater(_ started: AppleMusicQueueStarts<RestorePoint>.Started) {
         fillInTask?.cancel()
         fillInTask = Task { [weak self] in
-            let fill = await self?.starts.fillIn(started)
+            let fill = await self?.starts.fillIn(started) { [weak self] in self?.ownSinceStart ?? [] }
             // Cancelled: a newer start or an Add to Queue took over, and owns `fillInTask`.
             guard let self, !Task.isCancelled else { return }
             fillInTask = nil
@@ -288,6 +294,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         soundWatch.cancel()
         fillInTask?.cancel()
         fillInTask = nil
+        ownSinceStart = []
         starts.stop()
         book = AppleMusicQueueBook()
         uriByEntryKey = [:]
@@ -454,6 +461,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
             }
         }
         book.finishAdd(plan)
+        if !atEnd { ownSinceStart.append(entry.title) }
     }
 
     func readState() -> AppleMusicPlayerState {
@@ -920,6 +928,8 @@ protocol AppleMusicQueueStarting: AnyObject {
     func prepareToPlay() async throws
     /// Adds `entries`, in their order, right after the current entry or after everything queued.
     func insertEntries(_ entries: [MusicPlayer.Queue.Entry], afterCurrent: Bool) async throws
+    /// Adds `entries`, in their order, after the current entry and the `count` entries behind it.
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], after count: Int)
     /// Waits until `done`, or until MusicKit has had long enough to fill a started queue in.
     func settle(until done: @escaping @MainActor () -> Bool) async
     func pause()
@@ -1157,10 +1167,13 @@ final class AppleMusicQueueStarts<Rows> {
     /// so Autoplay followed instead of the album. So this waits until the player holds them all,
     /// then puts back the ones still missing, in their order: at the end, or right after the
     /// pressed song when something else was added behind it meanwhile (Autoplay fills a short
-    /// queue within that wait), so the album still plays first. Only when what the player holds
-    /// from the asked-for songs is their start, in order: anything else (a song MusicKit left out
-    /// in the middle) would put the rest out of order. With shuffle on, order doesn't count.
-    func fillIn(_ started: Started) async -> Fill? {
+    /// queue within that wait), so the album still plays first. Songs I put right after the
+    /// pressed one myself (`own`, by title: carried into a shuffled queue, or added with Add to
+    /// Queue while it started) stay right after it, ahead of the missing ones (#743). Only when
+    /// what the player holds from the asked-for songs is their start, in order: anything else (a
+    /// song MusicKit left out in the middle) would put the rest out of order. With shuffle on,
+    /// order doesn't count.
+    func fillIn(_ started: Started, own: @escaping @MainActor () -> [String] = { [] }) async -> Fill? {
         guard let pressed = started.pressed else { return nil }
         let asked = started.following.count + 1
         await player.settle { [self] in !holdsQueue(started) || Self.missing(started, from: player)?.isEmpty == true }
@@ -1174,7 +1187,8 @@ final class AppleMusicQueueStarts<Rows> {
         }
         var holds = asked - missing.count
         guard !missing.isEmpty else { return Fill(holds: holds, asked: asked) }
-        guard let afterCurrent = Self.placeForMissing(started, held: held) else {
+        let ownAhead = Self.ownAhead(held, own: own())
+        guard let afterCurrent = Self.placeForMissing(started, held: held.dropFirst(ownAhead)) else {
             SpotiglassLog.error(
                 .playback,
                 "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one, in a shape the rest can't be added to in order; leaving it alone"
@@ -1183,10 +1197,14 @@ final class AppleMusicQueueStarts<Rows> {
         }
         SpotiglassLog.error(
             .playback,
-            "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one; adding the \(missing.count) missing \(afterCurrent ? "right after it" : "at the end")"
+            "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one; adding the \(missing.count) missing \(afterCurrent ? (ownAhead > 0 ? "after the \(ownAhead) songs added right after it" : "right after it") : "at the end")"
         )
         do {
-            try await player.insertEntries(Self.fresh(missing), afterCurrent: afterCurrent)
+            if afterCurrent, ownAhead > 0 {
+                player.insertEntries(Self.fresh(missing), after: ownAhead)
+            } else {
+                try await player.insertEntries(Self.fresh(missing), afterCurrent: afterCurrent)
+            }
         } catch is CancellationError {
             return nil
         } catch {
@@ -1226,6 +1244,17 @@ final class AppleMusicQueueStarts<Rows> {
         guard Set(rest).isDisjoint(with: asked.dropFirst(inOrder)) else { return nil }
         if rest.isEmpty { return false }
         return inOrder == 0 ? true : nil
+    }
+
+    /// How many of the entries `held` starts with are songs I put there myself (`own`, by
+    /// title, in any order: shuffle and the adds' timing decide it).
+    private static func ownAhead(_ held: ArraySlice<MusicPlayer.Queue.Entry>, own: [String]) -> Int {
+        var ownLeft = Dictionary(own.map { ($0, 1) }, uniquingKeysWith: +)
+        return held.prefix { entry in
+            guard let count = ownLeft[entry.title], count > 0 else { return false }
+            ownLeft[entry.title] = count - 1
+            return true
+        }.count
     }
 
     /// What the player holds after its current entry; `nil` when it has none.
@@ -1445,6 +1474,16 @@ final class MusicKitQueueStarter: AppleMusicQueueStarting {
             .musicKit, "player queue.insert \(afterCurrent ? "after current" : "at end") (missing songs)",
             describe: MusicKitContentSource.describe
         ) { try await player.queue.insert(entries, position: afterCurrent ? .afterCurrentEntry : .tail) }
+    }
+
+    func insertEntries(_ entries: [MusicPlayer.Queue.Entry], after count: Int) {
+        let held = player.queue.entries
+        let currentIndex = player.queue.currentEntry.flatMap { current in held.firstIndex { $0.id == current.id } }
+        let index = min((currentIndex ?? -1) + 1 + count, held.count)
+        PlaybackTrace.shared.command(
+            "addToQueue", "\(entries.count) songs the started queue was missing, at \(index) after \(count) added songs"
+        )
+        player.queue.entries.insert(contentsOf: entries, at: index)
     }
 
     func settle(until done: @escaping @MainActor () -> Bool) async {
