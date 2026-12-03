@@ -2,6 +2,17 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.175] - 2026-12-03
+
+### Fixed
+
+- The first menu bar shortcut after Wax launched, such as ⌥⌘E for Add to Queue, took about 110 ms before anything appeared. Later presses took 8 to 40 ms. Wax quietly prepares the menu bar while it starts, so the first menu bar shortcut now shows within about 50 ms. ([#862](https://github.com/isaaclins/wax/issues/862), [#952](https://github.com/isaaclins/wax/pull/952))
+
+### Behind the scenes
+
+- The latency test never timed the first menu bar shortcut after launch, because every step warmed the menu first or dropped its slowest try, so the slow first press went unseen. The latency test now has a separate step that times the first menu bar shortcut after launch. ([#862](https://github.com/isaaclins/wax/issues/862), [#952](https://github.com/isaaclins/wax/pull/952))
+- The lyrics keyboard test failed on some runs, depending on which tests ran before it, because work left over from an earlier test was still waiting in a queue. Each test now starts with that queue cleared, and the lyrics keyboard test passed on every iteration in three runs of 345 tests. ([#953](https://github.com/isaaclins/wax/issues/953), [#961](https://github.com/isaaclins/wax/pull/961))
+
 ## [0.8.174] - 2026-12-03
 
 ### Fixed
