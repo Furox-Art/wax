@@ -2,6 +2,16 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.166] - 2026-12-03
+
+### Fixed
+
+- Songs added while an Apple Music album was still starting, with shuffle on, went into the queue one at a time, back to back. That could stop the song that was already playing. The carried songs go into the queue together in one step, in the order they were added, and the playing song keeps going. ([#847](https://github.com/isaaclins/wax/issues/847), [#941](https://github.com/isaaclins/wax/pull/941))
+
+### Behind the scenes
+
+- No test caught songs carried into a shuffled Apple Music queue being inserted one by one, which stops the playing song. A test models that stop and fails if carried songs go in one at a time, and an unused playback log count was removed. ([#847](https://github.com/isaaclins/wax/issues/847), [#941](https://github.com/isaaclins/wax/pull/941))
+
 ## [0.8.165] - 2026-12-03
 
 ### Fixed
