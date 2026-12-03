@@ -113,6 +113,22 @@ final class TrackRowViewModelContentTests: XCTestCase {
         XCTAssertEqual(TrackDuration.text(milliseconds: -5), TrackDuration.text(seconds: 0))
     }
 
+    /// A length's text is kept once formatted (#910), but never handed to another language: one
+    /// that writes its own digits gets them, and going back gives the first one's again.
+    func testAKeptDurationTextFollowsTheLanguage() {
+        let english = Locale(identifier: "en_US")
+        let arabic = Locale(identifier: "ar_EG")
+        XCTAssertEqual(TrackDuration.text(seconds: 65, locale: english), "1:05")
+        let arabicText = TrackDuration.text(seconds: 65, locale: arabic)
+        XCTAssertNotEqual(arabicText, "1:05")
+        XCTAssertEqual(
+            arabicText,
+            Duration.seconds(65).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1)).locale(arabic)))
+        XCTAssertEqual(TrackDuration.text(seconds: 65, locale: english), "1:05")
+        // Longer than what is kept: still formatted.
+        XCTAssertEqual(TrackDuration.text(seconds: TrackDuration.cachedSecondsLimit + 1, locale: english), "180:01")
+    }
+
     func testNumberedFactoriesPreserveOrder() {
         let tracks = [
             PlaylistBrowsingTestFixtures.track(id: "a"),
