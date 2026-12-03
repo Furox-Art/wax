@@ -612,6 +612,25 @@ final class PartialLibraryEditTests: XCTestCase {
             listed.map(\.id), ["p.new", "-2"], "the new Mix stays until the new library lists a second one")
     }
 
+    /// Music changes Apple Accounts during the create's read and again during the read it does
+    /// again. Both may list another account's playlists and no read since can stand in, so like
+    /// with no read at all, nothing is created (#896).
+    func testACreateWhoseNameCheckIsCutShortTwiceCreatesNothing() async throws {
+        let (editor, _, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "-1", name: "Mix")]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        _ = try await provider.libraryPlaylists(limit: 100)
+        let pending = editor.pending
+        source.onLibraryPlaylists = { pending.forgetListedPlaylists() }
+
+        do {
+            _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+            XCTFail("expected a failure")
+        } catch {}
+        XCTAssertEqual(cloud.calls, [], "nothing created from reads that may list another account's playlists")
+    }
+
     /// Wax showed Spotify while Music switched to another Apple Account, so no account change
     /// reached Apple Music's window. Following changes again forgets the playlists read before.
     func testFollowingAccountChangesAgainForgetsTheEarlierRead() async throws {
