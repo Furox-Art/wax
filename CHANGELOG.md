@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.174] - 2026-12-03
+
+### Fixed
+
+- With Sync Library off, the sidebar and Liked Songs could keep saying "Sync Library is off" after I turned it on, if the change happened while Wax was still loading the library for the first time. Wax only looked again when I switched accounts or came back to the app, so the wrong message stayed until then. Wax now checks again when the Sync Library change arrives during that first load, so the playlists and songs fill in without needing a switch back to Wax. ([#866](https://github.com/isaaclins/wax/issues/866), [#954](https://github.com/isaaclins/wax/pull/954))
+
 ## [0.8.173] - 2026-12-03
 
 ### Fixed
