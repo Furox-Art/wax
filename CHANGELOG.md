@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.163] - 2026-12-03
+
+### Fixed
+
+- In a long playlist, a selection that reaches past the screen (⌘A, for example) showed "Add to Liked Songs" greyed out the first time you right-clicked it. Reopening the menu showed it correctly. The first right-click on a big selection offers a usable Liked Songs item straight away. ([#784](https://github.com/isaaclins/wax/issues/784), [#932](https://github.com/isaaclins/wax/pull/932))
+
 ## [0.8.162] - 2026-12-03
 
 ### Fixed
