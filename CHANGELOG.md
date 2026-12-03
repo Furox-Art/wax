@@ -2,6 +2,16 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.159] - 2026-12-03
+
+### Improved
+
+- When Autoplay could not add a suggested song, its log line wrote the raw error. If that error held a sign-in token, the token could end up in the log file. The log line describes the error field by field, and sign-in tokens are hidden in every form they can take in the log. ([#778](https://github.com/isaaclins/wax/issues/778), [#924](https://github.com/isaaclins/wax/pull/924))
+
+### Behind the scenes
+
+- The error-handling audit only checked properties whose names contained "error" or "failure", so failure text under other names, like unusableRowsText and fileNotice, got through. The audit also flags failure text in any property that a catch block or error log sets, and new tests cover those cases. ([#772](https://github.com/isaaclins/wax/issues/772), [#921](https://github.com/isaaclins/wax/pull/921))
+
 ## [0.8.158] - 2026-12-03
 
 ### Fixed
