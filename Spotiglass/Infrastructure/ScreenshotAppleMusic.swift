@@ -293,11 +293,13 @@ final class ScreenshotAppleMusicPlayer: AppleMusicPlayerControlling {
         return receipt
     }
 
-    func restoreUpcoming(_ receipt: QueueRemovalReceipt) throws {
+    func restoreUpcoming(_ receipt: QueueRemovalReceipt, isCurrent: @escaping @MainActor () -> Bool) async throws {
         guard let uris = removed.removeValue(forKey: receipt.id), queue.indices.contains(index) else {
             throw MusicPlaybackError(service: .appleMusic, reason: .notFound)
         }
+        // One song at a time, like the live player (#851): once the session ended, the rest stay out.
         for (position, uri) in zip(receipt.positions, uris) {
+            guard isCurrent() else { return }
             queue.insert(uri, at: min(index + 1 + position, queue.count))
         }
     }
