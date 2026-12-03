@@ -668,6 +668,11 @@ final class LongListScrollCostTests: XCTestCase {
         await AppKitTestSupport.settle()
         XCTAssertGreaterThan(savedRowBodies(), 0, "the page built none of its saved songs")
         XCTAssertLessThan(savedRowBodies(), 50, "opening the page built \(savedRowBodies()) saved songs")
+        // Artist names are links only under the pointer: two link buttons a song, each with its own
+        // hover and pointer, were the most a row cost to build when it came on screen (#910).
+        XCTAssertNil(
+            ViewBodyTally.counts?["SpotiglassTextLink"],
+            "opening the page built \(ViewBodyTally.counts?["SpotiglassTextLink"] ?? 0) artist links nobody pointed at")
 
         func measure(_ name: String, file: StaticString = #filePath, line: UInt = #line, _ change: () -> Void) {
             ViewBodyTally.counts = [:]

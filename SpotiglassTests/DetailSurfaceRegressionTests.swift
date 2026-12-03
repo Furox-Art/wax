@@ -597,8 +597,9 @@ final class DetailSurfaceRegressionTests: XCTestCase {
                         togglePlayPause: {}, isCurrent: false, isPlaying: false,
                         openArtist: { record.openedArtists.append($0.id) },
                         drawsRowHighlights: false, isKeyboardFocusable: false, handlesClicks: false,
-                        // As with the pointer on t2: hover follows the real pointer.
-                        showsPlayButton: row.id == "t2"
+                        // As with the pointer on the rows the test clicks: hover follows the real
+                        // pointer, and a row's play button and artist links show only under it.
+                        showsHoverControls: ["t2", "t3", "t4"].contains(row.id)
                     )
                 },
                 rowActions: TrackListRowActions(
@@ -636,7 +637,8 @@ final class DetailSurfaceRegressionTests: XCTestCase {
             XCTAssertGreaterThan(frame.width, 0, "row \(index)'s button area is empty")
             return NSPoint(x: frame.midX, y: frame.midY)
         }
-        func artistPoint(_ index: Int) throws -> NSPoint { try buttonPoint(index) }
+        /// The artist's name: right of the row's play button.
+        func artistPoint(_ index: Int) throws -> NSPoint { try buttonPoint(index, 1) }
         func titlePoint(_ index: Int) -> NSPoint {
             let rect = table.rect(ofRow: index)
             return table.convert(NSPoint(x: rect.minX + rect.width * 0.4, y: rect.minY + rect.height * 0.3), to: nil)
@@ -886,6 +888,84 @@ final class DetailSurfaceRegressionTests: XCTestCase {
                 "the \(surface) song row offers \(actions), without VoiceOver's show-menu action"
             )
         }
+    }
+
+    /// Without the pointer on a row its artist names are plain text (#910), and VoiceOver still
+    /// opens each artist from it: the row's element offers one action per artist, named after
+    /// them, and each opens its own artist.
+    func testASongRowNobodyPointsAtStillOpensEachArtistForVoiceOver() throws {
+        let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        guard AppKitTestSupport.axAttribute(application, kAXWindowsAttribute) != nil else {
+            throw XCTSkip("The test host has no accessibility tree in this environment.")
+        }
+        let track = MusicTrack(
+            id: "duo", name: "Two Artists Song", artists: ["Bonobo", "Tycho"],
+            artistRefs: [
+                MusicArtistRef(id: "artist-bonobo", name: "Bonobo"),
+                MusicArtistRef(id: "artist-tycho", name: "Tycho"),
+            ],
+            albumArtworkURL: nil, durationMilliseconds: 237_000, isExplicit: false, isPlayable: true,
+            linkedFromID: nil, uri: "spotify:track:duo")
+        var opened: [String] = []
+        let row = TrackListRow(
+            trackNumber: 1, track: TrackRowViewModel.numberedTopTracks([track])[0], playURI: { _ in },
+            togglePlayPause: {}, isCurrent: false, isPlaying: false, openArtist: { opened.append($0.id) })
+        let controller = ViewTestHost.host(row.pinnedItemsStore(pinnedStore()), size: CGSize(width: 520, height: 60))
+        let window = try XCTUnwrap(controller.view.window)
+        defer { AppKitTestSupport.closeWindowSafely(window) }
+        window.title = "AXTestArtistActions"
+        window.makeKeyAndOrderFront(nil)
+        var element: AXUIElement?
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: {
+                element = Self.songRowElementWithActions(titled: "Two Artists Song", inWindowTitled: window.title)
+                return element != nil
+            }),
+            "the song row never reached the accessibility tree")
+        let rowElement = try XCTUnwrap(element)
+        var names: CFArray?
+        XCTAssertEqual(AXUIElementCopyActionNames(rowElement, &names), .success)
+        let actions = (names as? [String]) ?? []
+        for artist in ["Tycho", "Bonobo"] {
+            // A custom action's name is "Name:<its name>" followed by its target on further lines.
+            let action = try XCTUnwrap(
+                actions.first {
+                    $0.split(separator: "\n").first?.caseInsensitiveCompare("Name:\(artist)") == .orderedSame
+                },
+                "the row offers \(actions), without an action for \(artist)")
+            XCTAssertEqual(AXUIElementPerformAction(rowElement, action as CFString), .success, artist)
+        }
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { opened.count == 2 }), "VoiceOver's artist actions opened \(opened)")
+        XCTAssertEqual(opened, ["artist-tycho", "artist-bonobo"])
+    }
+
+    /// The song's own element, found by any action rather than by press: a row whose artist
+    /// actions went missing still offers Play, so the test can say what it lacks.
+    private static func songRowElementWithActions(titled title: String, inWindowTitled windowTitle: String)
+        -> AXUIElement?
+    {
+        let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        guard
+            let windows = AppKitTestSupport.axAttribute(application, kAXWindowsAttribute) as? [AXUIElement],
+            let window = windows.first(where: {
+                AppKitTestSupport.axAttribute($0, kAXTitleAttribute) as? String == windowTitle
+            })
+        else { return nil }
+        func find(_ element: AXUIElement) -> AXUIElement? {
+            let description = AppKitTestSupport.axAttribute(element, kAXDescriptionAttribute) as? String ?? ""
+            var names: CFArray?
+            if description.contains(title), AXUIElementCopyActionNames(element, &names) == .success,
+                !((names as? [String]) ?? []).isEmpty
+            {
+                return element
+            }
+            for child in AppKitTestSupport.axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                if let found = find(child) { return found }
+            }
+            return nil
+        }
+        return find(window)
     }
 
     /// The song's own element: the first one, top down, that can be pressed and whose description

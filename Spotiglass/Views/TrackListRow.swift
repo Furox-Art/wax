@@ -135,9 +135,10 @@ struct TrackListRow: View {
     /// Spotify-side track-ops menu items appended after the existing menu.
     /// Built lazily so closures don't fire until the menu opens.
     var trackOpsMenuItems: (() -> AnyView)? = nil
-    /// Shows the play button as when the pointer is on the row. Hover follows the real pointer,
-    /// which a test can't move, so a test that clicks the play button sets this (#719).
-    var showsPlayButton: Bool = false
+    /// Shows the play button and the artists' links as when the pointer is on the row. Hover
+    /// follows the real pointer, which a test can't move, so a test that clicks them sets this
+    /// (#719, #910).
+    var showsHoverControls: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     /// The table that opens this row's menu, for a row that has none of its own (#729).
@@ -307,15 +308,7 @@ struct TrackListRow: View {
                 menuItems: trackOpsMenuItems
             )
         )
-        .focusable(isKeyboardFocusable)
-        // Return activates the focused row. Space is deliberately left alone: it
-        // is the global play/pause binding, and swallowing it here would change
-        // what that key does depending on which row happens to hold focus.
-        .onKeyPress(.return) {
-            guard rowPlaybackInvocation.isAvailable else { return .ignored }
-            activate()
-            return .handled
-        }
+        .modifier(TrackListRowKeyboardFocus(isOn: isKeyboardFocusable, activate: activateIfAvailable))
         .accessibilityElement(children: .combine)
         // VoiceOver's show-menu (VO-Shift-M) on a row of a track table, whose menu is the table's.
         .modifier(TrackListRowShowMenuAccessibility(tableMenus: handlesClicks ? nil : tableMenus, trackID: track.id))
@@ -349,26 +342,15 @@ struct TrackListRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         } else {
-            HStack(spacing: 0) {
-                ForEach(Array(track.artistRefs.enumerated()), id: \.element.id) { index, ref in
-                    if index > 0 {
-                        Text(SpotiglassL10n.string("common.comma"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Button {
-                        openArtist(ref)
-                    } label: {
-                        Text(ref.name)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.spotiglassTextLink)
-                    .lineLimit(1)
-                    .trackRowButtonArea()
-                }
-            }
+            TrackArtistLinks(refs: track.artistRefs, areLinks: isHovering || showsHoverControls, openArtist: openArtist)
         }
+    }
+
+    /// Return on the focused row: activates it when it can be played.
+    private func activateIfAvailable() -> Bool {
+        guard rowPlaybackInvocation.isAvailable else { return false }
+        activate()
+        return true
     }
 
     /// Routes the same named action used by the context menu and hover control.
@@ -378,7 +360,7 @@ struct TrackListRow: View {
 
     @ViewBuilder
     private var leadingColumn: some View {
-        if isHovering || showsPlayButton, rowPlaybackInvocation.isAvailable {
+        if isHovering || showsHoverControls, rowPlaybackInvocation.isAvailable {
             // A real button, so a single click still activates even though the
             // row itself now hands single clicks to the list for selection.
             Button(action: activate) {
@@ -410,6 +392,52 @@ struct TrackListRow: View {
         TrackRowSelectionLook(
             part: part, trackID: track.id, isSelected: isSelected, isCurrent: isCurrent, isHovering: isHovering,
             drawsRowHighlights: drawsRowHighlights)
+    }
+}
+
+/// A song row's artists, each name a link while the pointer is on the row (#910). Two or three
+/// link buttons a row, each with its own hover and pointer, were most of what a song row cost to
+/// build: about 5 of the 38 ms an artist page with its saved songs on screen took to open. A name
+/// can only be clicked with the pointer on its row, so until then the row shows the same text, and
+/// VoiceOver opens the artist from the name either way.
+struct TrackArtistLinks: View {
+    let refs: [MusicArtistRef]
+    /// Whether the names are link buttons: the pointer is on the row.
+    let areLinks: Bool
+    let openArtist: (MusicArtistRef) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(refs.enumerated()), id: \.element.id) { index, ref in
+                if index > 0 {
+                    Text(SpotiglassL10n.string("common.comma"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                link(ref)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func link(_ ref: MusicArtistRef) -> some View {
+        let name = Text(ref.name)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        if areLinks {
+            Button {
+                openArtist(ref)
+            } label: {
+                name
+            }
+            .buttonStyle(.spotiglassTextLink)
+            .trackRowButtonArea()
+        } else {
+            name
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default) { openArtist(ref) }
+        }
     }
 }
 
@@ -490,6 +518,29 @@ private struct TrackListRowActivationAccessibilityModifier: ViewModifier {
             content
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(named: Text(invocation.label), action)
+        } else {
+            content
+        }
+    }
+}
+
+/// Keyboard focus for a row that takes it itself (``TrackListRow/isKeyboardFocusable``). A row of
+/// a song list, whose table holds the focus, gets neither the focus nor the key handler: a row
+/// that can't be focused never sees a key, and both were built for every row coming on screen
+/// (#910).
+private struct TrackListRowKeyboardFocus: ViewModifier {
+    let isOn: Bool
+    /// Returns whether the row was activated.
+    let activate: () -> Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .focusable()
+                // Return activates the focused row. Space is deliberately left alone: it
+                // is the global play/pause binding, and swallowing it here would change
+                // what that key does depending on which row happens to hold focus.
+                .onKeyPress(.return) { activate() ? .handled : .ignored }
         } else {
             content
         }

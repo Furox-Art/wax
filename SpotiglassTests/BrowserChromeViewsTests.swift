@@ -330,18 +330,13 @@ final class BrowserChromeViewsTests: XCTestCase {
         let rows = TrackRowViewModel.numberedPlaylistRows(items)
 
         var clicked: MusicArtistRef?
-        let row = TrackListRow(
-            trackNumber: 2,
-            track: rows[1],
-            playURI: { _ in },
-            togglePlayPause: {},
-            isCurrent: false,
-            isPlaying: false,
-            openArtist: { clicked = $0 }
-        )
-        .pinnedItemsStore(PinnedItemsStore(cache: InMemoryPinnedItemsCache()))
-        ViewTestHost.host(row, size: CGSize(width: 520, height: 48))
-        try row.inspect().find(button: "Bonobo").tap()
+        // The row's names are link buttons while the pointer is on it, plain text before (#910).
+        let links = TrackArtistLinks(refs: rows[1].artistRefs, areLinks: true, openArtist: { clicked = $0 })
+        try links.inspect().find(button: "Bonobo").tap()
+        XCTAssertThrowsError(
+            try TrackArtistLinks(refs: rows[1].artistRefs, areLinks: false, openArtist: { _ in })
+                .inspect().find(button: "Bonobo"),
+            "a row nobody points at built a link button")
         let artist = try XCTUnwrap(clicked)
         XCTAssertEqual(artist, MusicArtistRef(id: "artist-bonobo", name: "Bonobo"))
 
