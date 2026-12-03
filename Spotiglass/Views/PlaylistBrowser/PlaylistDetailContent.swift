@@ -801,7 +801,8 @@ struct TrackOpsMenuItems: View {
 }
 
 /// The header artwork's pin badge, reading the pins itself so the page doesn't have to (#797).
-private struct HeaderPinnedBadge: View {
+/// The playlist and album pages and the artist page (#852) show it.
+struct HeaderPinnedBadge: View {
     let itemID: String
 
     var body: some View {
@@ -809,6 +810,9 @@ private struct HeaderPinnedBadge: View {
             fallback: false,
             value: { [itemID] in $0.isPinned(id: itemID) },
             content: { isPinned in
+                #if DEBUG
+                    let _ = ViewBodyTally.record("HeaderPinnedBadge:\(itemID):\(isPinned ? "pinned" : "not pinned")")
+                #endif
                 if isPinned {
                     PinnedBadge(scale: .prominent)
                 }

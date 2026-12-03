@@ -154,9 +154,12 @@ final class CollectionContextMenuTests: XCTestCase {
         let card = try XCTUnwrap(viewModel.homeQuickAccessCards.first { $0.id == ownPlaylist.id })
         let tile = HomeQuickAccessTile(card: card, browserViewModel: viewModel) {}
             .pinnedItemsStore(store)
-        ViewTestHost.host(tile)
+        // On screen: the menu acts on the pins it reads through the environment (#852), which an
+        // offline inspection of the view doesn't carry.
+        let window = try XCTUnwrap(ViewTestHost.host(tile).view.window)
+        window.makeKeyAndOrderFront(nil)
 
-        try tile.inspect().find(button: pinTitle).tap()
+        XCTAssertTrue(try AppKitTestSupport.performAccessibilityAction(titled: pinTitle, in: window), "no Pin action")
 
         XCTAssertTrue(store.isPinned(spotifyID: ownPlaylist.id, kind: .playlist))
     }
@@ -185,12 +188,17 @@ final class CollectionContextMenuTests: XCTestCase {
         let card = try XCTUnwrap(HomeMediaCard(recentlyPlayed: recentlyPlayedTrack()))
         let view = HomeMediaCardView(card: card, browserViewModel: viewModel, openArtist: { _ in }) {}
             .pinnedItemsStore(store)
-        ViewTestHost.host(view)
+        // On screen: the menu reads and acts on the pins through the environment (#852), which an
+        // offline inspection of the view doesn't carry.
+        let window = try XCTUnwrap(ViewTestHost.host(view).view.window)
+        window.makeKeyAndOrderFront(nil)
 
-        try view.inspect().find(button: pinTitle).tap()
+        XCTAssertTrue(try AppKitTestSupport.performAccessibilityAction(titled: pinTitle, in: window), "no Pin action")
         XCTAssertTrue(store.isPinned(spotifyID: "album-oh-yeah", kind: .album))
 
-        try view.inspect().find(button: unpinTitle).tap()
+        // The menu turns to Unpin once the album is pinned.
+        XCTAssertTrue(
+            try AppKitTestSupport.performAccessibilityAction(titled: unpinTitle, in: window), "no Unpin action")
         XCTAssertFalse(store.isPinned(spotifyID: "album-oh-yeah", kind: .album))
     }
 

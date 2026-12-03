@@ -183,6 +183,117 @@ final class PinRenderScopeTests: XCTestCase {
         XCTAssertTrue(stored, "stored order: \(LibraryRowOrderStore.load(userID: userID) ?? [])")
     }
 
+    /// The artist page observed every pin for its header badge and its release cards' badges, so
+    /// a pin made with it open (⌘↩ in the palette, a card's menu, a drag to the sidebar) rendered
+    /// the whole page, every card and every card's menu again (#852). A pin now renders only the
+    /// card or the badge it changed, and they still follow the pins both ways.
+    func testAPinWithAnArtistPageOpenRendersOnlyWhatItChanged() async throws {
+        let artist = MusicArtistDetail(
+            id: "artist-852", name: "Artist", imageURL: nil, followersTotal: nil, genres: [],
+            uri: "spotify:artist:artist-852")
+        let releases = (1...6).map { index in
+            MusicArtistAlbum(
+                id: "alb\(index)", name: "Album \(index)", imageURL: nil, releaseYear: "2020",
+                totalTracks: 10, group: index <= 3 ? .album : .single, uri: "spotify:album:alb\(index)")
+        }
+        let detail = ArtistDetailViewModel(
+            artist: artist,
+            tracks: (1...5).map {
+                PlaylistBrowsingTestFixtures.fallbackTrack(id: "top\($0)", name: "Top \($0)", artistId: artist.id)
+            },
+            albums: releases
+        )
+        let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
+        store.bind(userID: userID)
+        let cardIDs = detail.albums.map(\.id) + detail.singles.map(\.id)
+        XCTAssertEqual(cardIDs.count, 6, "the page shows six release cards")
+        let pinned = PinnedItem.album(releases[1])
+        let artistPin = PinnedItem.artist(artist)
+        ViewBodyTally.counts = [:]
+        ViewTestHost.host(
+            ArtistDetailContent(
+                detail: detail,
+                browserViewModel: PlaylistBrowserViewModel(
+                    api: MockBrowsingAPI(playlistResults: [], trackResults: [:]), cache: MockBrowsingCache()),
+                playTrack: { _ in },
+                openAlbum: { _ in },
+                playAlbumContext: { _ in },
+                playback: .nothingPlaying,
+                togglePlayPause: {},
+                hasPlaybackDevice: true,
+                addToQueue: { _ in },
+                openArtist: { _ in },
+                loadMoreAlbums: {}
+            )
+            .pinnedItemsStore(store),
+            // The page's own size, not its ideal one, so the list lays out the release shelves.
+            size: CGSize(width: 1_200, height: 1_400), measuresLayout: true
+        )
+        let shown = await AppKitTestSupport.settle(until: {
+            cardIDs.allSatisfy { (ViewBodyTally.counts?["ArtistAlbumCard:\($0):not pinned"] ?? 0) > 0 }
+        })
+        XCTAssertTrue(shown, "the page never showed its release cards: \(ViewBodyTally.counts ?? [:])")
+        XCTAssertGreaterThan(ViewBodyTally.counts?["ArtistDetailContent"] ?? 0, 0, "the page never rendered")
+        await AppKitTestSupport.settle()
+
+        func bodies(after change: () -> Void, until done: @escaping () -> Bool) async -> [String: Int] {
+            ViewBodyTally.counts = [:]
+            change()
+            let happened = await AppKitTestSupport.settle(until: done)
+            XCTAssertTrue(happened, "the page never showed the change: \(ViewBodyTally.counts ?? [:])")
+            await AppKitTestSupport.settle()
+            return ViewBodyTally.counts ?? [:]
+        }
+        /// Only the card `changed` (an album id) and the menu of `changedPin` may have rendered.
+        func assertOnly(_ counts: [String: Int], changed: String?, changedPin: String?, _ what: String) {
+            XCTAssertEqual(counts["ArtistDetailContent"] ?? 0, 0, "the artist page rendered again for \(what)")
+            XCTAssertEqual(counts["TrackListView"] ?? 0, 0, "the top songs list rendered again for \(what)")
+            for id in cardIDs where id != changed {
+                let runs =
+                    (counts["ArtistAlbumCard:\(id):pinned"] ?? 0) + (counts["ArtistAlbumCard:\(id):not pinned"] ?? 0)
+                XCTAssertEqual(runs, 0, "card \(id) rendered \(runs) times for \(what)")
+            }
+            for (name, runs) in counts
+            where name.hasPrefix("CollectionContextMenu:") && name != changedPin.map({ "CollectionContextMenu:\($0)" })
+            {
+                XCTFail("\(name) rendered \(runs) times for \(what)")
+            }
+            for id in (1...5).map({ "top\($0)" }) {
+                XCTAssertEqual(counts["TrackListRow:\(id)"] ?? 0, 0, "song row \(id) rendered again for \(what)")
+            }
+        }
+
+        // Pinning a release: only its card shows the badge, and its menu turns to Unpin.
+        var counts = await bodies(
+            after: { store.pin(pinned) },
+            until: { (ViewBodyTally.counts?["ArtistAlbumCard:alb2:pinned"] ?? 0) > 0 })
+        XCTAssertEqual(counts["ArtistAlbumCard:alb2:pinned"], 1, "the pinned card shows its badge, once")
+        XCTAssertGreaterThan(counts["CollectionContextMenu:\(pinned.id)"] ?? 0, 0, "the card's menu still says Pin")
+        assertOnly(counts, changed: "alb2", changedPin: pinned.id, "a release pin")
+
+        // Pinning the artist: only the header's badge.
+        counts = await bodies(
+            after: { store.pin(artistPin) },
+            until: { (ViewBodyTally.counts?["HeaderPinnedBadge:\(artistPin.id):pinned"] ?? 0) > 0 })
+        XCTAssertGreaterThan(
+            counts["CollectionContextMenu:\(artistPin.id)"] ?? 0, 0, "the header's menu still says Pin")
+        assertOnly(counts, changed: nil, changedPin: artistPin.id, "an artist pin")
+
+        // Unpinning the release takes its badge away again.
+        counts = await bodies(
+            after: { store.unpin(id: pinned.id) },
+            until: { (ViewBodyTally.counts?["ArtistAlbumCard:alb2:not pinned"] ?? 0) > 0 })
+        assertOnly(counts, changed: "alb2", changedPin: pinned.id, "an unpin")
+
+        // A pin of something not on the page renders nothing of it.
+        let elsewhere = PinnedItem.playlist(Self.playlists[0])
+        counts = await bodies(after: { store.pin(elsewhere) }, until: { store.isPinned(id: elsewhere.id) })
+        assertOnly(counts, changed: nil, changedPin: nil, "a pin of another page's playlist")
+        XCTAssertNil(
+            counts.keys.first { $0.hasPrefix("CollectionContextMenu:") || $0.hasPrefix("HeaderPinnedBadge:") },
+            "a pin elsewhere rendered \(counts)")
+    }
+
     /// A pin badge kept on screen from one page to the next (the page header's) shows a pin made
     /// on the second page, though the first page's item was pinned when the badge was built.
     func testAPinBadgeKeptAcrossPagesShowsAPinOnTheNextPage() async throws {
