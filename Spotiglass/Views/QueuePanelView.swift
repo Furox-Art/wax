@@ -42,7 +42,8 @@ struct QueuePanelView: View {
     /// Looks the row's song up for its menu once the row is on screen (#728).
     private func preparesMenu(of item: QueueItem) -> PreparesTrackMenu {
         PreparesTrackMenu(
-            track: { TrackRowViewModel(queueItem: item) }, rowsOnScreen: rowsOnScreen, prepareMenus: prepareMenus)
+            uri: item.uri, track: { TrackRowViewModel(queueItem: item) }, rowsOnScreen: rowsOnScreen,
+            prepareMenus: prepareMenus)
     }
 
     var body: some View {
