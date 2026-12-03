@@ -1403,29 +1403,71 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
             "an artist one side doesn't report doesn't count against a match")
     }
 
-    /// A player that holds some of the asked-for songs with another song behind them, or holds
-    /// them out of order, is left alone: MusicKit's insert can only put the rest at the end or
-    /// right after the current song, and either would play them out of order.
-    func testAQueueTheRestCantBeAddedToInOrderIsLeftAlone() async throws {
-        for (label, held) in [("asked-for songs, then an add", ["Track 14", "Added"]), ("out of order", ["Track 15"])] {
-            let player = RefusingQueueStarter()
-            player.namedStartRefusalsLeft = 1
-            player.keepsOnlyTheFirstSongOfARetriedQueue = true
-            let starts = Starts(player: player)
-            let album = try Self.album(20)
+    /// A player that holds the asked-for songs out of order is left alone: putting the rest
+    /// anywhere would play them out of order.
+    func testAQueueHoldingTheAskedForSongsOutOfOrderIsLeftAlone() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        let album = try Self.album(20)
 
-            let started = try await Self.press(starts, album, at: 12, rows: "album")
-            let behind = try held.map { title in
-                try album.first { $0.title == title }.map { Starts.fresh([$0])[0] } ?? Self.otherSong(title)
-            }
-            try await player.insertEntries(behind, afterCurrent: false)
-            let sentBefore = player.commands.count
-            let fill = await starts.fillIn(started)
+        let started = try await Self.press(starts, album, at: 12, rows: "album")
+        try await player.insertEntries(Starts.fresh([album[14]]), afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started)
 
-            XCTAssertEqual(player.entries.map(\.title), ["Track 13"] + held, label)
-            XCTAssertFalse(player.commands.dropFirst(sentBefore).contains { $0.hasPrefix("add") }, label)
-            XCTAssertEqual(fill, Starts.Fill(holds: 1 + held.filter { $0.hasPrefix("Track") }.count, asked: 8), label)
+        XCTAssertEqual(player.entries.map(\.title), ["Track 13", "Track 15"])
+        XCTAssertFalse(player.commands.dropFirst(sentBefore).contains { $0.hasPrefix("add") })
+        XCTAssertEqual(fill, Starts.Fill(holds: 2, asked: 8))
+    }
+
+    /// The player holds the start of the album in order and Autoplay added a song behind it: the
+    /// rest of the album goes right behind the album songs it holds, ahead of Autoplay's song.
+    func testASongAddedBehindPartOfTheAlbumStaysBehindTheRestOfIt() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        let album = try Self.album(20)
+
+        let started = try await Self.press(starts, album, at: 12, rows: "album")
+        try await player.insertEntries(
+            Starts.fresh([album[13]]) + [try Self.otherSong("Autoplay A")], afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started)
+
+        XCTAssertEqual(player.entries.map(\.title), (13...20).map { "Track \($0)" } + ["Autoplay A"])
+        XCTAssertEqual(
+            player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }, ["add 6 after current and 1 more"])
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
+    }
+
+    /// #872: the player holds the start of the album in order, so the rest belongs at the end,
+    /// but an Autoplay add waits in the line ahead of the fill-in and goes in first. Placed once
+    /// its turn came, the rest of the album goes right behind the album songs, ahead of
+    /// Autoplay's song, instead of being left out.
+    func testAnAutoplayAddAheadOfTheFillInDoesNotLeaveTheRestOfTheAlbumOut() async throws {
+        let player = RefusingQueueStarter()
+        player.namedStartRefusalsLeft = 1
+        player.keepsOnlyTheFirstSongOfARetriedQueue = true
+        let starts = Starts(player: player)
+        let album = try Self.album(20)
+
+        let started = try await Self.press(starts, album, at: 12, rows: "album")
+        try await player.insertEntries(Starts.fresh([album[13]]), afterCurrent: false)
+        let sentBefore = player.commands.count
+        let fill = await starts.fillIn(started) { insert in
+            // Autoplay's add, ahead in the line, goes in before the fill-in's turn.
+            try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
+            try await insert()
         }
+
+        XCTAssertEqual(player.entries.map(\.title), (13...20).map { "Track \($0)" } + ["Autoplay A"])
+        XCTAssertEqual(
+            player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") },
+            ["add 1 at the end", "add 6 after current and 1 more"])
+        XCTAssertEqual(fill, Starts.Fill(holds: 8, asked: 8))
     }
 
     /// A newer start replaced the queue before it was checked: the newer one is left alone.

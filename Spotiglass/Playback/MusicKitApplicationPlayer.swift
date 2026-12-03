@@ -1206,9 +1206,9 @@ final class AppleMusicQueueStarts<Rows> {
     /// queue holding only the pressed song, and take the rest in up to about half a second later.
     /// After a refused start it kept only that song (a retried 8-song queue played holding 1),
     /// so Autoplay followed instead of the album. So this waits until the player holds them all,
-    /// then puts back the ones still missing, in their order: at the end, or right after the
-    /// pressed song when something else was added behind it meanwhile (Autoplay fills a short
-    /// queue within that wait), so the album still plays first. Songs I put right after the
+    /// then puts back the ones still missing, in their order: at the end, or right behind the
+    /// asked-for songs it holds when something else was added behind those meanwhile (Autoplay
+    /// fills a short queue within that wait), so the album still plays first. Songs I put right after the
     /// pressed one myself (`own`, by title: carried into a shuffled queue, or added with Add to
     /// Queue while it started) stay right after it, ahead of the missing ones (#743). Only when
     /// what the player holds from the asked-for songs is their start, in order: anything else (a
@@ -1238,16 +1238,16 @@ final class AppleMusicQueueStarts<Rows> {
                 switch planFill(started, pressed: pressed, asked: asked, own: own) {
                 case .leave(let fill):
                     leftAlone = fill
-                case .add(let missing, let ownAhead, let afterCurrent):
+                case .add(let missing, let after):
                     holds = asked - missing.count
                     SpotiglassLog.error(
                         .playback,
-                        "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one; adding the \(missing.count) missing \(afterCurrent ? (ownAhead > 0 ? "after the \(ownAhead) songs added right after it" : "right after it") : "at the end")"
+                        "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one; adding the \(missing.count) missing \(after.map { $0 > 0 ? "after the \($0) songs right after it" : "right after it" } ?? "at the end")"
                     )
-                    if afterCurrent, ownAhead > 0 {
-                        player.insertEntries(Self.fresh(missing), after: ownAhead)
+                    if let after, after > 0 {
+                        player.insertEntries(Self.fresh(missing), after: after)
                     } else {
-                        try await player.insertEntries(Self.fresh(missing), afterCurrent: afterCurrent)
+                        try await player.insertEntries(Self.fresh(missing), afterCurrent: after == 0)
                     }
                 }
             }
@@ -1272,8 +1272,9 @@ final class AppleMusicQueueStarts<Rows> {
     private enum FillPlan {
         /// Nothing goes in; the fill-in ends with this.
         case leave(Fill?)
-        /// `missing` go back in: after the current song and `ownAhead` songs, or at the end.
-        case add(missing: [MusicPlayer.Queue.Entry], ownAhead: Int, afterCurrent: Bool)
+        /// `missing` go back in: after the current song and the `after` songs behind it, or at
+        /// the end when `after` is nil.
+        case add(missing: [MusicPlayer.Queue.Entry], after: Int?)
     }
 
     private func planFill(
@@ -1295,26 +1296,28 @@ final class AppleMusicQueueStarts<Rows> {
         let holds = asked - missing.count
         guard !missing.isEmpty else { return .leave(Fill(holds: holds, asked: asked)) }
         let ownAhead = AppleMusicQueueBook.ownAhead(held.map(\.title), own: own())
-        guard let afterCurrent = Self.placeForMissing(started, held: held.dropFirst(ownAhead)) else {
+        let rest = held.dropFirst(ownAhead)
+        guard let behind = Self.placeForMissing(started, held: rest) else {
             SpotiglassLog.error(
                 .playback,
                 "Apple Music started the queue holding \(holds) of \(asked) songs from the pressed one, in a shape the rest can't be added to in order; leaving it alone"
             )
             return .leave(Fill(holds: holds, asked: asked))
         }
-        return .add(missing: missing, ownAhead: ownAhead, afterCurrent: afterCurrent)
+        return .add(missing: missing, after: behind == rest.count ? nil : ownAhead + behind)
     }
 
-    /// Where the songs `started` asked for that the player lacks go back in: `false` at the end,
-    /// `true` right after the current song, `nil` nowhere. `held` is what the player holds after
+    /// How many songs of `held` the songs `started` asked for that the player lacks go back in
+    /// behind (`held.count`: at the end), `nil` nowhere. `held` is what the player holds after
     /// the current song. Without shuffle it must begin with the first asked-for songs in their
-    /// order; the songs after those must be ones nobody asked for (added meanwhile). The missing
-    /// songs go at the end when nothing follows the ones it holds, right after the current song
-    /// when it holds none of them; between the two MusicKit's insert can't place them.
-    private static func placeForMissing(_ started: Started, held: ArraySlice<MusicPlayer.Queue.Entry>) -> Bool? {
+    /// order; the songs after those must be ones nobody asked for (added meanwhile, like an
+    /// Autoplay song the fill-in waited for, #872). The missing songs go right behind the
+    /// asked-for songs it holds, ahead of the ones added meanwhile. With shuffle on they go at
+    /// the end, or right after the current song when something was added meanwhile.
+    private static func placeForMissing(_ started: Started, held: ArraySlice<MusicPlayer.Queue.Entry>) -> Int? {
         let asked = started.following
         if started.shuffles {
-            return unmatched(Array(held), against: asked).map { !$0.isEmpty }
+            return unmatched(Array(held), against: asked).map { $0.isEmpty ? held.count : 0 }
         }
         let inOrder = zip(held, asked).prefix { sameSong($0, $1) }.count
         let rest = held.dropFirst(inOrder)
@@ -1328,8 +1331,7 @@ final class AppleMusicQueueStarts<Rows> {
                 if comparisonsLeft < 0 || sameSong(entry, other) { return nil }
             }
         }
-        if rest.isEmpty { return false }
-        return inOrder == 0 ? true : nil
+        return inOrder
     }
 
     /// Whether two queue entries are the same song. MusicKit gives the entries it takes new ids,
