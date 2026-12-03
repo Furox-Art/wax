@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.162] - 2026-12-03
+
+### Fixed
+
+- Lyrics for a song that was queued up ahead could be missing or belong to another song. Artist names with a comma, like Tyler, The Creator & Kali Uchis, were split into separate artists before the lyrics were looked up. Queued songs look up their lyrics with the full artist credit, the same way they do when the song plays. ([#790](https://github.com/isaaclins/wax/issues/790), [#931](https://github.com/isaaclins/wax/pull/931))
+
 ## [0.8.161] - 2026-12-03
 
 ### Fixed
