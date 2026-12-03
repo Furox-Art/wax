@@ -1244,6 +1244,29 @@ extension SpotifyAuthStepTests {
         await hosts.spotify.playbackViewModel.disconnect()
     }
 
+    /// The account the app knows is out of date, but the old token still works and belongs to the
+    /// new token's account: that is the same account, as before the known ID was used (#861).
+    @MainActor
+    func testReconnectWithAnOutOfDateKnownAccountAsksTheOldTokenAndKeepsTheSongPlaying() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = ScriptedTokenHTTPClient()
+        http.enqueue(.json(Self.grantJSON("same-account", refreshToken: "same-account-token")))
+        let cleaner = SignOutCacheCleanerSpy()
+        let viewModel = makeReconnectingViewModel(
+            store: store, http: http, cleaner: cleaner,
+            spotifyAccountID: { _ in "my-user-id" }
+        )
+        viewModel.knownSpotifyAccountID = { "an-older-user-id" }
+        let hosts = playingHosts(following: viewModel)
+
+        await viewModel.signIn()
+
+        XCTAssertEqual(viewModel.spotifyAccountSwitches, 0, "the old token says it is the same account")
+        XCTAssertEqual(cleaner.callCount, 0, "the library on screen keeps its own account's caches")
+        assertStillPlaying(hosts, "after reconnecting with an out-of-date known account")
+    }
+
     /// Another account (or one that can't be told apart) switches the player over, and only once
     /// its sign-in is saved: during the browser step and the account check the song still plays.
     /// The switch is announced with the new token in place: the library made afresh for it loads
