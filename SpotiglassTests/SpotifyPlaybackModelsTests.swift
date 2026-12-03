@@ -160,6 +160,42 @@ final class SpotifyPlaybackModelsTests: XCTestCase {
         XCTAssertNil(episodeItem.playbackNowPlayingForLyricsPrefetch())
     }
 
+    /// A queued Spotify song with two artists still prefetches its lyrics with both names, as it
+    /// plays: the names come from the track, not from splitting the row's subtitle (#790).
+    func testQueuedSpotifySongPrefetchesLyricsWithEachArtist() {
+        let track = MusicTrack(
+            id: "4kjI1gwQZRKNDkw1nI475M",
+            name: "Life Is Good",
+            artists: ["Future", "Drake"],
+            albumArtworkURL: nil,
+            albumName: "Life Is Good",
+            albumID: nil,
+            durationMilliseconds: 237_000,
+            isExplicit: true,
+            isPlayable: true,
+            linkedFromID: nil,
+            uri: "spotify:track:4kjI1gwQZRKNDkw1nI475M"
+        )
+        let playing = PlaybackNowPlaying(
+            name: "Life Is Good",
+            artists: ["Future", "Drake"],
+            albumName: "Life Is Good",
+            albumID: nil,
+            albumArtURL: nil,
+            durationMilliseconds: 237_000,
+            positionMilliseconds: 0,
+            uri: "spotify:track:4kjI1gwQZRKNDkw1nI475M"
+        )
+        for queued in [QueueItem.from(track: track), QueueItem.from(playback: playing)] {
+            guard let prefetch = queued.playbackNowPlayingForLyricsPrefetch() else {
+                return XCTFail("a queued Spotify song should prefetch its lyrics")
+            }
+            XCTAssertEqual(prefetch.artists, ["Future", "Drake"])
+            XCTAssertEqual(prefetch.lrcLibArtistQuery, "Future, Drake")
+            XCTAssertEqual(prefetch.lyricsTrackKey, playing.lyricsTrackKey)
+        }
+    }
+
     func testQueueItemArtistTapTargetsFromRefsAndFallback() {
         let refs = [MusicArtistRef(id: "1", name: "One")]
         XCTAssertEqual(QueueItem.artistTapTargets(artistRefs: refs, fallbackNames: ["ignored"]).count, 1)
