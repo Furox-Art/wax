@@ -776,7 +776,19 @@ final class InteractionLatencyProbe {
                 id: "service.switch",
                 title: "⌃1 / ⌃2 switches between Apple Music and Spotify",
                 prepare: { probe in
-                    probe.serviceStore.orderedServices.count == 2 && probe.serviceStore.active != nil
+                    guard probe.serviceStore.orderedServices.count == 2, let active = probe.serviceStore.active
+                    else { return false }
+                    // The first switch of a run builds Apple Music's space (190-240 ms); built once
+                    // here, untimed, so the try the check drops is left for real noise. The cold
+                    // switch is #939's too.
+                    guard probe.scene.existingBrowserViewModel(for: .appleMusic) == nil else { return true }
+                    for service in [MusicService.appleMusic, active] {
+                        _ = probe.serviceStore.activate(service)
+                        guard await probe.waitUntil(timeout: 5, { $0.showsLoadedSpace(of: service) }) else {
+                            return false
+                        }
+                    }
+                    return true
                 },
                 start: { probe in
                     // ⌃1 and ⌃2 follow the switcher's order; each try goes to the other service, so

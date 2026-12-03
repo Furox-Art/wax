@@ -130,7 +130,9 @@ GitHub's macOS runners are 2-4 times slower than a Mac: play/pause takes about 8
 200-290 ms, so the 50 ms line can't be checked on them. Instead every interaction has its median
 on that runner under `ci` in the baseline file, and the job fails when its median gets more than
 twice that, when its checked time is over four times that (a few tries got far slower), when more
-than one try never shows, or when it is new and has no time there yet. That catches a change like
+than one try never shows, or when it is new and has no time there yet. A `ci` time of `null`
+means the step has no time there yet and isn't held to one: the job reports it and asks for its
+median once it shows. That catches a change like
 #645 (play/pause going from 50 to 610 ms with a long playlist open). Whether something is within 50 ms is what the run on a Mac says, and a PR
 that touches an interaction puts that run's times in its description.
 
@@ -190,9 +192,10 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 answers from memory, next to the Spotify one, and come last, since they leave Apple Music on
 screen for a moment and its player with a queue. They're from three Release runs of 0.8.160 with
 only those two steps on 2026-12-03, on the Mac mini under load 15-47. Each switch try presses the
-key of the service that isn't on screen, so 8 tries end on Spotify; the first of a run builds
-Apple Music's space for the first time (190-240 ms) and is the slowest, dropped. The others go to a
-space that is built and loaded and still take 75-100 ms: the window's own work (#939). For Remove
+key of the service that isn't on screen, so 8 tries end on Spotify. The first switch of a run
+builds Apple Music's space for the first time (190-240 ms, #939 too); the probe makes that one
+untimed before its first try, so the one try the check drops is left for noise. Every timed switch
+goes to a space that is built and loaded and still takes 75-100 ms: the window's own work (#939). For Remove
 the probe switches to Apple Music, plays the stand-in's 18-song playlist and opens the queue
 (untimed), then picks Remove from the first song's menu under Up Next. Up Next lists at most 20
 songs, so the playlist fits in it and each removal leaves a row less; with more, a removal would
