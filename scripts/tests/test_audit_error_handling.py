@@ -520,6 +520,29 @@ class RulesFailOnNewCode(Fixture):
         self.assertIn('Spotiglass/CommandPalette/KeymapStore.swift:3: [string-error]', out)
         self.assertEqual(out.count('[string-error]'), 1, out)
 
+    def test_a_catch_local_copied_into_its_property_is_a_failure(self):
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String
+                init(title: String) {
+                    self.title = title
+                }
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.api, "read failed")
+                        let title = "Read failed"
+                        self.title = title
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Browse/Store.swift:2: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 1, out)
+
     def test_locals_counters_and_cancellation_are_not_failures(self):
         # A catch-local `title` only logged is not the model's `title`; a retry counter
         # isn't text; an init copying its parameter isn't a copy of that local; a
@@ -530,7 +553,8 @@ class RulesFailOnNewCode(Fixture):
                 @Published var notice: String?
                 @Published var error: DisplayError?
                 private var retryCount = 0
-                var retryLabel: String { "\\(retryCount)" }
+                private var retryDelay = 0.0
+                var retryLabel: String { "\\(retryCount) after \\(retryDelay)" }
                 init(title: String) {
                     self.title = title
                 }
@@ -549,6 +573,7 @@ class RulesFailOnNewCode(Fixture):
                     } catch {
                         let title = "Read failed"
                         retryCount += 1
+                        retryDelay += 0.5
                         SpotiglassLog.error(.api, "\\(title): \\(error)")
                         self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
                     }

@@ -369,6 +369,7 @@ COPY = re.compile(r'(?<![\w.])(?:self\.)?(\w+)\s*=(?!=)\s*(?:self\.)?(\w+)\s*(?:
 MEMBER = re.compile(r'(?<![\w.])(?:var|let)\s+(\w+)\b')
 KEYWORDS = frozenset('let var if guard return self nil true false try await case'.split())
 DECLARES = re.compile(r'\b(?:let|var)\s+$')
+ARRAY_LITERAL = re.compile(r'\s*\[\s*[^\s\]:]')
 CANCELLATION = re.compile(r'\s*(is|let\s+\w+\s+as)\s+CancellationError\s*')
 
 
@@ -411,7 +412,7 @@ def declares(text, offset):
 
 
 def written_values(text, values):
-    """(name, declared) for each name written in `text` (stripped code) with a failure.
+    """(name, declared, offset) for each name written in `text` (stripped code) with a failure.
     `values` is the same span with string literals kept, so a literal
     (`notice = "Couldn't save"`) counts as text."""
     for m in WRITE.finditer(text):
@@ -425,11 +426,11 @@ def written_values(text, values):
             end = values.find('\n', nxt)
             value = values[nxt:end if end != -1 else len(values)] if nxt else ''
         # Collecting into a list (`unusable.append(row)`, `unusable += [row]`) is
-        # collecting failures; a counter (`retryCount += 1`) is not.
-        collects = '=' not in op or (op.rstrip().endswith('+=') and not EMPTY_VALUE.match(value))
+        # collecting failures; a number added (`retryCount += 1`, `delay += step`) is not.
+        collects = '=' not in op or (op.rstrip().endswith('+=') and ARRAY_LITERAL.match(value))
         if collects or (FAILURE_VALUE.search(value) and not EMPTY_VALUE.match(value)
                         and not is_report_call(value)):
-            yield m.group(1), declares(text, m.start(1))
+            yield m.group(1), declares(text, m.start(1)), m.start(1)
 
 
 def failure_values(code, values):
@@ -437,14 +438,16 @@ def failure_values(code, values):
     as an error log, and whatever is then copied from them (`rows = unusable`).
 
     Only names assigned without `let`/`var` count: a new local (`let title = ...` in a
-    catch) is not the type's `title`, it counts only once copied into something."""
-    written = []
+    catch) is not the type's `title`. It counts once copied into something inside the
+    block that declared it, so an init's `self.title = title` elsewhere doesn't."""
+    written = []  # (name, declared, (block start, block end))
     cancelled = []
     for _, pattern, brace, end in catch_blocks(code):
         if CANCELLATION.fullmatch(pattern):
             cancelled.append((brace, end))
             continue
-        written += written_values(code[brace + 1:end], values[brace + 1:end])
+        written += [(n, d, (brace, end)) for n, d, _ in
+                    written_values(code[brace + 1:end], values[brace + 1:end])]
     for m in FAILURE_LOG.finditer(code):
         open_idx = code.rfind('{', 0, m.start())
         while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
@@ -458,22 +461,33 @@ def failure_values(code, values):
             for k in range(b, e + 1):
                 if block[k] != '\n':
                     block[k] = ' '
-        written += written_values(''.join(block), values[open_idx + 1:close])
-    held = {name for name, declared in written if not declared}
-    sources = {name for name, _ in written}
+        written += [(n, d, (open_idx, close)) for n, d, _ in
+                    written_values(''.join(block), values[open_idx + 1:close])]
+    held = {name for name, declared, _ in written if not declared}
+    # Where each name holds a failure: anywhere (None) once assigned, else inside the
+    # block that declared it.
+    scopes = {}
+    for name, declared, span in written:
+        scopes.setdefault(name, set()).add(span if declared else None)
+    for name in held:
+        scopes[name] = {None}
     grew = True
     while grew:
         grew = False
         for m in COPY.finditer(code):
-            name = m.group(1)
-            # `self.title = title` in an init copies the parameter, not a local.
-            if m.group(2) not in sources or name in KEYWORDS or name == m.group(2):
+            name, source = m.group(1), m.group(2)
+            if name in KEYWORDS:
                 continue
-            assigned = not declares(code, m.start(1))
-            if name not in sources or (assigned and name not in held):
-                sources.add(name)
-                if assigned:
+            spans = [s for s in scopes.get(source, ()) if s is None or s[0] < m.start(1) < s[1]]
+            if not spans:
+                continue
+            if not declares(code, m.start(1)):
+                if name not in held:
                     held.add(name)
+                    scopes[name] = {None}
+                    grew = True
+            elif not (scopes.get(name, set()) >= set(spans)):
+                scopes.setdefault(name, set()).update(spans)
                 grew = True
     return held
 
