@@ -1111,7 +1111,8 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
 
     /// The step a read fits best. Each step is counted per song first (cheap); among the ones
     /// that leave the fewest rows and entries unpaired, the first whose paired rows are in the
-    /// read's order wins, else the first of them.
+    /// read's order (for a read that stops early, the step's first rows) wins, else the first of
+    /// them.
     private func fitting(_ rows: [(track: MusicTrack, keys: Set<String>)], to playlist: PlaylistEdits, isComplete: Bool)
         -> Fit
     {
@@ -1228,7 +1229,10 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             let entries = fit.entries(candidate.step)
             let position = Dictionary(entries.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             let positions = fit.pairs(candidate.step).compactMap { $0.flatMap { position[$0] } }
-            return zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 }
+            guard zip(positions, positions.dropFirst()).allSatisfy({ $0 < $1 }) else { return false }
+            // A read that stops early lists the start of the playlist: a row of this step it
+            // skips before its last one means the read was made at another step.
+            return isComplete || positions.last.map { $0 == positions.count - 1 } ?? true
         }
         fit.step = (inOrder ?? steps.min { $0.misses < $1.misses })?.step ?? playlist.shownStep
         return fit
