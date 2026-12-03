@@ -924,19 +924,15 @@ final class InteractionLatencyProbe {
             await step.finish(self)
         }
         await step.done(self)
-        // Says in the report where the table made the selection a click would have made, for the
-        // click itself or for the range an arrow key starts from.
+        // Says in the report where the table made the selection a plain click would have made.
+        // Shift-clicks and the arrow keys after them are the list's own there too (#840).
         let selectedByTheTable =
             clicksReachTheList == false
-            && [
-                "list.firstClick", "list.click", "list.shiftClick", "list.shiftDown", "list.down",
-                "list.clickAfterRange",
-            ]
-            .contains(step.id)
+            && ["list.firstClick", "list.click", "list.clickAfterRange"].contains(step.id)
         let first = InteractionLatency.Measurement(
             id: step.id,
             title: step.title
-                + (selectedByTheTable ? " (the table made the selection: clicks don't reach the list here)" : ""),
+                + (selectedByTheTable ? " (the table made the selection: plain clicks don't select here)" : ""),
             milliseconds: times,
             timedOut: problems.count,
             problems: problems
@@ -1373,10 +1369,11 @@ final class InteractionLatencyProbe {
     }
 
     /// A click at `point` in `window`'s coordinates (the main window's when `nil`). `count` 2 is
-    /// the second click of a double-click.
+    /// the second click of a double-click. `handedOutAtOnce`: each event is taken off the app's
+    /// event queue and handed out before this returns, as the app's own event loop would.
     private func click(
         at point: NSPoint, in window: NSWindow? = nil, count: Int = 1, right: Bool = false,
-        modifiers: NSEvent.ModifierFlags = []
+        modifiers: NSEvent.ModifierFlags = [], handedOutAtOnce: Bool = false
     ) {
         guard let window = window ?? self.window else { return }
         inputSentAt = inputSentAt ?? CACurrentMediaTime()
@@ -1396,6 +1393,11 @@ final class InteractionLatencyProbe {
                 )
             else { return }
             NSApp.postEvent(event, atStart: false)
+            while handedOutAtOnce,
+                let next = NSApp.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true)
+            {
+                NSApp.sendEvent(next)
+            }
         }
     }
 
@@ -1820,8 +1822,6 @@ final class InteractionLatencyProbe {
         let reachable = (rows.location..<(rows.location + rows.length)).filter { row in
             // Past the header and footer rows, which aren't songs.
             guard row > 0, row < table.numberOfRows - 1 else { return false }
-            // Where clicks don't reach the list the table selects the rows itself, any it shows.
-            if clicksReachTheList == false { return true }
             let rect = table.rect(ofRow: row)
             let point = table.convert(NSPoint(x: rect.minX + rect.width * 0.4, y: rect.midY), to: nil)
             // That row's own view, not one pinned over it (the page's header) or beside it.
@@ -1869,10 +1869,12 @@ final class InteractionLatencyProbe {
         return true
     }
 
-    /// Whether a click posted to the app's event queue reaches the long list. GitHub's macOS
-    /// runners don't hand it on, as `LongListScrollCostTests` found; there the table selects the
-    /// row itself instead, as a click makes it do, and that is what's timed. Shift-click goes
-    /// through the table's own selection then, not the list's (#694).
+    /// Whether a plain click posted to the app's event queue selects its song in the long list.
+    /// On GitHub's macOS runners it doesn't, as `LongListScrollCostTests` found (#748): the click
+    /// reaches the window and the list's own handling of it (the shift-click and ⌘A from #710,
+    /// the arrow keys after them from #718), but the table never selects the row. There the table
+    /// selects the row of a plain click itself, right after the click went through, as the test
+    /// does; shift-clicks and the arrow keys stay the list's (#840).
     private var clicksReachTheList: Bool?
 
     private func findOutWhetherClicksReachTheList() async {
@@ -1918,15 +1920,12 @@ final class InteractionLatencyProbe {
     }
 
     /// Presses `key` with the list holding the keyboard; shown once `count` songs are selected.
-    /// Where clicks don't reach the list the table made the range, and the key goes on from the
-    /// table's own idea of it: shown once the selection changed.
     private func pressInTrackList(_ key: Key, _ modifiers: NSEvent.ModifierFlags = [], expecting count: Int)
         -> (() -> Bool)?
     {
         guard let browser, let table = trackList(), window?.firstResponder === table else { return nil }
         let before = browser.selectedDetailTrackIDs
         press(key, modifiers)
-        if clicksReachTheList == false { return { browser.selectedDetailTrackIDs != before } }
         return { browser.selectedDetailTrackIDs != before && browser.selectedDetailTrackIDs.count == count }
     }
 
@@ -1944,16 +1943,17 @@ final class InteractionLatencyProbe {
         row: Int?, modifiers: NSEvent.ModifierFlags = [], expecting count: Int
     ) -> (() -> Bool)? {
         guard let row, let browser, let table = trackList() else { return nil }
+        let rect = table.rect(ofRow: row)
+        // On the title, clear of the cover and the hover play button.
+        let point = table.convert(NSPoint(x: rect.minX + rect.width * 0.4, y: rect.midY), to: nil)
         if clicksReachTheList == false {
-            inputSentAt = CACurrentMediaTime()
-            let rows = modifiers.contains(.shift) ? (shiftClickRows ?? row...row) : row...row
-            table.selectRowIndexes(IndexSet(integersIn: rows), byExtendingSelection: false)
+            // The click goes through the list's own handling, handed out at once so the table
+            // can make a plain click's selection right after it, as `LongListScrollCostTests`
+            // does. A shift-click is the list's alone: it sets the range itself (#710).
+            click(at: point, modifiers: modifiers, handedOutAtOnce: true)
+            if modifiers.isEmpty { table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         } else {
-            let rect = table.rect(ofRow: row)
-            // On the title, clear of the cover and the hover play button.
-            click(
-                at: table.convert(NSPoint(x: rect.minX + rect.width * 0.4, y: rect.midY), to: nil), modifiers: modifiers
-            )
+            click(at: point, modifiers: modifiers)
         }
         return { browser.selectedDetailTrackIDs.count == count }
     }
