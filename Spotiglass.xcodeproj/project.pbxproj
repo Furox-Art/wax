@@ -335,6 +335,7 @@
 		1F1DBD633189E4B7894A7B91 /* AppBundleMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8BCE6974FBAEFF3B42B50A /* AppBundleMigrationTests.swift */; };
 		TST00000000000000000000DD /* ViewTestHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST00000000000000000100DD /* ViewTestHost.swift */; };
 		F731000000000000000000A1 /* SpotifyNetworkGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F731000000000000000000A2 /* SpotifyNetworkGuard.swift */; };
+		F953000000000000000000A1 /* TestLeftoversObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F953000000000000000000A2 /* TestLeftoversObserver.swift */; };
 		F731000000000000000000B1 /* SpotifyNetworkGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F731000000000000000000B2 /* SpotifyNetworkGuardTests.swift */; };
 		TST00000000000000000000DE /* SettingsShellViewsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST00000000000000000100DE /* SettingsShellViewsTests.swift */; };
 		TST00000000000000000000DF /* ArtworkViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TST00000000000000000100DF /* ArtworkViewTests.swift */; };
@@ -941,6 +942,7 @@
 		DF8BCE6974FBAEFF3B42B50A /* AppBundleMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBundleMigrationTests.swift; sourceTree = "<group>"; };
 		TST00000000000000000100DD /* ViewTestHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ViewTestHost.swift; path = Support/ViewTestHost.swift; sourceTree = "<group>"; };
 		F731000000000000000000A2 /* SpotifyNetworkGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpotifyNetworkGuard.swift; path = Support/SpotifyNetworkGuard.swift; sourceTree = "<group>"; };
+		F953000000000000000000A2 /* TestLeftoversObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TestLeftoversObserver.swift; path = Support/TestLeftoversObserver.swift; sourceTree = "<group>"; };
 		F731000000000000000000B2 /* SpotifyNetworkGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyNetworkGuardTests.swift; sourceTree = "<group>"; };
 		TST00000000000000000100DE /* SettingsShellViewsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsShellViewsTests.swift; sourceTree = "<group>"; };
 		TST00000000000000000100DF /* ArtworkViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkViewTests.swift; sourceTree = "<group>"; };
@@ -1430,6 +1432,7 @@
 				TST00000000000000000100DE /* SettingsShellViewsTests.swift */,
 				TST00000000000000000100DD /* ViewTestHost.swift */,
 				F731000000000000000000A2 /* SpotifyNetworkGuard.swift */,
+				F953000000000000000000A2 /* TestLeftoversObserver.swift */,
 				TST00000000000000000100DC /* AccountSettingsViewTests.swift */,
 				DF8BCE6974FBAEFF3B42B50A /* AppBundleMigrationTests.swift */,
 				TST00000000000000000100DB /* AppearanceSettingsViewTests.swift */,
@@ -2358,6 +2361,7 @@
 				TST00000000000000000000DE /* SettingsShellViewsTests.swift in Sources */,
 				TST00000000000000000000DD /* ViewTestHost.swift in Sources */,
 				F731000000000000000000A1 /* SpotifyNetworkGuard.swift in Sources */,
+				F953000000000000000000A1 /* TestLeftoversObserver.swift in Sources */,
 				F731000000000000000000B1 /* SpotifyNetworkGuardTests.swift in Sources */,
 				TST00000000000000000000DC /* AccountSettingsViewTests.swift in Sources */,
 				1F1DBD633189E4B7894A7B91 /* AppBundleMigrationTests.swift in Sources */,

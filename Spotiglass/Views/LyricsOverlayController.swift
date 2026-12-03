@@ -415,6 +415,9 @@ final class LyricsPresentationState: ObservableObject {
 @MainActor
 enum AfterThisFrame {
     private static var queue: [@MainActor () -> Void] = []
+    /// Counts ``discardPendingWorkForTesting()`` calls: a frame wait set up before the last one
+    /// finds a different number when it fires and runs nothing.
+    private static var generation = 0
 
     static func run(_ work: @escaping @MainActor () -> Void) {
         queue.append(work)
@@ -422,11 +425,23 @@ enum AfterThisFrame {
         runNextAfterThisFrame()
     }
 
+    /// Drops the work still waiting for a frame. The queue lives as long as the process, and a
+    /// unit test that opens or closes the lyrics leaves pieces in it that wait for frames that
+    /// never come; the next test's work then waited behind them, one piece per frame, and its
+    /// checks ran before it did (#953). The test bundle calls this before each test.
+    // periphery:ignore - only the test bundle calls it, and the scan doesn't build the tests.
+    static func discardPendingWorkForTesting() {
+        queue.removeAll()
+        generation += 1
+    }
+
     private static func runNextAfterThisFrame() {
+        let scheduledIn = generation
         // Not woken: woken, the pieces ran back to back, each right after the last one's commit,
         // and held the main thread as long as all of them in one frame. Each waits for the fade's
         // next frame instead.
         MainRunLoop.afterThisFrame(wakingTheRunLoop: false) {
+            guard scheduledIn == generation else { return }
             let work = queue.removeFirst()
             // Set up before the work runs, so it runs after the frame this work changes.
             if !queue.isEmpty { runNextAfterThisFrame() }
