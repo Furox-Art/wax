@@ -79,7 +79,7 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         XCTAssertEqual(
             PlaylistBrowserView.trackSelectionLikedState(
                 for: rows,
-                isSaved: { _ in true }
+                savedState: { _ in true }
             ),
             .remove
         )
@@ -90,7 +90,7 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         XCTAssertEqual(
             PlaylistBrowserView.trackSelectionLikedState(
                 for: rows,
-                isSaved: { _ in false }
+                savedState: { _ in false }
             ),
             .add
         )
@@ -101,7 +101,7 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         XCTAssertEqual(
             PlaylistBrowserView.trackSelectionLikedState(
                 for: rows,
-                isSaved: { $0 == "t1" }
+                savedState: { $0 == "t1" }
             ),
             .add
         )
@@ -111,10 +111,63 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         XCTAssertEqual(
             PlaylistBrowserView.trackSelectionLikedState(
                 for: [makeRow(id: "episode", playable: false)],
-                isSaved: { _ in true }
+                savedState: { _ in true }
             ),
             .unavailable
         )
+    }
+
+    /// A song whose answer hasn't come in yet doesn't hold the item back when another selected
+    /// song is known to be unsaved: that alone makes it Add (#784).
+    func testAKnownUnsavedSongMakesItAddWhileOthersAreUnknown() {
+        let rows = [makeRow(id: "t1", playable: true), makeRow(id: "t2", playable: true)]
+        XCTAssertEqual(
+            PlaylistBrowserView.trackSelectionLikedState(for: rows, savedState: { $0 == "t1" ? false : nil }),
+            .add)
+    }
+
+    /// One song with its answer on its way stays unavailable: Add could be the wrong item.
+    func testASingleUnknownSongStaysUnavailable() {
+        XCTAssertEqual(
+            PlaylistBrowserView.trackSelectionLikedState(
+                for: [makeRow(id: "t1", playable: true)], savedState: { _ in nil }),
+            .unavailable)
+    }
+
+    /// The failure in #784: a long playlist, ⌘A, right-click. Only the rows that came on screen
+    /// were looked up, all of them liked; the songs further down never came on screen. The
+    /// first menu greyed out "Add to Liked Songs (2,000 tracks)" until the rest was answered.
+    /// It offers a usable Add now, and the lookup the menu starts for the rest goes to the
+    /// provider as one request, which it pages through one batch after another.
+    func testASelectionReachingPastTheScreenOffersAUsableItemTheFirstTime() async {
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:], savedTrackStatusesHandler: { ids in ids.map { _ in true } })
+        let viewModel = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let playlist = (1...2_000).map { makeRow(id: "t\($0)", playable: true) }
+        let onScreen = Array(playlist.prefix(20))
+        await viewModel.loadSavedTrackStates(for: onScreen)
+
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: playlist, sourcePlaylistID: "p1"), .add)
+
+        await viewModel.loadSavedTrackStates(for: playlist)
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 2, "one lookup for the screen, one for the rest")
+        XCTAssertEqual(api.savedTrackStatusesCalls.last?.count, 1_980, "the songs already answered aren't asked again")
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: playlist, sourcePlaylistID: "p1"), .remove)
+    }
+
+    /// A single row that's on screen but not answered yet keeps the item greyed out rather
+    /// than guess, and Liked Songs itself knows every song is saved without asking.
+    func testTheMenuStateForASingleRowAndForLikedSongsItself() {
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:], savedTrackStatusesHandler: { ids in ids.map { _ in true } })
+        let viewModel = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let row = makeRow(id: "t1", playable: true)
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: [row], sourcePlaylistID: "p1"), .unavailable)
+        XCTAssertEqual(
+            viewModel.likedSongsMenuState(
+                for: [row], sourcePlaylistID: SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID),
+            .remove)
+        XCTAssertTrue(api.savedTrackStatusesCalls.isEmpty)
     }
 
     func testSavedTrackStatusesAreStoredPerCatalogRow() async {
@@ -156,6 +209,35 @@ final class TrackSelectionMenuStateTests: XCTestCase {
         await lookup.value
 
         XCTAssertEqual(viewModel.savedTrackStates, [:], "the old account's answer came back after the sign-out")
+        XCTAssertTrue(viewModel.savedTrackLookupsInFlight.isEmpty)
+    }
+
+    /// The menu offers Add while the lookup for the rows on screen is still on its way (#784).
+    /// Pressing it saves them; when that older lookup comes back with "not liked", it doesn't
+    /// overwrite the save, or every menu after it would keep offering Add for liked songs.
+    func testALookupOnItsWayDoesNotOverwriteALikeMadeMeanwhile() async {
+        let asked = AsyncSignal()
+        let answer = AsyncSignal()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in
+                asked.signal()
+                await answer.wait()
+                return ids.map { _ in false }
+            })
+        let viewModel = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let rows = [makeRow(id: "t1", playable: true), makeRow(id: "t2", playable: true)]
+        let lookup = Task { await viewModel.loadSavedTrackStates(for: rows) }
+        await asked.wait()
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: rows, sourcePlaylistID: "p1"), .add)
+
+        await viewModel.favoriteRows(rows)
+        answer.signal()
+        await lookup.value
+
+        XCTAssertEqual(api.saveTracksCalls, [["t1", "t2"]])
+        XCTAssertEqual(viewModel.savedTrackStates, ["t1": true, "t2": true], "the older lookup overwrote the like")
+        XCTAssertEqual(viewModel.likedSongsMenuState(for: rows, sourcePlaylistID: "p1"), .remove)
         XCTAssertTrue(viewModel.savedTrackLookupsInFlight.isEmpty)
     }
 

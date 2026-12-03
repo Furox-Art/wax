@@ -623,23 +623,7 @@ struct TrackOpsMenuItems: View {
     }
 
     private func likedSongsState(for likedSongsTargets: [TrackRowViewModel]) -> TrackSelectionLikedState {
-        guard !likedSongsTargets.isEmpty else { return .unavailable }
-        if sourcePlaylistID == SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID {
-            // Every catalog track displayed by Liked Songs is saved already;
-            // do not turn a locally-known fact into a `/contains` request.
-            return PlaylistBrowserView.trackSelectionLikedState(
-                for: likedSongsTargets,
-                isSaved: { _ in true }
-            )
-        }
-        let ids = browserViewModel.catalogTrackIDs(for: likedSongsTargets)
-        guard ids.count == likedSongsTargets.count,
-            ids.allSatisfy({ browserViewModel.savedTrackState(for: $0) != nil })
-        else { return .unavailable }
-        return PlaylistBrowserView.trackSelectionLikedState(
-            for: likedSongsTargets,
-            isSaved: { browserViewModel.savedTrackState(for: $0) ?? false }
-        )
+        browserViewModel.likedSongsMenuState(for: likedSongsTargets, sourcePlaylistID: sourcePlaylistID)
     }
 
     private var savedTrackLookupIDs: [String] {

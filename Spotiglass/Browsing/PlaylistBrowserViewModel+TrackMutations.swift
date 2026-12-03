@@ -111,6 +111,19 @@ extension PlaylistBrowserViewModel {
         savedTrackStates[id] ?? api.knownSavedTrackStatus(id: id)
     }
 
+    /// What a song menu's Liked Songs item does for `rows` (#784): from the answers already in,
+    /// without waiting for the ones still on their way (see
+    /// ``PlaylistBrowserView/trackSelectionLikedState(for:savedState:)``).
+    func likedSongsMenuState(for rows: [TrackRowViewModel], sourcePlaylistID: String?) -> TrackSelectionLikedState {
+        let rows = likedSongsMutationRows(for: rows)
+        if sourcePlaylistID == SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID {
+            // Every catalog track displayed by Liked Songs is saved already;
+            // do not turn a locally-known fact into a `/contains` request.
+            return PlaylistBrowserView.trackSelectionLikedState(for: rows, savedState: { _ in true })
+        }
+        return PlaylistBrowserView.trackSelectionLikedState(for: rows, savedState: { savedTrackState(for: $0) })
+    }
+
     /// A provider can know one song under several IDs (Apple Music: a playlist row's persistent
     /// ID, search's catalog ID). After a like or unlike, a cached answer the provider now answers
     /// differently is for another ID of the same song, so it goes and the row reads the
@@ -138,7 +151,16 @@ extension PlaylistBrowserViewModel {
     func forgetSavedTrackStates() {
         savedTrackStates = [:]
         savedTrackLookupsInFlight = []
+        savedTrackStateEdits = [:]
         savedTrackStatesGeneration &+= 1
+    }
+
+    /// A like or unlike writes what it did (`nil`: ask again). The menu can offer Add while a
+    /// lookup for some of the songs is still on its way (#784), so that lookup's older answer
+    /// must not overwrite it when it comes back.
+    private func setSavedTrackStateFromEdit(_ id: String, _ isSaved: Bool?) {
+        savedTrackStates[id] = isSaved
+        savedTrackStateEdits[id, default: 0] &+= 1
     }
 
     /// Looks up whether `rows`, the rows on screen now, are in Liked Songs, for their menus to
@@ -176,6 +198,7 @@ extension PlaylistBrowserViewModel {
         guard !missing.isEmpty else { return }
         savedTrackLookupsInFlight.formUnion(missing)
         let generation = savedTrackStatesGeneration
+        let editsBefore = missing.map { savedTrackStateEdits[$0, default: 0] }
         defer { if generation == savedTrackStatesGeneration { savedTrackLookupsInFlight.subtract(missing) } }
         do {
             let statuses = try await api.savedTrackStatuses(ids: missing)
@@ -183,7 +206,9 @@ extension PlaylistBrowserViewModel {
             guard !Task.isCancelled, statuses.count == missing.count, generation == savedTrackStatesGeneration else {
                 return
             }
-            for (id, status) in zip(missing, statuses) {
+            // A like or unlike since the lookup left knows better than its answer.
+            for ((id, status), edits) in zip(zip(missing, statuses), editsBefore)
+            where savedTrackStateEdits[id, default: 0] == edits {
                 savedTrackStates[id] = status
             }
         } catch is CancellationError {
@@ -450,7 +475,7 @@ extension PlaylistBrowserViewModel {
             try await api.saveTracks(ids: ids, shown: rows.compactMap(\.shownTrack))
             dropSavedTrackStatesTheProviderNowAnswers()
             for id in ids {
-                savedTrackStates[id] = true
+                setSavedTrackStateFromEdit(id, true)
             }
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
@@ -489,7 +514,7 @@ extension PlaylistBrowserViewModel {
             try await api.removeSavedTracks(ids: ids)
             dropSavedTrackStatesTheProviderNowAnswers()
             for id in ids {
-                savedTrackStates[id] = false
+                setSavedTrackStateFromEdit(id, false)
             }
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
@@ -578,11 +603,11 @@ extension PlaylistBrowserViewModel {
         let unique = ids.filter { seen.insert($0).inserted }
         dropSavedTrackStatesTheProviderNowAnswers()
         for id in unique.prefix(partial.completed) {
-            savedTrackStates[id] = isSaved
+            setSavedTrackStateFromEdit(id, isSaved)
         }
         undoOpenAlbumMarks(marks, kept: Set(unique.prefix(partial.completed)))
         for id in unique.dropFirst(partial.completed) {
-            savedTrackStates.removeValue(forKey: id)
+            setSavedTrackStateFromEdit(id, nil)
         }
         savedAlbumStates = [:]
         invalidateLikedSongsCache()

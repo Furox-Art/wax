@@ -49,6 +49,9 @@ final class PlaylistBrowserViewModel: ObservableObject {
     /// Moves on whenever the saved states are thrown away (a sign-out, an album saved or removed),
     /// so a lookup that was on its way then doesn't write its answer into the emptied cache.
     var savedTrackStatesGeneration = 0
+    /// How many times a like or unlike wrote each song's saved state. A lookup that was on its
+    /// way before one of them answers for what was, so it leaves that song alone (#784).
+    var savedTrackStateEdits: [String: Int] = [:]
     /// Library state keyed by album ID, for providers that can save albums.
     @Published internal(set) var savedAlbumStates: [String: Bool] = [:]
     /// The playlist whose header should start editing its name when it shows
