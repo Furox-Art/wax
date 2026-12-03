@@ -35,15 +35,8 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         player: MusicKitQueueStarter(player: player, watch: queueWatch))
     /// Checks that the player took every song the last start asked for (#736).
     private var fillInTask: Task<Void, Never>?
-    /// The titles of the songs I put right after the current one since the last start began
-    /// (until the next start or stop): the ones carried into a shuffled queue and the ones added
-    /// with Add to Queue since. The fill-in puts the songs MusicKit left out behind them, and an
-    /// add a start's reset dropped from the book is counted again from them, so mine still play
-    /// next (#743). Only those still sitting next are counted, so older ones do no harm.
-    private var ownSinceStart: [String] = []
-    /// Bumped by every stop, so an add that finishes after one doesn't count itself back into
-    /// the queue of a session that ended.
-    private var stops = 0
+    /// The songs I put right after the current one since the last start began (#743).
+    private var ownAdds = AppleMusicOwnAdds()
     /// Holds each add to the queue until MusicKit has taken in the one before it (#613, #625).
     private lazy var adds = AppleMusicQueueAdds(changes: queueWatch.changes)
 
@@ -190,7 +183,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
             return RestorePoint(book: book, uris: ownURIs)
         }
         let started: AppleMusicQueueStarts<RestorePoint>.Started
-        ownSinceStart = []
+        ownAdds.startBegan()
         let requestedAt = PlaybackTrace.shared.recentRequestAt
         let sentAt = ContinuousClock.now
         let before = soundWatch.readNow()
@@ -240,7 +233,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         if shuffleWanted, !carried.isEmpty {
             // Each goes right after the current song, so inserting the last first keeps the
             // order they were added in.
-            ownSinceStart += carried.map(\.entry.title)
+            ownAdds.carried(carried.map(\.entry.title))
             for item in carried.reversed() {
                 guard starts.holdsQueue(started) else { return }
                 PlaybackTrace.shared.command(
@@ -266,12 +259,12 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
     /// Counts the songs I put right after the current one since the start began, and that the
     /// book lost, as added again (#743).
     private func noteOwnAhead() {
-        guard !ownSinceStart.isEmpty else { return }
+        guard !ownAdds.titles.isEmpty else { return }
         let entries = Array(player.queue.entries)
         guard let current = player.queue.currentEntry,
             let currentIndex = entries.firstIndex(where: { $0.id == current.id })
         else { return }
-        book.noteOwnAhead(titles: entries.map(\.title), currentIndex: currentIndex, own: ownSinceStart) { index in
+        book.noteOwnAhead(titles: entries.map(\.title), currentIndex: currentIndex, own: ownAdds.titles) { index in
             let entry = entries[index]
             return Self.keys(entry).lazy.compactMap({ self.uriByEntryKey[$0] }).first.map {
                 AppleMusicQueueBook.Row(uri: $0, title: entry.title)
@@ -284,7 +277,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
     private func fillInLater(_ started: AppleMusicQueueStarts<RestorePoint>.Started) {
         fillInTask?.cancel()
         fillInTask = Task { [weak self] in
-            let fill = await self?.starts.fillIn(started) { [weak self] in self?.ownSinceStart ?? [] }
+            let fill = await self?.starts.fillIn(started) { [weak self] in self?.ownAdds.titles ?? [] }
             // Cancelled: a newer start or an Add to Queue took over, and owns `fillInTask`.
             guard let self, !Task.isCancelled else { return }
             fillInTask = nil
@@ -318,8 +311,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         soundWatch.cancel()
         fillInTask?.cancel()
         fillInTask = nil
-        ownSinceStart = []
-        stops += 1
+        ownAdds.stopped()
         starts.stop()
         book = AppleMusicQueueBook()
         uriByEntryKey = [:]
@@ -450,7 +442,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
 
     /// Puts one resolved song into the queue and notes where it went.
     private func insert(_ entry: MusicPlayer.Queue.Entry, uri: String, atEnd: Bool) async throws {
-        let stopsBefore = stops
+        let ownAddsTicket = ownAdds.ticket
         let rememberedKeys = remember(uri, for: entry)
         let rememberedIn = uriMapGeneration
         // After a shuffle the ids give the positions back; the add is then placed and
@@ -488,8 +480,7 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         }
         let recorded = book.finishAdd(plan)
         // A stop meanwhile ended the queue this add was made for.
-        guard !atEnd, stops == stopsBefore else { return }
-        ownSinceStart.append(entry.title)
+        guard !atEnd, ownAdds.added(entry.title, ticket: ownAddsTicket) else { return }
         // Planned against a book a start replaced meanwhile: the song may still sit next (#743).
         if !recorded { noteOwnAhead() }
     }

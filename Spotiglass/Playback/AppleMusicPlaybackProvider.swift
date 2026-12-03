@@ -467,6 +467,44 @@ extension AppleMusicPlaybackProvider: MusicQueueEditing {
     }
 }
 
+/// The titles of the songs I put right after the current one since the last start began (until
+/// the next start or stop): the ones carried into a shuffled queue and the ones added with Add
+/// to Queue since. Filling a started queue in puts the songs MusicKit left out behind them, and
+/// an add a start's reset dropped from the book is counted again from them, so mine still play
+/// next (#743). Only those still sitting next get counted, so older ones do no harm.
+struct AppleMusicOwnAdds {
+    private(set) var titles: [String] = []
+    /// Moves on with every stop, so an add that finishes after one stays out of the next session.
+    private var session = 0
+
+    /// Taken when an Add to Queue starts waiting for MusicKit.
+    var ticket: Int { session }
+
+    /// A play started a new queue.
+    mutating func startBegan() {
+        titles = []
+    }
+
+    /// The session ended: adds still waiting for MusicKit belong to it.
+    mutating func stopped() {
+        titles = []
+        session &+= 1
+    }
+
+    /// Songs carried into a shuffled queue, right after the current one.
+    mutating func carried(_ titles: [String]) {
+        self.titles += titles
+    }
+
+    /// An Add to Queue taken with `ticket` finished. Noted, and `true`, unless a stop ended the
+    /// session it was made in meanwhile.
+    mutating func added(_ title: String, ticket: Int) -> Bool {
+        guard ticket == session else { return false }
+        titles.append(title)
+        return true
+    }
+}
+
 /// What the Apple Music player keeps about the queue it built: which row sits at each queue
 /// position, and where the songs added with "Add to queue" are.
 ///

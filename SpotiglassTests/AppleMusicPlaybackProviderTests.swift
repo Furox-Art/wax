@@ -485,6 +485,43 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(book.rows.map(\.title), ["p", "c1", "c2", "added", "1"])
     }
 
+    /// #743, as the player runs an Add to Queue that MusicKit takes long over: the session
+    /// ends (sign-out, switching services) while it waits, and MusicKit keeps its old queue
+    /// after a stop, so the song still sits next there. The add finishes into the new session's
+    /// empty book: it isn't noted, nothing is counted as added, and the next play carries none
+    /// of the ended session's songs.
+    func testAnAddFinishingAfterAStopStaysOutOfTheAddedRun() {
+        var own = AppleMusicOwnAdds()
+        var book = Book()
+        book.replace(with: ["p", "1", "2"].map { Self.row($0) })
+        own.startBegan()
+        let ticket = own.ticket
+        let plan = book.planAdd(Self.row("late"), currentIndex: 0, entryCount: 3)
+
+        own.stopped()
+        book = Book()
+        let recorded = book.finishAdd(plan)
+        let counts = own.added("late", ticket: ticket)
+        if counts, !recorded {
+            book.noteOwnAhead(titles: ["p", "late", "1", "2"], currentIndex: 0, own: own.titles) { _ in nil }
+        }
+
+        XCTAssertFalse(counts)
+        XCTAssertEqual(own.titles, [])
+        XCTAssertNil(book.added)
+        XCTAssertNil(book.addedAhead(of: 0), "the next play carries nothing")
+    }
+
+    /// A start in between doesn't end the session: an add that finishes after it is still mine.
+    func testAnAddFinishingAfterANewStartStillCounts() {
+        var own = AppleMusicOwnAdds()
+        own.startBegan()
+        let ticket = own.ticket
+        own.startBegan()
+        XCTAssertTrue(own.added("added", ticket: ticket))
+        XCTAssertEqual(own.titles, ["added"])
+    }
+
     /// A song I added that no longer sits right after the current one (it went into the queue
     /// the start replaced) isn't counted: an album song with another title is next.
     func testASongAddedDuringAStartThatIsGoneIsNotCounted() {
