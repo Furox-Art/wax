@@ -543,6 +543,68 @@ class RulesFailOnNewCode(Fixture):
         self.assertIn('Spotiglass/Browse/Store.swift:2: [string-error]', out)
         self.assertEqual(out.count('[string-error]'), 1, out)
 
+    def test_typed_locals_and_weak_self_writes_are_tracked(self):
+        self.write('Spotiglass/Pinning/PinnedItemsStore.swift', '''\
+            final class PinnedItemsStore: ObservableObject {
+                @Published private(set) var fileNotice: LocalizedText?
+                @Published private(set) var keptCopyNotice: LocalizedText?
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        SpotiglassLog.error(.pins, "could not read")
+                        let message: LocalizedText = "Couldn't read the pins"
+                        fileNotice = message
+                    }
+                    Task { [weak self] in
+                        do {
+                            try await copy()
+                        } catch {
+                            SpotiglassLog.error(.pins, "could not copy")
+                            self?.keptCopyNotice = "Kept a copy"
+                        }
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:2: [string-error]', out)
+        self.assertIn('Spotiglass/Pinning/PinnedItemsStore.swift:3: [string-error]', out)
+        self.assertEqual(out.count('[string-error]'), 2, out)
+
+    def test_nested_blocks_and_report_wrappers_are_not_failures(self):
+        # Text in an `if` past a function-level warning isn't that warning's failure; a
+        # nested cancellation stays exempt inside an outer catch; a type's own wrapper
+        # around ErrorReporting.report returns the DisplayError the rule asks for.
+        self.write('Spotiglass/Settings/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String = ""
+                @Published var notice: String?
+                @Published var lastError: DisplayError?
+                var bannerTitle: String? { lastError?.title }
+                func refresh(_ items: [Item]) {
+                    SpotiglassLog.warning(.settings, "refreshing after a stale read")
+                    if !items.isEmpty {
+                        title = "Updated"
+                    }
+                }
+                func save() async {
+                    do {
+                        try await write()
+                    } catch {
+                        do {
+                            try await retry()
+                        } catch is CancellationError {
+                            notice = "Cancelled"
+                        }
+                        lastError = reportFileError(error, while: "saving")
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
     def test_locals_counters_and_cancellation_are_not_failures(self):
         # A catch-local `title` only logged is not the model's `title`; a retry counter
         # isn't text; an init copying its parameter isn't a copy of that local; a

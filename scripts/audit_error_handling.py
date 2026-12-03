@@ -357,15 +357,16 @@ TEXT_PROPERTY = re.compile(
     re.M)
 # `class func`/`class var` are members, not a type: their bodies are function scope.
 TYPE_HEADER = re.compile(r'\b(?:class|struct|enum|extension|actor)\s+(?!(?:func|var|let|subscript)\b)\w[^{}]*$')
-# `x = value`, `self.x = value`, `x += ...`, `x[k] = ...`, `x.append(...)`: a write to x.
+# `x = value`, `self.x = value`, `let x: String = value`, `x += ...`, `x[k] = ...`,
+# `x.append(...)`: a write to x. A type (capitalised) keeps `default: x = ...` apart.
 # A write of a plain literal (nil, false, [], 0) clears or flags, it carries nothing.
 WRITE = re.compile(
-    r'(?<![\w.])(?:self\.)?(\w+)\s*'
+    r'(?<![\w.])(?:self\??\.)?(\w+)\s*(?::\s*[A-Z][\w.?<>\[\]]*\s*(?==))?'
     r'(?:\[[^\]\n]*\]\s*=(?!=)|\+=|=(?!=)|\.\s*(?:append|insert|formUnion|merge)\s*\()'
     r'([^\n]*)')
 EMPTY_VALUE = re.compile(r'\s*(?:nil|true|false|\[\s*:?\s*\]|\d+|"\s*")\s*$')
 FAILURE_LOG = re.compile(r'\b' + LOGGERS + r'\.(?:error|warning|fault|critical)\s*\(')
-COPY = re.compile(r'(?<![\w.])(?:self\.)?(\w+)\s*=(?!=)\s*(?:self\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
+COPY = re.compile(r'(?<![\w.])(?:self\??\.)?(\w+)\s*(?::\s*[A-Z][\w.?<>\[\]]*\s*)?=(?!=)\s*(?:self\??\.)?(\w+)\s*(?:$|\?\?|\n)', re.M)
 MEMBER = re.compile(r'(?<![\w.])(?:var|let)\s+(\w+)\b')
 KEYWORDS = frozenset('let var if guard return self nil true false try await case'.split())
 DECLARES = re.compile(r'\b(?:let|var)\s+$')
@@ -392,8 +393,9 @@ def member_level(code, offset):
 # A value made in the failure path: text written there, or the error itself. Copying
 # other state there (`cachedQuery = query`) doesn't make that state a failure.
 FAILURE_VALUE = re.compile(r'"|\b(?:LocalizedText|String)\s*\(|\bSpotiglassL10n\.|\berror\b|\blocalizedDescription\b')
-# The DisplayError the rule asks for: holding it is the fix, not a failure held as text.
-REPORT_CALL = re.compile(r'\s*(?:try\s+)?ErrorReporting\.report\s*\(')
+# The DisplayError the rule asks for, from `ErrorReporting.report` or a type's own
+# wrapper around it (`report(...)`, `reportFileError(...)`): holding it is the fix.
+REPORT_CALL = re.compile(r'\s*(?:try\s+)?(?:\w+\.)*report\w*\s*\(')
 
 
 def is_report_call(value):
@@ -433,6 +435,20 @@ def written_values(text, values):
             yield m.group(1), declares(text, m.start(1)), m.start(1)
 
 
+def own_statements(body):
+    """`body` with every block nested in it blanked: a log speaks for the statements
+    next to it, not for an `if`, loop or closure further in."""
+    out, depth = list(body), 0
+    for k, ch in enumerate(body):
+        if ch == '{':
+            depth += 1
+        if depth and ch != '\n':
+            out[k] = ' '
+        if ch == '}' and depth:
+            depth -= 1
+    return ''.join(out)
+
+
 def failure_values(code, values):
     """Names that end up holding a failure: written in a catch, or in the same block
     as an error log, and whatever is then copied from them (`rows = unusable`).
@@ -446,8 +462,9 @@ def failure_values(code, values):
         if CANCELLATION.fullmatch(pattern):
             cancelled.append((brace, end))
             continue
+        # A nested catch is its own failure path (or a cancellation), scanned on its own.
         written += [(n, d, (brace, end)) for n, d, _ in
-                    written_values(code[brace + 1:end], values[brace + 1:end])]
+                    written_values(without_nested_catches(code[brace + 1:end]), values[brace + 1:end])]
     for m in FAILURE_LOG.finditer(code):
         open_idx = code.rfind('{', 0, m.start())
         while open_idx != -1 and matching(code, open_idx, '{', '}') < m.start():
@@ -455,14 +472,8 @@ def failure_values(code, values):
         if open_idx == -1 or any(b <= m.start() <= e for b, e in cancelled):
             continue
         close = matching(code, open_idx, '{', '}')
-        block = list(code[open_idx + 1:close])
-        # Only this block's own statements, not those of blocks nested in it.
-        for _, _, b, e in catch_blocks(''.join(block)):
-            for k in range(b, e + 1):
-                if block[k] != '\n':
-                    block[k] = ' '
         written += [(n, d, (open_idx, close)) for n, d, _ in
-                    written_values(''.join(block), values[open_idx + 1:close])]
+                    written_values(own_statements(code[open_idx + 1:close]), values[open_idx + 1:close])]
     held = {name for name, declared, _ in written if not declared}
     # Where each name holds a failure: anywhere (None) once assigned, else inside the
     # block that declared it.
