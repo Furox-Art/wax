@@ -234,6 +234,10 @@ final class SpotifyPlaybackAPITests: XCTestCase {
 
         XCTAssertEqual(oneOccurrence.queue.count, 1)
         XCTAssertEqual(twoOccurrences.queue.count, 2)
+        guard case .server(playing: .track(let playing)?) = oneOccurrence.origin else {
+            return XCTFail("the answer says what it thinks plays (#777): \(oneOccurrence.origin)")
+        }
+        XCTAssertEqual(playing.uri, "spotify:track:cur")
         XCTAssertEqual(
             twoOccurrences.queue.compactMap { item in
                 if case .track(let track) = item { return track.uri }
@@ -263,6 +267,7 @@ final class SpotifyPlaybackAPITests: XCTestCase {
         let response = try await api.fetchQueue()
 
         XCTAssertEqual(response.queue.count, 1)
+        XCTAssertEqual(response.origin, .server(playing: nil))
         if case .episode(let e) = response.queue[0] {
             XCTAssertEqual(e.id, "ep1")
             XCTAssertEqual(e.showName, "Show")
