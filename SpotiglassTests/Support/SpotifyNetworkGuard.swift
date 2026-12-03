@@ -57,6 +57,10 @@ final class SpotifyNetworkGuardURLProtocol: URLProtocol {
 
 /// Fails the running test for each request the guard stopped. A request sent while no test runs
 /// (it was still in flight when its test ended) fails the next test, naming that it came late.
+/// One after the run's last test has no next test, and nothing can fail the run by then:
+/// xcodebuild's result counts only test cases. An exit after the last test is taken as a
+/// crash and the run is relaunched; an issue recorded on the still-running suite marks that
+/// suite failed but the result stays "Passed". So that one is only logged.
 final class SpotifyNetworkGuardObserver: NSObject, XCTestObservation {
     static let shared = SpotifyNetworkGuardObserver()
 
@@ -91,6 +95,17 @@ final class SpotifyNetworkGuardObserver: NSObject, XCTestObservation {
         }
         for request in pending {
             testCase.record(Self.issue(for: request, late: true))
+        }
+    }
+
+    func testBundleDidFinish(_ testBundle: Bundle) {
+        let pending = lock.withLock { () -> [String] in
+            defer { late.removeAll() }
+            return late
+        }
+        for request in pending {
+            FileHandle.standardError.write(
+                Data("warning: \(Self.issue(for: request, late: true).compactDescription)\n".utf8))
         }
     }
 
