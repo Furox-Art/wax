@@ -316,6 +316,10 @@ final class AuthViewModel: ObservableObject {
             }
             step = "checking the granted scopes"
             signInRestorePoint = nil
+            // A refresh of the old grant still on its way must not save its token over the new one
+            // or put its session back on screen (#860).
+            inFlightRefreshTask?.cancel()
+            inFlightRefreshTask = nil
             isCommittingSignIn = true
             defer { isCommittingSignIn = false }
             if switchesAccount {
@@ -431,9 +435,10 @@ final class AuthViewModel: ObservableObject {
         generation: Int
     ) async throws {
         try ensureAuthTransitionIsCurrent(generation)
-        // A paused sign-in keeps its library on screen while it tries again.
+        // A paused sign-in keeps its library on screen while it tries again, and a reconnect keeps
+        // its browser step and Cancel (#860).
         if case .paused = state {
-        } else {
+        } else if !isRefreshingDuringReconnect {
             state = .refreshing(previousSession)
         }
         let configuration = try SpotifyAuthConfiguration(
@@ -462,13 +467,35 @@ final class AuthViewModel: ObservableObject {
         pausedRetryTask?.cancel()
         pausedRetryTask = nil
         temporaryFailureStreak = 0
+        reconnectRefreshPause = nil
         SpotiglassLog.info(
             .auth,
             "Token refreshed (valid for \(Int(session.expiresAt.timeIntervalSince(now()))) s"
                 + (grant.refreshToken == nil ? ")" : ", new refresh token saved)")
+                + (isRefreshingDuringReconnect ? " while the reconnect waits for the browser" : "")
         )
-        state = .signedIn(session)
+        if isRefreshingDuringReconnect {
+            // The reconnect goes on; a Cancel or a failed browser step now falls back to the
+            // refreshed sign-in instead of the token that ran out (#860).
+            state = .reconnecting(session)
+            signInRestorePoint = (.signedIn(session), session)
+        } else {
+            state = .signedIn(session)
+        }
     }
+
+    /// Whether a reconnect's browser step is running while the sign-in from before still serves the
+    /// library and the player (#629). Its token is refreshed as usual then, but the refresh must
+    /// neither end the reconnect nor delete the sign-in it falls back to (#860). Once the new grant
+    /// is being saved, there is nothing left to fall back to.
+    private var isRefreshingDuringReconnect: Bool {
+        guard case .reconnecting = state, signInRestorePoint != nil, !isCommittingSignIn else { return false }
+        return true
+    }
+
+    /// Why the old grant can't be refreshed right now during a reconnect, while its cooldown runs.
+    /// The reconnect isn't paused for it: only requests are answered with it.
+    private var reconnectRefreshPause: SpotifySignInPause?
 
     private func refreshAccessTokenSingleFlight(
         refreshToken: String,
@@ -476,11 +503,13 @@ final class AuthViewModel: ObservableObject {
         generation: Int
     ) async throws -> String {
         try ensureAuthTransitionIsCurrent(generation)
-        if let cooldownUntil = refreshCooldownUntil,
-            cooldownUntil > now(),
-            case .paused(let pause) = state
-        {
-            throw SpotifySignInPausedError(pause: pause)
+        if let cooldownUntil = refreshCooldownUntil, cooldownUntil > now() {
+            if case .paused(let pause) = state {
+                throw SpotifySignInPausedError(pause: pause)
+            }
+            if isRefreshingDuringReconnect, let pause = reconnectRefreshPause {
+                throw SpotifySignInPausedError(pause: pause)
+            }
         }
 
         if let inFlightRefreshTask {
@@ -505,6 +534,9 @@ final class AuthViewModel: ObservableObject {
                 guard generation == self.authTransitionGeneration else {
                     throw AuthTransitionInvalidatedError()
                 }
+                // A reconnect saving its new grant cancels this refresh of the old one; the network
+                // layer may report that as a failed connection, which would pause the new sign-in.
+                if Task.isCancelled { throw CancellationError() }
                 // Logged here, once per refresh that ran: every waiter on this task gets the
                 // same error, and `handleRefreshFailure` acts on it the way this line says.
                 if !(error is CancellationError || error is AuthTransitionInvalidatedError
@@ -515,7 +547,9 @@ final class AuthViewModel: ObservableObject {
                     SpotiglassLog.error(
                         .auth,
                         "Token refresh failed (\(AuthFailureDescription.describe(error))); "
-                            + Self.refreshFailureOutcome(error, alreadyPaused: alreadyPaused)
+                            + Self.refreshFailureOutcome(
+                                error, alreadyPaused: alreadyPaused,
+                                duringReconnect: self.isRefreshingDuringReconnect)
                     )
                 }
                 throw error
@@ -541,6 +575,7 @@ final class AuthViewModel: ObservableObject {
         pausedRetryTask?.cancel()
         pausedRetryTask = nil
         refreshCooldownUntil = nil
+        reconnectRefreshPause = nil
         temporaryFailureStreak = 0
         signInRestorePoint = nil
         return authTransitionGeneration
@@ -567,6 +602,9 @@ final class AuthViewModel: ObservableObject {
         // sign-in to "failed", and the next request then ignored Spotify's Retry-After.
         if error is CancellationError || error is AuthTransitionInvalidatedError {
             return error
+        }
+        if isRefreshingDuringReconnect {
+            return settleRefreshFailureDuringReconnect(error: error, previousSession: previousSession)
         }
         switch Self.refreshFailureKind(error) {
         case .deadGrant:
@@ -608,6 +646,32 @@ final class AuthViewModel: ObservableObject {
         case .other:
             state = .failed(Self.report(error, level: .loggedWhereCaught, while: "showing a refresh that failed"))
             return SpotifyAPIError.unauthorized
+        }
+    }
+
+    /// A refresh of the old grant failed while a reconnect's browser step runs: the request that
+    /// asked gets the same answer as outside a reconnect, but the reconnect goes on, and a grant
+    /// Spotify calls dead stays saved until the reconnect ends. If the reconnect then fails or is
+    /// cancelled, the next refresh of that grant settles it the usual way (#860).
+    private func settleRefreshFailureDuringReconnect(error: Error, previousSession: AuthenticatedSession?) -> Error {
+        switch Self.refreshFailureKind(error) {
+        case .deadGrant, .other:
+            return SpotifyAPIError.unauthorized
+        case .temporary(let reason, let retryAfter):
+            if let refreshCooldownUntil, refreshCooldownUntil > now(), let reconnectRefreshPause {
+                return SpotifySignInPausedError(pause: reconnectRefreshPause)
+            }
+            let cooldown = max(retryAfter ?? 0, Self.temporaryFailureCooldown(afterFailures: temporaryFailureStreak))
+            temporaryFailureStreak += 1
+            let cooldownUntil = now().addingTimeInterval(cooldown)
+            refreshCooldownUntil = cooldownUntil
+            let pause = SpotifySignInPause(
+                session: previousSession ?? state.pausedOrLiveSession,
+                reason: reason,
+                retryAt: reason == .busy ? cooldownUntil : nil
+            )
+            reconnectRefreshPause = pause
+            return SpotifySignInPausedError(pause: pause)
         }
     }
 
@@ -701,7 +765,16 @@ final class AuthViewModel: ObservableObject {
 
     /// What ``handleRefreshFailure(error:previousSession:)`` does about a failure, for the log.
     /// `alreadyPaused`: a paused sign-in retrying, which a temporary failure keeps paused.
-    nonisolated static func refreshFailureOutcome(_ error: Error, alreadyPaused: Bool = false) -> String {
+    nonisolated static func refreshFailureOutcome(
+        _ error: Error, alreadyPaused: Bool = false, duringReconnect: Bool = false
+    ) -> String {
+        if duringReconnect {
+            return switch refreshFailureKind(error) {
+            case .deadGrant: "Spotify rejected the saved sign-in: kept it while the reconnect waits for the browser"
+            case .temporary: "kept the sign-in; the reconnect goes on"
+            case .other: "kept the saved sign-in; the reconnect goes on"
+            }
+        }
         switch refreshFailureKind(error) {
         case .deadGrant: return "Spotify rejected the saved sign-in: signed out, deleting it and the cached library"
         case .temporary:
@@ -816,10 +889,10 @@ extension AuthViewModel: PlaybackAccessTokenProviding {
     }
 
     func refreshedPlaybackAccessToken() async throws -> String {
-        // While a browser sign-in runs, the old grant isn't refreshed: that would put the library
-        // back on screen in the middle of the sign-in, and a dead-grant answer would delete the
-        // token the reconnect falls back to (#593).
-        guard signInTask == nil else { throw SpotifyAPIError.unauthorized }
+        // A first sign-in has no old grant on screen to refresh. A reconnect keeps the library and
+        // the song going on the sign-in from before (#629), so its token is refreshed when it runs
+        // out; the refresh keeps the reconnect and its fallback as they are (#593, #860).
+        guard signInTask == nil || isRefreshingDuringReconnect else { throw SpotifyAPIError.unauthorized }
         guard
             let refreshToken = try loadSavedRefreshToken(
                 for: "The player's token refresh",
