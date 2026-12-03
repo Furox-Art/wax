@@ -405,6 +405,9 @@ extension QueueViewModel {
 
     /// Maps an underlying error to a user-visible banner, or returns nil for
     /// silent classes of error (cancellation from a superseded refresh).
+    /// A cancellation is recognised by its type or code only, never by the words of a message:
+    /// both services hand a cancelled request back as `CancellationError` or `URLError.cancelled`,
+    /// and a message is already in the app's language (#785).
     /// `service` is the player whose queue failed; it names the service when the error itself
     /// doesn't (a dropped connection).
     static func displayError(for error: Error, service: MusicService = MusicServiceSelection.current) -> ErrorMessage? {
@@ -424,9 +427,6 @@ extension QueueViewModel {
                 canRetry: true,
                 diagnosticDetails: String(describing: error)
             )
-        }
-        if case .network(let message) = playbackError.reason, message.contains("cancelled") {
-            return nil
         }
         switch playbackError.service {
         case .spotify:
