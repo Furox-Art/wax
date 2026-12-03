@@ -4910,32 +4910,72 @@ final class AppleMusicCatalogFirstPageTests: XCTestCase {
         XCTAssertNil(page.libraryMore)
     }
 
-    /// An artist with 25 saved albums of one saved song each, opened with the first 20 read.
-    private func twentyFiveSavedAlbums() async throws
-        -> (MockAppleMusicSource, AppleMusicBrowsingProvider, MusicArtistLibraryContinuation)
-    {
+    /// An artist with 25 saved albums of one saved song each (or `songs(album)`), opened with the
+    /// first 20 read; the albums in `failingAtOpen` can't be read while the page opens.
+    private func twentyFiveSavedAlbums(
+        songs: (Int) -> Int = { _ in 1 }, failingAtOpen: [Int] = []
+    ) async throws -> (MockAppleMusicSource, AppleMusicBrowsingProvider, MusicArtistLibraryContinuation) {
         let source = try tainy(savedUnderCatalogIDs: true)
         var saved: [Album] = []
         for albumIndex in 0..<25 {
-            let id = "-77\(String(format: "%017d", albumIndex))"
+            let id = Self.savedAlbumID(albumIndex)
             let album = try AppleMusicFixtures.album(id: id, title: "Saved album \(albumIndex)", trackCount: 1)
             saved.append(album)
             source.albumsByID[id] = album
             source.libraryAlbumsByID[id] = album
-            source.extraTracksByAlbumID[id] = [
+            source.extraTracksByAlbumID[id] = try (0..<songs(albumIndex)).map { songIndex in
                 Track.song(
                     try AppleMusicFixtures.song(
-                        id: "-88\(String(format: "%015d", albumIndex))",
-                        title: "Song \(albumIndex)",
+                        id: "-88\(String(format: "%015d", albumIndex * 100 + songIndex))",
+                        title: songIndex == 0 ? "Song \(albumIndex)" : "Song \(albumIndex).\(songIndex)",
                         artist: "Tainy",
                         album: "Saved album \(albumIndex)"
                     ))
-            ]
+            }
         }
         source.extraAlbumsByArtistID[Self.savedArtistID] = saved
+        for albumIndex in failingAtOpen { source.albumErrorsByID[Self.savedAlbumID(albumIndex)] = URLError(.timedOut) }
         let provider = provider(source)
         let opened = try await provider.artistPageExtras(id: Self.catalogArtistID)
+        for albumIndex in failingAtOpen { source.albumErrorsByID[Self.savedAlbumID(albumIndex)] = nil }
         return (source, provider, try XCTUnwrap(try XCTUnwrap(opened).libraryMore))
+    }
+
+    private static func savedAlbumID(_ albumIndex: Int) -> String { "-77\(String(format: "%017d", albumIndex))" }
+
+    /// A saved album that can't be read while the page opens (#889): the next "Show more" reads
+    /// it again, before the next part.
+    func testShowMoreAsksAgainForAnAlbumThatFailedWhileThePageOpened() async throws {
+        let (_, provider, more) = try await twentyFiveSavedAlbums(failingAtOpen: [3])
+        XCTAssertEqual(more.unreadAlbums, [Self.savedAlbumID(3): 1])
+
+        let page = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more)
+        XCTAssertEqual(
+            page.libraryTracks.map(\.name), ["Song 3", "Song 20", "Song 21", "Song 22", "Song 23", "Song 24"])
+        XCTAssertNil(page.libraryMore)
+    }
+
+    /// Songs already read go first (#690), and the album that failed is read on the press after
+    /// them: the button stays until it was (#889).
+    func testAnAlbumThatFailedIsReadOnceTheSongsAlreadyReadAreShown() async throws {
+        let (source, provider, opened) = try await twentyFiveSavedAlbums(songs: { $0 < 20 ? 1 : 30 })
+        let flaky = Self.savedAlbumID(22)
+        source.albumErrorsByID[flaky] = URLError(.timedOut)
+        var extras = try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: opened)
+        XCTAssertEqual(extras.libraryTracks.count, MusicArtistLibraryContinuation.pageTracks)
+        source.albumErrorsByID[flaky] = nil
+
+        var presses = 1
+        while let more = extras.libraryMore {
+            presses += 1
+            XCTAssertLessThan(presses, 10, "Show more never ends")
+            extras = extras.appendingLibrary(
+                try await provider.moreArtistLibrary(id: Self.catalogArtistID, after: more))
+        }
+        // 120 songs of the four albums read in three presses, then the 30 of the one that failed.
+        XCTAssertEqual(presses, 4)
+        XCTAssertEqual(extras.libraryTracks.count, 150)
+        XCTAssertEqual(extras.libraryTracks.suffix(30).first?.name, "Song 22")
     }
 
     /// One album of the last "Show more" part that fails for a moment while the others are read
