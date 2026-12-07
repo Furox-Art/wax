@@ -187,16 +187,25 @@ final class LyricsPopOutSizeStore: ObservableObject {
     static let shared = LyricsPopOutSizeStore(defaults: AppMetadata.isRunningUnitTests ? nil : .standard)
 
     private let defaults: UserDefaults?
-    @Published var size: LyricsPopOutSize {
-        didSet {
-            guard size != oldValue else { return }
-            defaults?.set(size.rawValue, forKey: LyricsPopOutSize.storageKey)
+    @Published private var stored: LyricsPopOutSize
+    /// Sends a new size before anyone else hears of it, SwiftUI included, so the window can make
+    /// room first (#983). Work done in `@Published`'s own notice ran before the value was stored:
+    /// a layout forced there drew the old size, and the views never heard of the new one.
+    let willChange = PassthroughSubject<LyricsPopOutSize, Never>()
+
+    var size: LyricsPopOutSize {
+        get { stored }
+        set {
+            guard newValue != stored else { return }
+            willChange.send(newValue)
+            stored = newValue
+            defaults?.set(newValue.rawValue, forKey: LyricsPopOutSize.storageKey)
         }
     }
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
-        size =
+        stored =
             defaults?.string(forKey: LyricsPopOutSize.storageKey).flatMap(LyricsPopOutSize.init(rawValue:)) ?? .lyrics
     }
 }
@@ -286,12 +295,11 @@ struct LyricsPopOutWindowConfigurator: NSViewRepresentable {
             self.reduceMotion = reduceMotion
             self.onSwipe = onSwipe
             super.init(frame: .zero)
-            // Told before the view hears of it (`@Published` sends as the value is about to
-            // change): a bigger glass gets its room, and the content its place in that room, before
-            // the glass starts to grow. Grown in the same update, the old glass first sat as far
-            // from the window's bottom as before (AppKit keeps layers there) and slid up from there.
-            sizeChanges = LyricsPopOutSizeStore.shared.$size
-                .dropFirst()
+            // Told before the view hears of it: a bigger glass gets its room, and the content its
+            // place in that room, before the glass starts to grow. Grown in the same update, the old
+            // glass first sat as far from the window's bottom as before (AppKit keeps layers there)
+            // and slid up from there.
+            sizeChanges = LyricsPopOutSizeStore.shared.willChange
                 .sink { [weak self] next in
                     MainActor.assumeIsolated { self?.makeRoom(for: next) }
                 }

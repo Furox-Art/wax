@@ -594,6 +594,48 @@ final class LyricsPopOutTests: XCTestCase {
         XCTAssertTrue(LyricsPopOutSwipeArea.resizes(size: .medium, at: NSPoint(x: 100, y: 70), in: bounds))
     }
 
+    /// The window makes room for a bigger glass before the views hear of the new size, and the
+    /// layout it forces then must not leave them on the old size. Done in `@Published`'s own notice,
+    /// before the value was stored, that layout drew the old size and the views never heard of the
+    /// new one: With Lyrics picked from the menu through accessibility grew the window and left the
+    /// glass small, with Medium still ticked.
+    func testALayoutForcedWhileTheWindowMakesRoomStillShowsTheNewSize() throws {
+        let (_, keymap) = makeManager()
+        defer { ViewTestHost.tearDownAll() }
+        let (playback, _, _, lyrics) = playingWithLyrics()
+        let window = try hostPopOut(
+            LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
+            size: LyricsPopOutSize.slim.windowSize
+        )
+        waitUntilReady(lyrics)
+        // The slim size has its own Play/Pause next to the title; the bigger sizes only the one in
+        // the row of controls (built at every size, only faded out in the slim one).
+        let playPause: Set = [SpotiglassL10n.string("playback.pause"), SpotiglassL10n.string("playback.play")]
+        // A button is met both as a view and as an accessibility child: counted once per place.
+        func playPauseButtons() -> Int {
+            Set(
+                InteractionLatencyProbe.accessibilityFrames(under: window.contentView, labelledAnyOf: playPause)
+                    .map(NSStringFromRect)
+            ).count
+        }
+        XCTAssertEqual(playPauseButtons(), 2, "slim: its own and the faded row's")
+
+        let sizes = LyricsPopOutSizeStore.shared
+        var sizeWhileMakingRoom: LyricsPopOutSize?
+        // What the window does for a bigger size: room first, laid out at once.
+        let makingRoom = sizes.willChange.sink { next in
+            sizeWhileMakingRoom = sizes.size
+            window.setContentSize(next.windowSize)
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        defer { makingRoom.cancel() }
+        sizes.size = .medium
+
+        XCTAssertEqual(sizeWhileMakingRoom, .slim, "the room is made before the size changes")
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { playPauseButtons() == 1 }), "the views never showed the medium size")
+    }
+
     /// The widget has no window buttons, no system background and no resize edges.
     func testTheAdoptedWindowLooksLikeAPieceOfGlass() {
         let window = makeWindow()
