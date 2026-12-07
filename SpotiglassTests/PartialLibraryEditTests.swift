@@ -978,6 +978,25 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(pending.applied(toLibrarySongs: [], isComplete: false).count, 100)
     }
 
+    /// An album the catalog leaves out of a batch that was read (it's gone from the catalog) has
+    /// no songs to show: it stops waiting instead of being asked for on every read.
+    func testAnAlbumTheCatalogLeavesOutStopsWaiting() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["2001"] = [Self.albumTrack(id: "92001", name: "Still here")]
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        try await editor.saveAlbums(ids: ["2001", "2002"])
+        XCTAssertEqual(Set(editor.pending.albumIDsAwaitingSongs), ["2001", "2002"])
+        lookup.catalogAlbumTracksError = nil
+
+        await editor.showSongsOfSavedAlbums()
+
+        XCTAssertEqual(editor.pending.albumIDsAwaitingSongs, [])
+        XCTAssertEqual(editor.pending.applied(toLibrarySongs: [], isComplete: false).map(\.id), ["92001"])
+        let reads = lookup.catalogAlbumTracksCalls.count
+        await editor.showSongsOfSavedAlbums()
+        XCTAssertEqual(lookup.catalogAlbumTracksCalls.count, reads, "nothing waits any more")
+    }
+
     /// Songs removed while albums wait are kept once for all of them, and only as many as the
     /// other pending edits (#923). An album only leaves out the songs removed after its save.
     func testRemovalsKeptForWaitingAlbumsAreBoundedAndOnlyFromAfterTheirSave() {

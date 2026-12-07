@@ -373,19 +373,24 @@ struct AppleMusicLibraryEditor: Sendable {
     /// Reads the songs of albums saved moments ago whose songs couldn't be read then, and shows
     /// them in Liked Songs (#760). Up to 500 albums can wait, so they are read in batches the
     /// catalog accepts, one request per batch (#923). A batch whose read fails again leaves its
-    /// albums for the next one.
+    /// albums for the next one; an album a batch that was read leaves out has nothing to show
+    /// and stops waiting.
     func showSongsOfSavedAlbums() async {
         let lookup = lookup
         let batches = MusicKitLibraryLookup.batches(pending.albumIDsAwaitingSongs.sorted())
-        await withTaskGroup(of: [CatalogAlbumTracks]?.self) { group in
+        await withTaskGroup(of: (batch: [String], albums: [CatalogAlbumTracks]?).self) { group in
             for batch in batches {
                 // try?: a failed read stays pending and the next Liked Songs read tries again.
-                group.addTask { try? await lookup.catalogAlbumTracks(albumIDs: batch) }
+                group.addTask { (batch, try? await lookup.catalogAlbumTracks(albumIDs: batch)) }
             }
-            for await albums in group {
-                for album in albums ?? [] {
-                    guard let waiting = pending.takeAlbumAwaitingSongs(catalogID: album.albumID) else { continue }
-                    showInLikedSongs(album.tracks, requestedAt: waiting.requestedAt, leavingOut: waiting.removedSince)
+            for await (batch, albums) in group {
+                guard let albums else { continue }
+                let tracksByAlbum = Dictionary(albums.map { ($0.albumID, $0.tracks) }, uniquingKeysWith: +)
+                for catalogID in batch {
+                    guard let waiting = pending.takeAlbumAwaitingSongs(catalogID: catalogID),
+                        let tracks = tracksByAlbum[catalogID]
+                    else { continue }
+                    showInLikedSongs(tracks, requestedAt: waiting.requestedAt, leavingOut: waiting.removedSince)
                 }
             }
         }
