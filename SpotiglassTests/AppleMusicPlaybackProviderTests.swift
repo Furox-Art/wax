@@ -433,6 +433,45 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(book.planAdd(Self.row("b"), currentIndex: 0, entryCount: 2).index, 1)
     }
 
+    /// #920, as `stop()` runs it: an add made in a session that ended (sign-out, switching
+    /// services) finishes after the next session's book has had as many plays as the old one.
+    /// The late add must not be recorded in the new queue's book.
+    func testAnAddFinishingAfterAStopAndANewPlayKeepsTheNewSessionsBook() {
+        var book = Book()
+        book.replace(with: ["0", "1", "2"].map { Self.row($0) })
+        let plan = book.planAdd(Self.row("old"), currentIndex: 0, entryCount: 3)
+
+        book = Book()  // stop()
+        let newQueue = ["n0", "n1", "n2"].map { Self.row($0) }
+        book.replace(with: newQueue)
+        let newSession = book
+
+        XCTAssertFalse(book.finishAdd(plan))
+        XCTAssertEqual(book, newSession)
+        XCTAssertNil(book.added)
+        XCTAssertEqual(book.rows, newQueue)
+        XCTAssertNil(book.rowURI(at: 1, title: "old"))
+        XCTAssertEqual(book.planAdd(Self.row("b"), currentIndex: 0, entryCount: 3).index, 1)
+    }
+
+    /// A refused start gives back the book it replaced: an add planned against the started
+    /// queue, finishing after that, must not be taken by the book given back, however many
+    /// times either one was changed.
+    func testAnAddPlannedAgainstARefusedStartIsNotTakenByTheBookGivenBack() {
+        var book = Book()
+        book.replace(with: ["0", "1", "2"].map { Self.row($0) })
+        let previous = book
+        book.replace(with: ["s0", "s1"].map { Self.row($0) })
+        let plan = book.planAdd(Self.row("late"), currentIndex: 0, entryCount: 2)
+
+        book = previous
+        book.forgetPendingAdds()
+        let givenBack = book
+
+        XCTAssertFalse(book.finishAdd(plan))
+        XCTAssertEqual(book, givenBack)
+    }
+
     /// #743, as `play` runs it with shuffle off: an Add to Queue finishes while the start runs,
     /// MusicKit refuses the queue and the start sets it again from the pressed song, so the
     /// book goes back to the album's own, moved up. My song still sits right after the pressed

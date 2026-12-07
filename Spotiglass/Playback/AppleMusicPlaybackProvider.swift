@@ -545,7 +545,7 @@ struct AppleMusicQueueBook: Equatable {
         fileprivate let entryCount: Int
         fileprivate let rowsMatchQueue: Bool
         fileprivate let added: AddedRun?
-        fileprivate let generation: UInt64
+        fileprivate let generation: UUID
     }
 
     /// The row behind each queue position; empty once the queue changed in a way the player
@@ -556,16 +556,19 @@ struct AppleMusicQueueBook: Equatable {
     /// where only title, artist and length are left.
     private(set) var rowsByEntryID: [String: Row] = [:]
     private(set) var added: AddedRun?
-    /// Bumped whenever the queue is replaced or its order can't be trusted, so an add that
-    /// finishes after that doesn't write stale positions.
-    private(set) var generation: UInt64 = 0
+    /// Which version of the queue an add was planned against. A fresh one, never handed out
+    /// before, whenever the queue is replaced or its order can't be trusted, so an add that
+    /// finishes after that doesn't write stale positions. Never a count: a book made for a new
+    /// session (after a stop) or given back by a refused start would count up to the same
+    /// numbers again, and a stale add would match them (#920).
+    private(set) var generation = UUID()
 
     /// A play replaced the queue with `rows`.
     mutating func replace(with rows: [Row]) {
         self.rows = rows
         rowsByEntryID = [:]
         added = nil
-        generation &+= 1
+        generation = UUID()
     }
 
     /// Notes the ids of the queue's entries, in queue order, for the positions that still
@@ -616,13 +619,13 @@ struct AppleMusicQueueBook: Equatable {
             let end = run.start + run.count - count
             added = end > start ? AddedRun(start: start, count: end - start) : nil
         }
-        generation &+= 1
+        generation = UUID()
     }
 
     /// The book went back to a queue it held before (a refused start gave that queue back): an
     /// add planned before that is ignored, since MusicKit took it into another queue.
     mutating func forgetPendingAdds() {
-        generation &+= 1
+        generation = UUID()
     }
 
     /// `count` added songs now sit right after the current song from position `start` (put
@@ -664,14 +667,14 @@ struct AppleMusicQueueBook: Equatable {
         }
         added = AddedRun(start: first, count: from + count - first)
         // An add still planned against the run before this one would write a stale run.
-        generation &+= 1
+        generation = UUID()
     }
 
     /// Shuffle reorders what plays next, so the positions kept so far no longer hold.
     mutating func forgetPositions() {
         rows = []
         added = nil
-        generation &+= 1
+        generation = UUID()
     }
 
     /// Where Autoplay puts `row`: at the very end, after everything queued, so the songs the
@@ -778,7 +781,7 @@ struct AppleMusicQueueBook: Equatable {
         }
         if !rowsMatchQueue { rows = [] }
         // An add planned before this would land on a stale position.
-        generation &+= 1
+        generation = UUID()
         return removal
     }
 
@@ -809,7 +812,7 @@ struct AppleMusicQueueBook: Equatable {
             }
             added = run
         }
-        generation &+= 1
+        generation = UUID()
     }
 
     /// The row of a queue entry: by its id when it was noted, else by its position when the
