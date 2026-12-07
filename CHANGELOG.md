@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.177] - 2026-12-07
+
+### Fixed
+
+- When Music switched to another Apple Account without Wax noticing a sign-out, Wax forgot the playlists it had last read but kept the old account's other pending edits, such as playlists created, renamed or deleted and songs or albums saved or removed. Those edits stayed on top of the new account's library for up to 12 hours, so it could show the old account's items or hide its own. When the Apple Account in Music changes, Wax drops all of the old account's pending edits, and it keeps them when the account is the same. ([#898](https://github.com/isaaclins/wax/issues/898), [#964](https://github.com/isaaclins/wax/pull/964))
+
 ## [0.8.176] - 2026-12-07
 
 ### Fixed
