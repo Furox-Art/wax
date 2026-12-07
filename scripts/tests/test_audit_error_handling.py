@@ -605,6 +605,141 @@ class RulesFailOnNewCode(Fixture):
             ''')
         self.assertClean()
 
+    def test_only_report_calls_that_return_a_display_error_are_exempt(self):
+        # `reportText(...)` could return a String: only ErrorReporting.report, the
+        # known wrappers and report...Error(...) hand back a DisplayError (#925).
+        self.write('Spotiglass/Settings/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                @Published var lastError: DisplayError?
+                var lastMessage: String? { lastError?.title }
+                func save() {
+                    do {
+                        try write()
+                    } catch {
+                        lastError = reportSaveError(error, while: "saving")
+                        notice = reportText(error, while: "saving")
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Settings/Store.swift:2: [string-error]', out)
+        # Reading the DisplayError reportSaveError(...) returned is the fix, not text.
+        self.assertNotIn('Store.swift:4:', out)
+
+    def test_a_log_in_one_switch_case_does_not_cover_its_siblings(self):
+        # Cases share the switch's braces, not its path: text set in a sibling of a
+        # logged case is not failure text, text set in the logged case is (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var title: String = ""
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .loaded(let name):
+                        title = "Loaded \\(name)"
+                        if case .pinned = kind {
+                            title = "Pinned"
+                        }
+                    case .failed:
+                        SpotiglassLog.error(.api, "load failed")
+                        notice = "Couldn't load"
+                    @unknown default:
+                        title = "Unknown"
+                    }
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Spotiglass/Browse/Store.swift:3: [string-error]', out)
+        self.assertNotIn('Store.swift:2:', out)
+
+    def test_a_local_in_a_logged_case_does_not_reach_its_siblings(self):
+        # `text` declared in the logged case is not the `text` bound by a sibling
+        # case: copying the sibling's isn't copying a failure (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed:
+                        SpotiglassLog.error(.api, "load failed")
+                        let text = "Couldn't load"
+                        retry(label: text)
+                    case .loaded(let text):
+                        notice = text
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
+    def test_a_case_after_a_bare_guard_is_not_a_switch_label(self):
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed(let error):
+                        SpotiglassLog.error(.api, "load failed")
+                        guard
+                            case .offline = error
+                        else { return }
+                        notice = "Couldn't load"
+                    default:
+                        break
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Browse/Store.swift', 2, 'string-error')
+
+    def test_a_condition_line_starting_with_case_is_not_a_switch_label(self):
+        # swift-format breaks `if let x = y, case .a = x {` before `case`: that line
+        # continues a condition, so the logged case still reaches past it (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed(let error):
+                        SpotiglassLog.error(.api, "load failed")
+                        if let failure = error as? APIError,
+                            case .offline = failure
+                        {
+                            retry()
+                        }
+                        notice = "Couldn't load"
+                    default:
+                        break
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Browse/Store.swift', 2, 'string-error')
+
+    def test_text_copied_from_a_display_error_into_a_stored_property_is_a_failure(self):
+        # Reading the DisplayError's text in a getter is fine; storing a copy of it
+        # from a catch keeps the failure as text again (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var error: DisplayError?
+                @Published var notice: String?
+                func load() {
+                    do {
+                        try read()
+                    } catch {
+                        self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
+                        notice = self.error?.title
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Browse/Store.swift', 3, 'string-error')
+
     def test_locals_counters_and_cancellation_are_not_failures(self):
         # A catch-local `title` only logged is not the model's `title`; a retry counter
         # isn't text; an init copying its parameter isn't a copy of that local; a
