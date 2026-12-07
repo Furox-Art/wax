@@ -455,6 +455,7 @@ def own_statements(body):
 SWITCH_HEADER = re.compile(r'\bswitch\b')
 # A label starts its line; `if case .x = y` inside a case is a condition, not a label.
 CASE_LABEL = re.compile(r'^[ \t]*(?:@unknown\s+)?(?:case\b|default\s*:)', re.M)
+CONDITION_TAIL = re.compile(r'(?:,|\b(?:if|guard|while))\s*$')
 
 
 def switch_case(code, open_idx, close, offset):
@@ -467,9 +468,9 @@ def switch_case(code, open_idx, close, offset):
         return lo, hi
     body = own_statements(code[lo:hi])
     for label in CASE_LABEL.finditer(body):
-        # `if let x = y,\n case .a = x {` (swift-format's layout): a condition
-        # continued after a comma, not a label.
-        if body[:label.start()].rstrip().endswith(','):
+        # `if let x = y,\n case .a = x {` (swift-format's layout) or `guard\n case`:
+        # a condition continued, not a label.
+        if CONDITION_TAIL.search(body[:label.start()]):
             continue
         at = open_idx + 1 + label.start()
         if at > offset:
@@ -502,7 +503,8 @@ def failure_values(code, values):
             continue
         close = matching(code, open_idx, '{', '}')
         lo, hi = switch_case(code, open_idx, close, m.start())
-        written += [(n, d, (open_idx, close)) for n, d, _ in
+        # A local declared in a `case` lives only in that case.
+        written += [(n, d, (lo, hi)) for n, d, _ in
                     written_values(own_statements(code[lo:hi]), values[lo:hi])]
     held = {name for name, declared, _ in written if not declared}
     # Where each name holds a failure: anywhere (None) once assigned, else inside the

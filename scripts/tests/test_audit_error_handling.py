@@ -612,6 +612,7 @@ class RulesFailOnNewCode(Fixture):
             final class Store: ObservableObject {
                 @Published var notice: String?
                 @Published var lastError: DisplayError?
+                var lastMessage: String? { lastError?.title }
                 func save() {
                     do {
                         try write()
@@ -625,7 +626,8 @@ class RulesFailOnNewCode(Fixture):
         code, out = self.audit()
         self.assertEqual(code, 1, out)
         self.assertIn('Spotiglass/Settings/Store.swift:2: [string-error]', out)
-        self.assertNotIn('Store.swift:3:', out)
+        # Reading the DisplayError reportSaveError(...) returned is the fix, not text.
+        self.assertNotIn('Store.swift:4:', out)
 
     def test_a_log_in_one_switch_case_does_not_cover_its_siblings(self):
         # Cases share the switch's braces, not its path: text set in a sibling of a
@@ -654,6 +656,46 @@ class RulesFailOnNewCode(Fixture):
         self.assertEqual(code, 1, out)
         self.assertIn('Spotiglass/Browse/Store.swift:3: [string-error]', out)
         self.assertNotIn('Store.swift:2:', out)
+
+    def test_a_local_in_a_logged_case_does_not_reach_its_siblings(self):
+        # `text` declared in the logged case is not the `text` bound by a sibling
+        # case: copying the sibling's isn't copying a failure (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed:
+                        SpotiglassLog.error(.api, "load failed")
+                        let text = "Couldn't load"
+                        retry(label: text)
+                    case .loaded(let text):
+                        notice = text
+                    }
+                }
+            }
+            ''')
+        self.assertClean()
+
+    def test_a_case_after_a_bare_guard_is_not_a_switch_label(self):
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed(let error):
+                        SpotiglassLog.error(.api, "load failed")
+                        guard
+                            case .offline = error
+                        else { return }
+                        notice = "Couldn't load"
+                    default:
+                        break
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Browse/Store.swift', 2, 'string-error')
 
     def test_a_condition_line_starting_with_case_is_not_a_switch_label(self):
         # swift-format breaks `if let x = y, case .a = x {` before `case`: that line
