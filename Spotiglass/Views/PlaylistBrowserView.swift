@@ -348,7 +348,7 @@ struct PlaylistBrowserView: View {
             // that name for the window but shows none in the bar (#495).
             .modifier(
                 LyricsAwareWindowTitle(
-                    presentation: lyricsOverlay.chromePresentation,
+                    presentation: lyricsOverlay.toolbarPresentation,
                     pageTitle: pageWindowTitle,
                     pageShowsTitle: pageShowsTitleInToolbar
                 )

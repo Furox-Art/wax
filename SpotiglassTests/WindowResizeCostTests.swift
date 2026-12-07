@@ -394,6 +394,40 @@ final class WindowResizeCostTests: XCTestCase {
         }
     }
 
+    /// The window's name is in its toolbar: changing it to Lyrics and back, and whether the page
+    /// shows one, laid the whole toolbar out again during the fade, about a third of a frame that
+    /// took 11-18 ms on closing (#933). It changes with the toolbar's items once the fade has played; the bar's
+    /// Lyrics buttons change during it.
+    func testTheWindowsNameWaitsForTheLyricsFade() async throws {
+        let lyrics = LyricsOverlayController(buildsLyricsAhead: true)
+        let window = try await hostBrowser(on: .bigPlaylist, lyrics: lyrics)
+        let lyricsTitle = SpotiglassL10n.string("playback.controls.lyrics")
+        let pageTitle = window.title
+        XCTAssertNotEqual(pageTitle, lyricsTitle)
+        for presented in [true, false] {
+            await waitUntilNothingRenders()
+            let action = presented ? "opening" : "closing"
+            let toggled = Date()
+            lyrics.isPresented = presented
+            XCTAssertTrue(
+                AppKitTestSupport.pumpRunLoop(until: { lyrics.chromePresentation.isPresented == presented }),
+                "\(action) the lyrics never changed the bar's Lyrics buttons")
+            // A few frames for a name that followed the buttons to reach the window.
+            await AppKitTestSupport.settle(passes: 3)
+            if Date().timeIntervalSince(toggled) < LyricsOverlayController.fadeSeconds {
+                XCTAssertEqual(
+                    window.title, presented ? pageTitle : lyricsTitle,
+                    "\(action) the lyrics changed the window's name during their fade")
+            }
+            XCTAssertTrue(
+                AppKitTestSupport.pumpRunLoop(until: { (window.title == lyricsTitle) == presented }),
+                "\(action) the lyrics left the window named \(window.title)")
+            XCTAssertGreaterThanOrEqual(
+                Date().timeIntervalSince(toggled), LyricsOverlayController.fadeSeconds,
+                "\(action) the lyrics changed the window's name before their fade had played")
+        }
+    }
+
     private func assertAnAnimatedResizeReRendersNothing(
         in window: NSWindow,
         extraViews: [String],

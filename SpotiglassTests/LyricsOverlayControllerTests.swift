@@ -67,8 +67,8 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertFalse(controller.isPresented)
     }
 
-    /// ⌥⌘L's first frame shows the lyrics and hides the page; the window's name and the player
-    /// bar's Lyrics buttons follow in the next one, so they don't hold it back (#674). A toggle
+    /// ⌥⌘L's first frame shows the lyrics and hides the page; the player bar's Lyrics buttons
+    /// follow in the next one, so they don't hold it back (#674). A toggle
     /// back within the same frame leaves them as they were.
     func testTheFrameAroundTheLyricsFollowsOneFrameLater() {
         let controller = LyricsOverlayController()
@@ -136,11 +136,12 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertEqual(leftoversRan, 0, "work a finished test left still ran")
     }
 
-    /// What changes while the lyrics fade is light: the window's name and the bar's buttons, and,
-    /// closing, the page coming back for the keyboard and VoiceOver as it fades in. The toolbar
-    /// laying out its items again (about 20 ms), switching the covered page off (about 15 ms) and
-    /// the menu bar rebuilding (two frames of 20-35 ms) wait until the fade has played, in frames
-    /// of their own, so no frame of the fade takes longer than the display's refresh (#752).
+    /// What changes while the lyrics fade is light: the bar's Lyrics buttons, and, closing, the
+    /// page coming back for the keyboard and VoiceOver as it fades in. The toolbar laying out its
+    /// items again (about 20 ms; the window's name is in it, so it waits too, #933), switching the
+    /// covered page off (about 15 ms) and the menu bar rebuilding (two frames of 20-35 ms) wait
+    /// until the fade has played, in frames of their own, so no frame of the fade takes longer
+    /// than the display's refresh (#752).
     func testTheToolbarCoverAndMenusFollowOnceTheFadeHasPlayed() {
         let controller = LyricsOverlayController()
         var order: [String] = []
