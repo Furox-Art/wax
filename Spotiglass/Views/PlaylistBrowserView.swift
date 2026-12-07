@@ -278,7 +278,6 @@ struct PlaylistBrowserView: View {
             .toolbar {
                 BrowserToolbarItems(
                     presentation: lyricsOverlay.toolbarPresentation,
-                    titlePresentation: lyricsOverlay.chromePresentation,
                     viewModel: viewModel,
                     queuePanel: queuePanel,
                     pageShowsTitle: pageShowsTitleInToolbar,

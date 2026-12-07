@@ -117,9 +117,6 @@ struct PlaylistBrowserPrefetchProgressToolbarItem: View {
 /// the lyrics swaps them without running the browser's body (#674).
 struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
     @ObservedObject var presentation: LyricsPresentationState
-    /// The bar's title over the open lyrics (#934). It changes with the window's name
-    /// (``LyricsAwareWindowTitle``), not after the fade with the buttons.
-    @ObservedObject var titlePresentation: LyricsPresentationState
     @ObservedObject var viewModel: PlaylistBrowserViewModel
     /// Only its button observes it, so opening the queue doesn't run the toolbar again (#673).
     let queuePanel: StoredFlag
@@ -135,7 +132,9 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
     var body: some ToolbarContent {
         // Over the lyrics the bar shows their own title, drawn in the lyrics' colors: AppKit drew
         // the window's title in the light appearance's dark text over their dark backdrop (#934).
-        if titlePresentation.isPresented {
+        // It swaps with the window's name (``LyricsAwareWindowTitle``) and the buttons, once the fade
+        // has played (#933).
+        if presentation.isPresented {
             ToolbarItem(placement: .navigation) {
                 LyricsToolbarTitle()
             }
@@ -144,7 +143,7 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
         // The title is what pushed the items to the bar's trailing edge; without it on Home they
         // slid over next to the sidebar button. A flexible space takes its place (#495), and the
         // lyrics' own title above.
-        if titlePresentation.isPresented || !pageShowsTitle {
+        if presentation.isPresented || !pageShowsTitle {
             ToolbarSpacer(.flexible)
         }
         if let progress = viewModel.prefetchAllPlaylistsProgress {
