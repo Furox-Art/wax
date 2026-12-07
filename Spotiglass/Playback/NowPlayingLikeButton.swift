@@ -92,20 +92,12 @@ private struct NowPlayingLikeHeart: View {
         }
         .popover(isPresented: showsFailure, arrowEdge: .top) {
             if let failure {
-                VStack(alignment: .leading, spacing: SpotiglassDesign.spacingXS) {
-                    Text(failure.title).font(.headline)
-                    Text(failure.message)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(SpotiglassDesign.spacingM)
-                .frame(maxWidth: SpotiglassDesign.Layout.messageMaxWidth, alignment: .leading)
-                .task(id: failure.id) {
-                    // try?: the wait only ends early when the popover closes first.
-                    try? await Task.sleep(for: .seconds(6))
-                    if hub.failure?.id == failure.id { hub.dismissFailure() }
-                }
+                NowPlayingLikeFailureNote(failure: failure)
+                    .task(id: failure.id) {
+                        // try?: the wait only ends early when the popover closes first.
+                        try? await Task.sleep(for: .seconds(6))
+                        if hub.failure?.id == failure.id { hub.dismissFailure() }
+                    }
             }
         }
         .alert(
@@ -135,5 +127,22 @@ private struct NowPlayingLikeHeart: View {
             return
         }
         Task { await hub.toggle(key, shown: shown, from: id) }
+    }
+}
+
+/// Why a like or unlike from the heart didn't go through, in a small note at the heart.
+struct NowPlayingLikeFailureNote: View {
+    let failure: LikedSongsHub.Failure
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SpotiglassDesign.spacingXS) {
+            Text(failure.title).font(.headline)
+            Text(failure.message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(SpotiglassDesign.spacingM)
+        .frame(maxWidth: SpotiglassDesign.Layout.messageMaxWidth, alignment: .leading)
     }
 }

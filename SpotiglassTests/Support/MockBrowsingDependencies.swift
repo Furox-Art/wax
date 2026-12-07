@@ -82,6 +82,8 @@ final class LimitCapturingBrowsingAPI: MusicBrowsingProvider {
 }
 
 final class MockBrowsingAPI: MusicBrowsingProvider {
+    /// The optional edits the mock offers; Apple Music's ask before a removal, for one.
+    let supportedLibraryEdits: MusicLibraryEdits
     // The view model calls this API from background tasks (home feed loads,
     // concurrent refreshes) while tests read the call log on the main thread,
     // so every piece of mutable state lives in `state` and goes through `lock`.
@@ -181,8 +183,10 @@ final class MockBrowsingAPI: MusicBrowsingProvider {
         saveTracksHandler: (([String]) async throws -> Void)? = nil,
         removeSavedTracksHandler: (([String]) async throws -> Void)? = nil,
         savedTrackStatusesHandler: (([String]) async throws -> [Bool])? = nil,
-        profileHandler: (() async throws -> MusicUserProfile)? = nil
+        profileHandler: (() async throws -> MusicUserProfile)? = nil,
+        supportedLibraryEdits: MusicLibraryEdits = []
     ) {
+        self.supportedLibraryEdits = supportedLibraryEdits
         self.state = State(playlistResults: playlistResults, trackResults: trackResults)
         self.searchHandler = searchHandler
         self.artistAlbumsHandler = artistAlbumsHandler
