@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.176] - 2026-12-07
+
+### Fixed
+
+- If Sync Library was turned off in Music while Wax was open, Wax kept showing your playlists and Liked Songs, even though Music had already removed them. Only a fresh launch showed the Sync Library is off message. Wax now notices the change when you come back to it and shows that Sync Library is off, with the playlists and Liked Songs cleared. ([#882](https://github.com/isaaclins/wax/issues/882), [#957](https://github.com/isaaclins/wax/pull/957))
+
 ## [0.8.175] - 2026-12-03
 
 ### Fixed
