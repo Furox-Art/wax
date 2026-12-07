@@ -423,8 +423,8 @@ final class WindowResizeCostTests: XCTestCase {
             XCTAssertTrue(renamed, "\(action) the lyrics left the window named \(window.title)")
             XCTAssertTrue(lyrics.chromePresentation.isPresented == presented)
             XCTAssertFalse(toolbarWhenRenamed.isEmpty, "\(action) the lyrics renamed the window unseen")
-            XCTAssertEqual(
-                toolbarWhenRenamed, toolbarWhenRenamed.map { _ in presented },
+            XCTAssertTrue(
+                toolbarWhenRenamed.allSatisfy { $0 == presented },
                 "\(action) the lyrics changed the window's name during their fade, before the toolbar's items")
             // The next toggle starts from a toolbar that caught up: a toggle before the fade has
             // played calls off its wait (#752).
