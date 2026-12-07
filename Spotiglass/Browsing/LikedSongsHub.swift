@@ -62,6 +62,11 @@ final class LikedSongsHub: ObservableObject {
     private var edits: [Key: Int] = [:]
     private var lookupsInFlight: Set<Key> = []
     private var editsInFlight: [Key: Int] = [:]
+    /// Each song's latest request, which the next click's waits for.
+    private var writes: [Key: Task<Void, Never>] = [:]
+    /// Per service, how many times its account left or changed (``forget(_:)``).
+    private var accounts: [MusicService: Int] = [:]
+    private var accountObservations: [AnyCancellable] = []
 
     init(makeProvider: @escaping (MusicService) -> (any MusicBrowsingProvider)?) {
         self.makeProvider = makeProvider
@@ -118,29 +123,64 @@ final class LikedSongsHub: ObservableObject {
     /// Likes or unlikes the song. The heart changes at once (#656); the request follows, and a
     /// failed one puts the heart back and says why.
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
-        guard let provider = provider(for: key.service), let wasLiked = isLiked(key) else { return }
+        guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
         let isSaved = !wasLiked
         states[key] = isSaved
         edits[key, default: 0] &+= 1
         editsInFlight[key, default: 0] += 1
         failure = nil
-        defer {
-            editsInFlight[key, default: 1] -= 1
-            if editsInFlight[key] == 0 { editsInFlight[key] = nil }
+        let click = Click(
+            key: key, isSaved: isSaved, wasLiked: wasLiked, shown: shown, source: source,
+            edit: edits[key, default: 0], account: accounts[key.service, default: 0])
+        // One song's requests go out one after another, in click order: the last click is the
+        // last write, and the last change every window hears.
+        let previous = writes[key]
+        let write = Task { [weak self] in
+            await previous?.value
+            await self?.send(click)
         }
-        let editsAtStart = edits[key, default: 0]
+        writes[key] = write
+        await write.value
+        if writes[key] == write { writes[key] = nil }
+        editsInFlight[key, default: 1] -= 1
+        if editsInFlight[key] == 0 { editsInFlight[key] = nil }
+        // The account changed while the request was out: the new one's heart asks for itself.
+        if accounts[key.service, default: 0] != click.account { generation &+= 1 }
+    }
+
+    private struct Click {
+        let key: Key
+        let isSaved: Bool
+        let wasLiked: Bool
+        let shown: MusicTrack?
+        let source: UUID?
+        /// ``edits`` for the song right after this click.
+        let edit: Int
+        /// ``accounts`` for the service when the click was made.
+        let account: Int
+    }
+
+    private func send(_ click: Click) async {
+        let key = click.key
+        // An account that left before or while the request was out: its answer is no one's now.
+        guard accounts[key.service, default: 0] == click.account, let provider = provider(for: key.service) else {
+            return
+        }
         do {
-            if isSaved {
-                try await provider.saveTracks(ids: [key.id], shown: shown.map { [$0] } ?? [])
+            if click.isSaved {
+                try await provider.saveTracks(ids: [key.id], shown: click.shown.map { [$0] } ?? [])
             } else {
                 try await provider.removeSavedTracks(ids: [key.id])
             }
-            changes.send(LikedSongsChange(service: key.service, ids: [key.id], isSaved: isSaved, origin: nil))
+            guard accounts[key.service, default: 0] == click.account else { return }
+            changes.send(LikedSongsChange(service: key.service, ids: [key.id], isSaved: click.isSaved, origin: nil))
         } catch {
             // A later click already set what the heart shows; this one's failure doesn't undo it.
-            guard edits[key, default: 0] == editsAtStart else { return }
-            states[key] = wasLiked
-            let operation: PlaylistMutationOperation = isSaved ? .addToLikedSongs : .removeFromLikedSongs
+            guard accounts[key.service, default: 0] == click.account, edits[key, default: 0] == click.edit else {
+                return
+            }
+            states[key] = click.wasLiked
+            let operation: PlaylistMutationOperation = click.isSaved ? .addToLikedSongs : .removeFromLikedSongs
             let reason = PlaylistBrowserViewModel.describeFailure(error, operation: operation, service: key.service)
             _ = ErrorReporting.report(
                 error, while: "changing Liked Songs from the heart", in: .browsing,
@@ -148,8 +188,9 @@ final class LikedSongsHub: ObservableObject {
                 showing: ErrorMessage(message: reason))
             failure = Failure(
                 key: key,
-                source: source,
-                title: SpotiglassL10n.string(isSaved ? "nowPlaying.like.failed.add" : "nowPlaying.like.failed.remove"),
+                source: click.source,
+                title: SpotiglassL10n.string(
+                    click.isSaved ? "nowPlaying.like.failed.add" : "nowPlaying.like.failed.remove"),
                 message: reason
             )
         }
@@ -166,21 +207,31 @@ final class LikedSongsHub: ObservableObject {
     }
 
     private func apply(_ change: LikedSongsChange) {
+        let changed = Set(change.ids)
         for id in change.ids {
             let key = Key(service: change.service, id: id)
             states[key] = change.isSaved
             edits[key, default: 0] &+= 1
         }
-        // The same song under another ID (Apple Music) holds an answer that may now be wrong.
-        let changed = Set(change.ids)
-        for key in states.keys where key.service == change.service && !changed.contains(key.id) {
+        // Other songs this change may have touched ask again: every one of the service's when it
+        // doesn't say which (an album), else the same song under another ID (Apple Music), which
+        // its provider now answers for differently. A Spotify like of one song leaves the others
+        // as they are, and a song whose click is still on its way keeps what the click set.
+        let provider = providers[change.service]
+        for (key, cached) in states
+        where key.service == change.service && !changed.contains(key.id) && editsInFlight[key] == nil {
+            let known = provider?.knownSavedTrackStatus(id: key.id)
+            guard change.ids.isEmpty || (known != nil && known != cached) else { continue }
             states[key] = nil
+            edits[key, default: 0] &+= 1
         }
         generation &+= 1
     }
 
-    /// The account left or changed: its answers go with it.
+    /// The account left or changed: its answers go with it, and a request it still has out
+    /// changes nothing when it comes back.
     func forget(_ service: MusicService) {
+        accounts[service, default: 0] &+= 1
         for key in states.keys where key.service == service {
             states[key] = nil
             edits[key, default: 0] &+= 1
@@ -188,5 +239,24 @@ final class LikedSongsHub: ObservableObject {
         providers[service] = nil
         if failure?.key.service == service { failure = nil }
         generation &+= 1
+    }
+
+    /// Forgets an account when it signs out, switches or is removed, wherever that happens: in a
+    /// main window, or in Settings with every main window closed and only the pop-out open.
+    func followAccounts<Session: Publisher, Switches: Publisher, AppleMusic: Publisher>(
+        spotifySession: Session, spotifyAccountSwitches: Switches, appleMusicAdded: AppleMusic
+    )
+    where
+        Session.Output == Bool, Session.Failure == Never, Switches.Output == Int, Switches.Failure == Never,
+        AppleMusic.Output == Bool, AppleMusic.Failure == Never
+    {
+        accountObservations = [
+            spotifySession.removeDuplicates().dropFirst().filter { !$0 }
+                .sink { [weak self] _ in self?.forget(.spotify) },
+            spotifyAccountSwitches.removeDuplicates().dropFirst()
+                .sink { [weak self] _ in self?.forget(.spotify) },
+            appleMusicAdded.removeDuplicates().dropFirst().filter { !$0 }
+                .sink { [weak self] _ in self?.forget(.appleMusic) },
+        ]
     }
 }

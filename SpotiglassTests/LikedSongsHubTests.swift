@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 @testable import Spotiglass
@@ -177,6 +178,106 @@ final class LikedSongsHubTests: XCTestCase {
 
         XCTAssertEqual(api.savedTrackStatusesCalls.count, 2)
         XCTAssertEqual(hub.isLiked(key), true)
+    }
+
+    /// Like, then unlike before the like came back: the unlike goes out only after the like, so
+    /// the last write is the last click, and the last change the windows hear says "not liked",
+    /// as the heart does.
+    func testQuickClicksGoOutInClickOrder() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: false, save: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { api.saveTracksCalls.count == 1 }
+        let unliking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == false }
+        XCTAssertEqual(api.removeSavedTracksCalls, [], "the unlike waits for the like")
+
+        gate.signal()
+        await liking.value
+        await unliking.value
+        await settle { window.savedTrackState(for: "t1") == false }
+
+        XCTAssertEqual(api.saveTracksCalls, [["t1"]])
+        XCTAssertEqual(api.removeSavedTracksCalls, [["t1"]])
+        XCTAssertEqual(hub.isLiked(key), false)
+        XCTAssertEqual(window.savedTrackState(for: "t1"), false)
+    }
+
+    /// A Spotify like of another song from a menu leaves the playing song's heart as it is: it
+    /// doesn't go blank and disabled while it asks again.
+    func testALikeOfAnotherSongKeepsTheHeart() async {
+        let api = makeAPI(saved: true)
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        await window.favoriteRows([row("t2")])
+
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
+    /// An album saved in a window while the heart's own click is still out: the heart keeps what
+    /// the click set instead of going blank until something else makes it ask.
+    func testAnAlbumSavedDuringAClickKeepsTheClick() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: false, save: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { api.saveTracksCalls.count == 1 }
+        window.shareLikedSongsEdit(ids: [], isSaved: nil)
+
+        XCTAssertEqual(hub.isLiked(key), true)
+        gate.signal()
+        await liking.value
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
+    /// A like that comes back after the account switched belongs to no one now: the new
+    /// account's windows don't hear of it, and its heart isn't set by it.
+    func testALikeFromTheOldAccountChangesNothingAfterASwitch() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: false, save: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        var heard: [LikedSongsChange] = []
+        let listening = hub.changes.sink { heard.append($0) }
+        defer { listening.cancel() }
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { api.saveTracksCalls.count == 1 }
+        hub.forget(.spotify)
+        gate.signal()
+        await liking.value
+
+        XCTAssertEqual(heard, [])
+        XCTAssertNil(hub.failure)
+        XCTAssertNotEqual(hub.isLiked(key), true)
+    }
+
+    /// Signing out of Spotify, switching its account or removing Apple Music forgets their
+    /// answers also with every main window closed: the app itself tells the hub.
+    func testTheAppsAccountChangesReachTheHubWithNoWindowOpen() async {
+        let api = makeAPI(saved: true)
+        let hub = makeHub(api)
+        let session = CurrentValueSubject<Bool, Never>(true)
+        let switches = CurrentValueSubject<Int, Never>(0)
+        let appleMusic = CurrentValueSubject<Bool, Never>(true)
+        hub.followAccounts(spotifySession: session, spotifyAccountSwitches: switches, appleMusicAdded: appleMusic)
+
+        await hub.refresh(key)
+        switches.send(1)
+        XCTAssertNil(hub.isLiked(key), "another account")
+
+        await hub.refresh(key)
+        session.send(false)
+        XCTAssertNil(hub.isLiked(key), "signed out")
     }
 
     /// Another account's songs aren't this one's: its answers go with a sign-out or switch.

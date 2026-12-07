@@ -12,11 +12,28 @@ extension EnvironmentValues {
 struct NowPlayingLikeButton: View {
     let service: MusicService
     let uri: String?
-    /// The song as the player knows it, for a provider whose library lists a new like only later.
-    var shown: MusicTrack?
+    /// The song as the player knows it, for a provider whose library lists a new like only later:
+    /// Apple Music's Liked Songs shows this row until the library has the song. Without the
+    /// playing position, so the heart doesn't draw again on every tick.
+    let shown: MusicTrack?
     /// The pop-out draws on dimmed artwork: an empty heart in white there, secondary elsewhere.
     var onArtwork = false
     @Environment(\.likedSongsHub) private var hub
+
+    init(service: MusicService, playing: PlaybackNowPlaying?, onArtwork: Bool = false) {
+        self.service = service
+        self.uri = playing?.uri
+        self.shown = playing.flatMap { playing in
+            playing.uri.flatMap(LibraryEditableTrackURI.trackID).map { id in
+                MusicTrack(
+                    id: id, name: playing.name, artists: playing.artists, artistRefs: playing.artistRefs,
+                    albumArtworkURL: playing.albumArtURL, albumName: playing.albumName, albumID: playing.albumID,
+                    durationMilliseconds: playing.durationMilliseconds, isExplicit: false, isPlayable: true,
+                    linkedFromID: nil, uri: playing.uri ?? "")
+            }
+        }
+        self.onArtwork = onArtwork
+    }
 
     var body: some View {
         if let hub, hub.supports(service), let key = LikedSongsHub.Key(service: service, uri: uri) {

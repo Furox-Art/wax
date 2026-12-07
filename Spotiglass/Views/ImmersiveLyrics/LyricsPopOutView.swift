@@ -448,7 +448,7 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
             }
 
             if let service {
-                NowPlayingLikeButton(service: service, uri: track?.uri, onArtwork: true)
+                NowPlayingLikeButton(service: service, playing: track, onArtwork: true)
             }
         }
     }

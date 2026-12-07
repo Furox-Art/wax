@@ -618,7 +618,6 @@ struct RootView: View {
                     commandPaletteManager.isSignedIn = true
                 case .signedOut, .signingIn, .failed, .refreshing(.none):
                     sceneHost.discardBrowserViewModel(for: .spotify)
-                    likedSongsHub?.forget(.spotify)
                     serviceStore.lastPinnedUserID[.spotify] = nil
                     // Another service on screen keeps its browser, palette and pins.
                     guard serviceStore.active == .spotify else { return }
@@ -632,7 +631,6 @@ struct RootView: View {
                 // (``spotifyContent`` already made it afresh for the new account), and nothing of
                 // the old one stays (#629).
                 serviceStore.lastPinnedUserID[.spotify] = nil
-                likedSongsHub?.forget(.spotify)
                 guard serviceStore.active == .spotify else { return }
                 resetTransientStateForAuthLoss()
                 pinnedStore.clearForSignOut()
@@ -656,7 +654,6 @@ struct RootView: View {
                 if !serviceStore.isAdded(.appleMusic), serviceStore.pendingAddition != .appleMusic {
                     sceneHost.discardBrowserViewModel(for: .appleMusic)
                     appleMusicSession.forgetAccount()
-                    likedSongsHub?.forget(.appleMusic)
                 }
             }
             .onChange(of: serviceStore.pendingAddition) { old, new in

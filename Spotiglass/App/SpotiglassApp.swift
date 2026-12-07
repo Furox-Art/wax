@@ -114,16 +114,22 @@ struct SpotiglassApp: App {
         authVM.knownSpotifyAccountID = { [weak services] in services?.lastPinnedUserID[.spotify] }
         _serviceStore = StateObject(wrappedValue: services)
         let makeAppleMusicCatalog = Self.appleMusicCatalog
-        _likedSongsHub = State(
-            wrappedValue: LikedSongsHub { [weak authVM] service in
-                switch service {
-                case .spotify:
-                    guard let authVM else { return nil }
-                    return SpotifyAPIClient(tokenProvider: authVM, getResponseCache: .shared, scopeProvider: authVM)
-                case .appleMusic:
-                    return makeAppleMusicCatalog()
-                }
-            })
+        let likedSongs = LikedSongsHub { [weak authVM] service in
+            switch service {
+            case .spotify:
+                guard let authVM else { return nil }
+                return SpotifyAPIClient(tokenProvider: authVM, getResponseCache: .shared, scopeProvider: authVM)
+            case .appleMusic:
+                return makeAppleMusicCatalog()
+            }
+        }
+        likedSongs.followAccounts(
+            spotifySession: authVM.$state.map(\.hasSpotifySession),
+            spotifyAccountSwitches: authVM.$spotifyAccountSwitches,
+            appleMusicAdded: services.$services.combineLatest(services.$pendingAddition)
+                .map { added, adding in added.contains(.appleMusic) || adding == .appleMusic }
+        )
+        _likedSongsHub = State(wrappedValue: likedSongs)
 
         let equalizer = AudioEqualizerEngine()
         // Screenshot mode never touches the audio driver, so a seeded EQ stays editable on screen.
