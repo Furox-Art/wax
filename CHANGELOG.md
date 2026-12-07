@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.178] - 2026-12-07
+
+### Fixed
+
+- When a play or skip failed in Apple Music mode, the error written to the local log could include the user's Apple Music token and the developer token, because the error text contained the raw request headers. Failed plays and skips are still logged with what failed and which request, but the tokens are removed from the log. ([#927](https://github.com/isaaclins/wax/issues/927), [#973](https://github.com/isaaclins/wax/pull/973))
+
 ## [0.8.177] - 2026-12-07
 
 ### Fixed
