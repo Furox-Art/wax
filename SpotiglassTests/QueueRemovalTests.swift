@@ -151,6 +151,28 @@ final class QueueRemovalTests: XCTestCase {
         XCTAssertNil(h.queue.lastError, "an undo the start ended does nothing, quietly")
     }
 
+    /// ⌘Z pressed while the other album is still starting (#944): the Undo waits for that start,
+    /// and once it has replaced the queue the old songs stay out of the new one.
+    func testUndoPressedWhileAnotherStartRunsLeavesTheNewQueueAlone() async throws {
+        let h = try await playing(songs)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [songs[2], songs[5]]))
+        let receipt = try XCTUnwrap(receiptResult)
+        let album = (1...5).map { "applemusic:song:album-\($0)" }
+        h.player.holdAfterQueueSet = true
+        let start = Task { try await h.provider.play(.items(uris: album, startURI: nil), deviceID: deviceID) }
+        await waitUntil("the start holding", changes: h.player.changes) { !h.player.waitingLookups.isEmpty }
+        h.player.holdAfterQueueSet = false
+
+        let undo = Task { await h.queue.undoRemoval(receipt) }
+        await waitUntil("the undo waiting for the start", changes: h.queue.$lastRemoval) { h.queue.lastRemoval == nil }
+        h.player.releaseLookups()
+        try await start.value
+        await undo.value
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(album.dropFirst()), "none of the old album's songs went in")
+        XCTAssertNil(h.queue.lastError, "an undo the start ended does nothing, quietly")
+    }
+
     /// A start that fails leaves the queue as it was (#944): the removal's Undo still puts the songs back.
     func testUndoAfterAFailedStartStillPutsTheSongsBack() async throws {
         let h = try await playing(songs)
