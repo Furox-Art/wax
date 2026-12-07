@@ -1306,6 +1306,103 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(player.entries[(current + 1)...(current + 3)].map(\.title), ["Mine A", "Mine BB", "Mine CCC"])
     }
 
+    /// #956: shuffle on, and the songs I added with Add to Queue are carried into the new queue.
+    /// They go in through the same line as Autoplay's adds: Autoplay adding while MusicKit still
+    /// takes them in waits until it took them in, instead of landing right next to them and
+    /// stopping the playing song (#613). An Autoplay add still being taken in when the start
+    /// plays holds the carried songs back the same way.
+    func testAnAutoplayAddDuringTheCarriedInsertDoesNotLandNextToIt() async throws {
+        let player = RefusingQueueStarter()
+        player.takesInAddsWhenTold = true
+        let starts = Starts(player: player)
+        let adds = AppleMusicQueueAdds(changes: player.changes(clock: ManualPlaybackClock()))
+        let started = try await starts.start(
+            try Self.album(10), at: 3, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
+        XCTAssertTrue(player.isPlaying)
+        let sentBefore = player.commands.count
+        let addsSent = { player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") } }
+        let line = { (insert: @MainActor () async throws -> Void) in
+            try await adds.add(waitingForIt: false, insert)
+        }
+
+        // Autoplay added just before; MusicKit hasn't taken its song in yet.
+        let autoplayA = await Self.running {
+            try await adds.add(waitingForIt: true) {
+                try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
+            }
+        }
+        let carried = [try Self.otherSong("Mine A"), try Self.otherSong("Mine BB")]
+        let carriedWentIn = AsyncSignal()
+        let insert = await Self.running {
+            try await starts.insertCarried(carried, into: started) { insert in
+                try await line {
+                    try await insert()
+                    carriedWentIn.signal()
+                }
+            }
+        }
+        XCTAssertEqual(addsSent(), ["add 1 at the end"], "my songs went in while Autoplay's was being taken in")
+
+        player.takeInAdds()
+        await carriedWentIn.wait()
+        try await autoplayA.value
+        XCTAssertEqual(addsSent(), ["add 1 at the end", "add 2 after current"])
+
+        // Autoplay adds again while MusicKit takes my songs in.
+        let bWentIn = AsyncSignal()
+        let autoplayB = await Self.running {
+            try await adds.add(waitingForIt: true) {
+                try await player.insertEntries([try Self.otherSong("Autoplay BB")], afterCurrent: false)
+                bWentIn.signal()
+            }
+        }
+        let held = try await insert.value
+        XCTAssertTrue(held)
+        XCTAssertEqual(
+            addsSent(), ["add 1 at the end", "add 2 after current"],
+            "Autoplay's song went in while my songs were still being taken in")
+
+        player.takeInAdds()
+        await bWentIn.wait()
+        player.takeInAdds()
+        try await autoplayB.value
+
+        XCTAssertEqual(addsSent(), ["add 1 at the end", "add 2 after current", "add 1 at the end"])
+        XCTAssertTrue(player.isPlaying, "no insert landed right next to another")
+        let current = try XCTUnwrap(player.entries.firstIndex { $0.title == "Track 4" })
+        XCTAssertEqual(player.entries[(current + 1)...(current + 2)].map(\.title), ["Mine A", "Mine BB"])
+    }
+
+    /// #956: a stop replaced the shuffled queue while its carried songs waited in the line:
+    /// they stay out of the queue, and the start reports it no longer holds the player.
+    func testCarriedSongsWaitingInTheLineStayOutOnceAStopReplacedTheirQueue() async throws {
+        let player = RefusingQueueStarter()
+        player.takesInAddsWhenTold = true
+        let starts = Starts(player: player)
+        let adds = AppleMusicQueueAdds(changes: player.changes(clock: ManualPlaybackClock()))
+        let started = try await starts.start(
+            try Self.album(5), at: 0, shuffles: true, currentRows: "P", rowsPlayed: { _ in "album" })
+        let autoplay = await Self.running {
+            try await adds.add(waitingForIt: true) {
+                try await player.insertEntries([try Self.otherSong("Autoplay A")], afterCurrent: false)
+            }
+        }
+        let insert = await Self.running {
+            try await starts.insertCarried([try Self.otherSong("Mine A")], into: started) { insert in
+                try await adds.add(waitingForIt: false, insert)
+            }
+        }
+        let sentBefore = player.commands.count
+
+        starts.stop()
+        player.takeInAdds()
+        try await autoplay.value
+        let held = try await insert.value
+
+        XCTAssertFalse(held)
+        XCTAssertTrue(player.commands.dropFirst(sentBefore).filter { $0.hasPrefix("add") }.isEmpty)
+    }
+
     /// #847: a newer play or a stop replaced the shuffled queue before its carried songs went in:
     /// they stay out of the queue that replaced it.
     func testCarriedSongsStayOutOfAQueueThatReplacedTheirs() async throws {

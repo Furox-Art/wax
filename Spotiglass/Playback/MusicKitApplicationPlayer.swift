@@ -236,7 +236,10 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
             ownAdds.carried(carried.map(\.entry.title))
             let stillHeld: Bool
             do {
-                stillHeld = try await starts.insertCarried(carried.map(\.entry), into: started)
+                // In the same line as Autoplay's and Add to Queue's adds (#956).
+                stillHeld = try await starts.insertCarried(carried.map(\.entry), into: started) { [adds] insert in
+                    try await adds.add(waitingForIt: false, insert)
+                }
             } catch {
                 throw Self.mappedError(error)
             }
@@ -1077,10 +1080,23 @@ final class AppleMusicQueueStarts<Rows> {
     /// song it started, in their order, once it plays. They go in as one insert: inserts sent
     /// back to back stopped the playing song (#613, #847). `false` when another queue or a stop
     /// replaced this one before or while they went in.
-    func insertCarried(_ entries: [MusicPlayer.Queue.Entry], into started: Started) async throws -> Bool {
+    ///
+    /// The insert goes in through `line`, the line every other add to the queue waits in
+    /// (``AppleMusicQueueAdds``, #956): an Autoplay add made meanwhile never lands right next to
+    /// it, and waits until MusicKit took the carried songs in instead of counting them as waiting
+    /// from before. The start already plays, so its first sound doesn't wait for this.
+    func insertCarried(
+        _ entries: [MusicPlayer.Queue.Entry],
+        into started: Started,
+        line: (_ insert: @MainActor () async throws -> Void) async throws -> Void = { try await $0() }
+    ) async throws -> Bool {
         guard holdsQueue(started) else { return false }
         guard !entries.isEmpty else { return true }
-        try await player.insertEntries(entries, afterCurrent: true, why: "carried into a shuffled queue")
+        try await line { [self] in
+            // A newer start or a stop took over while this waited in the line: nothing goes in.
+            guard holdsQueue(started) else { return }
+            try await player.insertEntries(entries, afterCurrent: true, why: "carried into a shuffled queue")
+        }
         return holdsQueue(started)
     }
 
