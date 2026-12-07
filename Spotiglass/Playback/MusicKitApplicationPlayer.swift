@@ -219,8 +219,6 @@ final class MusicKitApplicationPlayer: AppleMusicPlayerControlling {
         // meanwhile (a newer play, or a stop) owns the player, its book and its rows: leave
         // them alone.
         guard starts.holdsQueue(started) else { return }
-        // Removals from the queue this one replaced can't be undone into it (#944).
-        removals = []
         // After the modes and the carried songs, so its add never lands right next to theirs.
         defer { fillInLater(started) }
         soundWatch.watch("play", for: .movesOnAnotherSong, sentAt: sentAt, before: before, requestedAt: requestedAt)

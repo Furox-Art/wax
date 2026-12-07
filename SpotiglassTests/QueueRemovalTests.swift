@@ -198,6 +198,31 @@ final class QueueRemovalTests: XCTestCase {
         XCTAssertNil(h.queue.lastError)
     }
 
+    /// A newer start fails while the one it replaced is still finishing (#944): that one's
+    /// queue keeps playing, so a song removed from it meanwhile can still be put back.
+    func testARemovalWhileTheStartBeforeAFailedOneFinishesStaysUndoable() async throws {
+        let h = try await playing(songs)
+        let album = (1...5).map { "applemusic:song:album-\($0)" }
+        h.player.holdAfterQueueSet = true
+        let starting = Task { try await h.provider.play(.items(uris: album, startURI: nil), deviceID: deviceID) }
+        await waitUntil("the start holding", changes: h.player.changes) { !h.player.waitingLookups.isEmpty }
+        h.player.holdAfterQueueSet = false
+        h.player.failure = MusicPlaybackError(service: .appleMusic, reason: .notFound)
+        try? await h.provider.play(.items(uris: ["applemusic:song:failing"], startURI: nil), deviceID: deviceID)
+        h.player.failure = nil
+        h.player.advance(by: 1)
+        await h.queue.requestQueueRefresh(trigger: .event, allowsHiddenPanel: false)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [album[2]]))
+        let receipt = try XCTUnwrap(receiptResult)
+
+        h.player.releaseLookups()
+        try await starting.value
+        await h.queue.undoRemoval(receipt)
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(album.dropFirst()), "the removed song is back")
+        XCTAssertNil(h.queue.lastError)
+    }
+
     /// Removals undone since don't push an older one out of Undo (#944): the player still holds it.
     func testAnOlderRemovalStaysUndoableAfterManyUndoneOnes() async throws {
         let h = try await playing(songs)
