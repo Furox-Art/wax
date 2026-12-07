@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.181] - 2026-12-07
+
+### Fixed
+
+- With Autoplay on Spotify, a song you queued again on purpose could get a wrong song added before it. This happened when you had queued the copy from another Spotify app, like your phone, or queued another edition of the song, like a live version or remaster, in Wax. Autoplay then added a song that played before the album's copy. Autoplay now counts copies queued from another app and other editions of the song, so it adds nothing before your copy. ([#930](https://github.com/isaaclins/wax/issues/930), [#978](https://github.com/isaaclins/wax/pull/978))
+
 ## [0.8.180] - 2026-12-07
 
 ### Fixed
