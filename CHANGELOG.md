@@ -2,6 +2,17 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.180] - 2026-12-07
+
+### Fixed
+
+- Opening or closing the lyrics had a stutter. A couple of frames in the fade took longer than one screen refresh, so the animation skipped a step. The window's toolbar was rebuilding during the fade. The window's name and toolbar now change together after the lyrics fade finishes, so the fade plays without the skipped step. ([#933](https://github.com/isaaclins/wax/issues/933), [#981](https://github.com/isaaclins/wax/pull/981))
+
+### Behind the scenes
+
+- The lyrics reopen UI test could fail now and then on slow CI runners. The list snapped back to the current line after the test had scrolled it away, because an earlier scroll landed late. The test waits for the lyrics list to report its real size and scroll position before it checks, so it no longer depends on timing. ([#968](https://github.com/isaaclins/wax/issues/968), [#969](https://github.com/isaaclins/wax/pull/969))
+- A Spotify request left running after the last unit test only printed a warning, so the test run still passed. Such a request now fails the test run with an error that names the request. ([#912](https://github.com/isaaclins/wax/issues/912), [#965](https://github.com/isaaclins/wax/pull/965))
+
 ## [0.8.179] - 2026-12-07
 
 ### Fixed
