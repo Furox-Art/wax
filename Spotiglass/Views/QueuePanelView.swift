@@ -78,7 +78,6 @@ struct QueuePanelView: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.background)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: queueViewModel.lastError?.id)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: queueViewModel.lastRemoval?.id)
     }
@@ -186,6 +185,7 @@ struct QueuePanelView: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .background(QueueListHeaders())
         .focused($isListFocused)
         .onChange(of: selectedItemIDs) {
             if !selectedItemIDs.isEmpty { isListFocused = true }
@@ -643,6 +643,27 @@ struct QueueRemovalNotice: View {
             try? await Task.sleep(for: Self.visibleDuration)
             guard !Task.isCancelled else { return }
             dismiss()
+        }
+    }
+}
+
+/// Keeps the queue's section titles in place instead of floating at the top of the list (#976):
+/// a floating title draws a band of the table's own background, which showed as a light strip
+/// across the window's glass behind "Now playing".
+private struct QueueListHeaders: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ nsView: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            // The table joins the window in the same pass; it is there once that pass is done.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let table = TrackListTableFocus.table(around: self) else { return }
+                table.floatsGroupRows = false
+            }
         }
     }
 }

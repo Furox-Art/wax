@@ -271,6 +271,10 @@ struct PlaylistBrowserView: View {
                 )
                 .modifier(PlayerBarClearance(barHeight: playerBarHeight))
             }
+            // The bar over a page with a title drew its own opaque strip with a line under it,
+            // across the window's glass (#976). Hidden, it is the same as on Home, which shows no
+            // title: the glass runs up to the window's top edge.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             // The bar's items belong to the detail column, outside its `.disabled` page so Close
             // Lyrics stays usable while the lyrics cover it. The title is what pushed them to the
             // bar's trailing edge; without it on Home they slid over next to the sidebar button

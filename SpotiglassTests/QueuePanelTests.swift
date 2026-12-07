@@ -1858,3 +1858,34 @@ extension QueuePanelTests {
         XCTAssertNoThrow(try menu.inspect().find(text: remove))
     }
 }
+
+// MARK: - On the window's glass (#976)
+
+extension QueuePanelTests {
+    /// The queue sits on the window's glass, but "Now playing", floating at the top of the list,
+    /// drew a light band of the table's own background across it. Its titles stay in place now.
+    func testQueueSectionTitlesDoNotFloatOverTheGlass() async throws {
+        let playbackAPI = MockPlaybackAPI()
+        let session = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI, webCommander: MockWebPlaybackCommander()))
+        let queue = QueueViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: playbackAPI), playbackSession: session,
+            pollIntervalNanoseconds: 60_000_000_000)
+        queue.upcomingItems = (0..<3).map { index in
+            QueueItem(
+                id: "queue:rest:occurrence:\(index)", name: "Song \(index)", subtitle: "Artist", albumArtURL: nil,
+                durationMilliseconds: 1, uri: "spotify:track:\(index)")
+        }
+        let view = QueuePanelView(queueViewModel: queue, playbackViewModel: session, openArtist: { _ in })
+        let window = try XCTUnwrap(ViewTestHost.host(view, size: CGSize(width: 420, height: 640)).view.window)
+        window.orderFrontRegardless()
+        window.setContentSize(NSSize(width: 420, height: 640))
+        await AppKitTestSupport.settle()
+
+        let table = try XCTUnwrap(
+            AppKitTestSupport.tables(in: window.contentView).first, "the queue's list has no table")
+        let settled = await AppKitTestSupport.settle(until: { !table.floatsGroupRows })
+        XCTAssertTrue(settled, "the queue's section titles still float over the top of the list")
+        window.close()
+    }
+}

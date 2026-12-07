@@ -322,10 +322,13 @@ final class TrackListTableFocus {
         onDoubleClick()
     }
 
-    /// The list's table: the nearest one around the probe (the list's background) whose scroll
-    /// view covers the probe's middle. The sidebar's list is a table too, further away.
     private func findTable() -> NSTableView? {
-        guard let probe else { return nil }
+        probe.flatMap(Self.table(around:))
+    }
+
+    /// A list's table: the nearest one around `probe` (a view in the list's background) whose
+    /// scroll view covers the probe's middle. The sidebar's list is a table too, further away.
+    static func table(around probe: NSView) -> NSTableView? {
         let frame = probe.convert(probe.bounds, to: nil)
         let middle = NSPoint(x: frame.midX, y: frame.midY)
         var ancestor = probe.superview
