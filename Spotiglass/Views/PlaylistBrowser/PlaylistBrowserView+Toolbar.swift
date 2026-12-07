@@ -231,6 +231,8 @@ struct LyricsToolbarTitle: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
+            // The window's title started 12 pt further in than an item in its place.
+            .padding(.leading, 12)
             .environment(\.colorScheme, .dark)
             // VoiceOver read the window's title in the bar as the heading it is.
             .accessibilityAddTraits(.isHeader)
