@@ -173,15 +173,31 @@ class FadeFrameTests(unittest.TestCase):
     # under 50.
     BUSY = [12.5, 12.9, 17.0, 17.4, 17.4, 17.6, 18.3, 29.9]
 
+    def unlisted(self):
+        baseline = json.loads(json.dumps(self.REAL))
+        del baseline["known"]["lyrics.toggle.frames"]
+        return baseline
+
     def test_a_frame_over_one_refresh_fails(self):
-        self.assertEqual(self.judge("mac", self.frames(self.BUSY))[0],
+        self.assertEqual(self.judge("mac", self.frames(self.BUSY), self.unlisted())[0],
                          ["lyrics.toggle.frames (over its 16.7 ms)"])
+
+    # Counted per display refresh (#937), the fade is over one refresh again: a run on 2026-12-07
+    # at a load average of 5-8, checked 26.1 ms. It is listed for #987 and passes until it is
+    # twice as slow.
+    PER_REFRESH = [15.0, 15.3, 15.5, 15.5, 15.6, 16.0, 26.1, 31.0]
+
+    def test_the_fade_per_refresh_is_listed_until_987(self):
+        self.assertEqual(self.judge("mac", self.frames(self.PER_REFRESH)), ([], []))
+        twice = [t * 2.2 for t in self.PER_REFRESH]
+        self.assertEqual(self.judge("mac", self.frames(twice))[0][0].split(" ")[0], "lyrics.toggle.frames")
 
     def test_the_fade_since_933_passes(self):
         # A run on 2026-12-07 at a load average of 5: checked 12.8 ms. The slowest try is the
-        # first open, where the song's lyrics are laid out for the first time.
+        # first open, where the song's lyrics are laid out for the first time. Those were run loop
+        # passes, before #937 counted them per refresh.
         after = [25.5, 7.6, 8.4, 8.0, 12.8, 7.4, 7.7, 7.0]
-        self.assertEqual(self.judge("mac", self.frames(after)), ([], []))
+        self.assertEqual(self.judge("mac", self.frames(after), self.unlisted()), ([], []))
 
 if __name__ == "__main__":
     unittest.main()

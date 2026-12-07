@@ -131,9 +131,9 @@ final class InteractionLatencyProbe {
         var done: (InteractionLatencyProbe) async -> Void = { _ in }
         /// For an interaction that starts an animation in its first frame: how long the animation
         /// runs, and the check that what the interaction leaves for later frames is on screen by
-        /// its end. Every frame of the animation is timed as `<id>.frames`, the slowest one
-        /// counting, and held to one display refresh: a frame that takes longer makes the
-        /// animation skip a step (#752).
+        /// its end. The main thread's work in every display refresh of the animation is timed as
+        /// `<id>.frames` (#937), the slowest one counting, and held to one refresh: work that takes
+        /// longer makes the animation skip a step (#752).
         var followUp: ((InteractionLatencyProbe) -> (seconds: Double, settled: () -> Bool))? = nil
         /// Timed on one try only: for the first time something happens after launch, which the
         /// tries after it can't show again (#862).
@@ -1012,6 +1012,8 @@ final class InteractionLatencyProbe {
     }
 
     private func measure(_ step: Step, frameMilliseconds: Double) async -> [InteractionLatency.Measurement] {
+        if step.followUp != nil, let window { refreshClock.start(on: window) }
+        defer { refreshClock.stop() }
         var times: [Double] = []
         var problems: [String] = []
         var frameTimes: [Double] = []
@@ -1041,7 +1043,7 @@ final class InteractionLatencyProbe {
                     // try?: only cancelled when the app quits
                     try? await Task.sleep(for: .seconds(followUp.seconds))
                     await waitUntil { $0.followingFramesEnded }
-                    let frames = followingFrames ?? []
+                    let frames = followingFrames?.all ?? []
                     followingFrames = nil
                     if followUp.settled(), let slowest = frames.max() {
                         frameTimes.append(slowest)
@@ -1147,6 +1149,8 @@ final class InteractionLatencyProbe {
     /// started; and since when it sleeps now.
     private var sleptSeconds: CFTimeInterval = 0
     private var asleepSince: CFTimeInterval?
+    /// When the main thread last woke up.
+    private var wokeAt: CFTimeInterval = 0
 
     /// Adds up the main thread's sleep, so a frame's own work can be told from its wait (#752).
     /// The run loop sleeps after every `beforeWaiting` observer has run, the work right after a
@@ -1162,7 +1166,8 @@ final class InteractionLatencyProbe {
         ) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let since = self.asleepSince else { return }
-                self.sleptSeconds += CACurrentMediaTime() - since
+                self.wokeAt = CACurrentMediaTime()
+                self.sleptSeconds += self.wokeAt - since
                 self.asleepSince = nil
             }
         }
@@ -1186,8 +1191,10 @@ final class InteractionLatencyProbe {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
-    /// The work of each frame committed since the current try's first one, while it is timed.
-    private var followingFrames: [Double]?
+    /// The work of each display refresh since the current try's first frame, while it is timed.
+    private var followingFrames: InteractionLatency.RefreshFrames?
+    /// Where the display's refreshes fall, while a step with an animation is timed.
+    private let refreshClock = RefreshClock()
     /// Until when frames go into ``followingFrames``: the end of the animation.
     private var followingFramesEnd: CFTimeInterval = 0
     /// Whether a frame started after the animation: the last one in it has ended.
@@ -1198,11 +1205,16 @@ final class InteractionLatencyProbe {
     private func frameCommitted() {
         let now = CACurrentMediaTime()
         // From the last commit to this one, without the time the main thread slept in between
-        // (waiting for input or the display): the work of this frame.
-        // Every frame that started during the animation, so one that stalls across its end counts.
+        // (waiting for input or the display): the work of this run loop pass, which counts towards
+        // the display refresh it started in (#937).
+        // Every pass that started during the animation, so one that stalls across its end counts.
         if followingFrames != nil, !followingFramesEnded {
-            if lastCommitAt < followingFramesEnd {
-                followingFrames?.append((now - lastCommitAt - (sleptSeconds - sleptAtLastCommit)) * 1000)
+            let startedAt = max(lastCommitAt, wokeAt)
+            if startedAt < followingFramesEnd {
+                followingFrames?.add(
+                    passStartedAt: startedAt,
+                    seconds: now - lastCommitAt - (sleptSeconds - sleptAtLastCommit)
+                )
             } else {
                 followingFramesEnded = true
             }
@@ -1212,7 +1224,11 @@ final class InteractionLatencyProbe {
         guard let pending, pending.shown() else { return }
         self.pending = nil
         if let seconds = pending.recordsFramesFor {
-            followingFrames = []
+            let screenRefresh = 1.0 / Double(max(window?.screen?.maximumFramesPerSecond ?? 60, 1))
+            followingFrames = InteractionLatency.RefreshFrames(
+                deadline: refreshClock.deadline ?? now,
+                period: refreshClock.period ?? screenRefresh
+            )
             followingFramesEnded = false
             followingFramesEnd = now + seconds
         }
@@ -2303,5 +2319,32 @@ final class InteractionLatencyProbe {
             await waitUntil { $0.popOutWindow == nil }
         }
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Where the display's refreshes fall: the deadline of the latest one the display link announced,
+/// and the time between them (#937).
+@MainActor
+private final class RefreshClock: NSObject {
+    private var link: CADisplayLink?
+    private(set) var deadline: CFTimeInterval?
+    private(set) var period: CFTimeInterval?
+
+    func start(on window: NSWindow) {
+        let link = window.displayLink(target: self, selector: #selector(refreshed(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        deadline = nil
+        period = nil
+    }
+
+    @objc private func refreshed(_ link: CADisplayLink) {
+        deadline = link.targetTimestamp
+        period = link.targetTimestamp - link.timestamp
     }
 }

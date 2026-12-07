@@ -168,7 +168,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
-| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 | 42 → 15-34 → 10-12 | #752‖, fixed in #933 |
+| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 per pass; 16 per refresh | 42 → 15-34 → 10-12 per pass; 20-26 per refresh | #752‖, #933; per refresh #987 |
 | `page.search` | ⌘F opens Search | 86 | 89 | #675 |
 | `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
 | `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
@@ -267,9 +267,12 @@ Opening takes 28-41 ms. Closed, the lyrics do the same as before, so skipping is
 in four of them and 50 ms in the first, right after the load average fell from 48 (main 38-42).
 Their tries that come a frame late are #704's.
 ‖ The lyrics fade in and out over 0.22 s, and a frame that takes longer than one display refresh
-makes the fade skip a step, however soon its first frame came. `lyrics.toggle.frames` times every
-frame Core Animation commits during the fade: from one commit to the next, without the time the main
-thread slept in between, so it is the work of that frame. The slowest one counts, and it is held to
+makes the fade skip a step, however soon its first frame came. `lyrics.toggle.frames` times the
+main thread's work in every display refresh of the fade (#937). Core Animation commits once per run
+loop pass, and each pass is timed from one commit to the next, without the time the main thread
+slept in between. A pass counts towards the refresh it started in, by the display link's deadlines:
+two short passes in one refresh add up, and a pass that overran into the next refresh stays its own
+frame, apart from the pass that runs right after it without a sleep. The slowest refresh counts, and it is held to
 one refresh (`budgetMilliseconds` in the report) instead of 50 ms. Before #752 everything ⌥⌘L left
 for after its first frame ran right after it: the toolbar's items, the window's name, the player
 bar's Lyrics buttons, the page under the lyrics switching off for the keyboard and VoiceOver, the
@@ -296,9 +299,9 @@ the fade's last two frames. Three more runs with that on 2026-12-03 at a load av
 medians 13.8-17.4 ms, checked 16.0, 34.2 and 18.3 ms. Over one refresh in two of three runs, so
 `lyrics.toggle.frames` is listed under `known` for #933 (the frames two or three in) at 20 ms: it
 fails once it is twice that, as slow as before #752. A frame counts when it starts during the fade,
-so one that stalls across its end counts too, however long. It times run loop passes, which Core Animation
-commits on, not display refreshes: two short passes that share one refresh count as two frames
-(#937). Work left over from a toggle (the toolbar, the cover
+so one that stalls across its end counts too, however long. Until #937 it timed each run loop pass
+on its own, so two short passes that shared one refresh counted as two frames; the times above
+and below from before then are per pass. Work left over from a toggle (the toolbar, the cover
 and the menus, a frame each after the fade) is dropped once the lyrics toggle again, so it never
 lands in the next fade. Four runs with those, and the bar's buttons changing with the fade again, at
 a load average of 7-80: `lyrics.toggle` medians 34.7-37.5 ms, `lyrics.toggle.frames` medians
@@ -315,6 +318,10 @@ and 7.4 ms, checked 11.9, 12.4 and 9.8 ms (main the same evening at a load avera
 median 16.6 ms, checked 20.9 ms); `lyrics.toggle` medians 34.9-38.2 ms. Closing has no
 frame over 7 ms left. The slowest try is the first open of a song, whose lyrics are laid out for
 the first time once they open (about 23 ms, once per song); the checked time drops it.
+Counted per display refresh (#937), the same fade is over one refresh again: two passes of 7-8 ms
+often share a refresh. Three Release runs of only `lyrics.toggle` on 2026-12-07 at a load average
+of 5-8: `lyrics.toggle.frames` medians 15.5, 15.6 and 16.1 ms, checked 26.1, 24.1 and 19.8 ms;
+`lyrics.toggle` medians 35.5-43.7 ms. It is listed under `known` for #987 at 26 ms.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state
