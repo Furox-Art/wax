@@ -463,19 +463,23 @@ final class BrowserWindowTitleTests: XCTestCase {
         return view.convert(view.bounds, to: nil)
     }
 
-    private func hostBrowser(_ viewModel: PlaylistBrowserViewModel) throws -> NSWindow {
+    private func hostBrowser(
+        _ viewModel: PlaylistBrowserViewModel,
+        lyrics: LyricsOverlayController? = nil,
+        playbackHost: SpotiglassPlaybackHost? = nil
+    ) throws -> NSWindow {
         AppKitTestSupport.activateAppIfNeeded()
         let store = PinnedItemsStore(cache: InMemoryPinnedItemsCache())
         store.bind(userID: "u1")
         let view = PlaylistBrowserView(
             viewModel: viewModel,
-            playbackHost: SpotiglassPlaybackHost.standIn(),
+            playbackHost: playbackHost ?? SpotiglassPlaybackHost.standIn(),
             catalogProvider: MockBrowsingAPI(playlistResults: [], trackResults: [:]),
             commandPaletteManager: CommandPaletteManager(),
             signOut: {}
         )
         .pinnedItemsStore(store)
-        .environmentObject(LyricsOverlayController())
+        .environmentObject(lyrics ?? LyricsOverlayController())
         .environmentObject(try ViewTestHost.makeSettingsStore())
         .defaultAppStorage(ViewTestHost.appStorageDefaults)
         // RootView gives every screen this flexible space (#515); the real bar has it too.
@@ -501,6 +505,145 @@ final class BrowserWindowTitleTests: XCTestCase {
         )
         AppKitTestSupport.settle()
         return window
+    }
+
+    /// The bar's title as AppKit draws it (the window's title), if the bar shows one.
+    private func systemTitleField(in window: NSWindow) -> NSTextField? {
+        guard window.titleVisibility == .visible, let frame = window.contentView?.superview else { return nil }
+        func find(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, String(describing: type(of: field)).contains("TitleField"),
+                !field.isHiddenOrHasHiddenAncestor
+            {
+                return field
+            }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return find(frame)
+    }
+
+    private static func isDark(_ view: NSView) -> Bool {
+        view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    /// Whether the bar holds the lyrics' own title (``LyricsToolbarTitle``): an item with a view
+    /// and no label in the bar's leading half, where the window's title sits. The buttons there
+    /// (sidebar, Back) are labelled; Refresh, which has no label, sits at the trailing edge.
+    private static func barShowsLyricsTitle(in window: NSWindow) -> Bool {
+        window.toolbar?.items.contains { item in
+            guard let view = item.view, item.label.isEmpty, view.window != nil else { return false }
+            return view.convert(view.bounds, to: nil).midX < window.frame.width / 2
+        } ?? false
+    }
+
+    /// #934: with the light appearance the open lyrics' title was the window's title, which AppKit
+    /// draws in the light appearance's dark text, over the lyrics' dark backdrop: it barely showed.
+    /// Over the lyrics the bar shows their own title instead (drawn light, below), the window keeps
+    /// the name "Lyrics", and closing them brings the page's title back in the light appearance.
+    func testOpenLyricsReplaceTheDarkWindowTitleInTheLightAppearance() async throws {
+        let api = MockBrowsingAPI(
+            playlistResults: [.success([PlaylistBrowsingTestFixtures.playlist(id: "p1", name: "Focus")])],
+            trackResults: ["p1": [.success([PlaylistBrowsingTestFixtures.track(id: "t1")])]]
+        )
+        let viewModel = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        await viewModel.load()
+        await viewModel.selectSidebar(.playlist("p1"))
+        // A stand-in player with a paused song: the lyrics open only for one, and a real player
+        // would drop it on its fake token and close them (#754).
+        let playbackHost = SpotiglassPlaybackHost(
+            provider: SpotifyPlaybackProvider(
+                playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander()
+            ))
+        let lyrics = LyricsOverlayController()
+        let window = try hostBrowser(viewModel, lyrics: lyrics, playbackHost: playbackHost)
+        window.appearance = NSAppearance(named: .aqua)
+        let playback = playbackHost.playbackViewModel
+        playback.handle(.ready(deviceID: "device-1"))
+        playback.handle(
+            .stateChanged(
+                PlaybackNowPlaying(
+                    name: "Title", artists: ["Artist"], albumName: "Album", albumID: "album-1",
+                    albumArtURL: nil, durationMilliseconds: 180_000, positionMilliseconds: 12_000,
+                    uri: "spotify:track:lyricsTitleTrack"),
+                isPaused: true, nextTracks: []))
+        lyrics.attach(
+            playback: playback,
+            queue: QueueViewModel(
+                provider: playbackHost.playbackProvider, playbackSession: playback,
+                pollIntervalNanoseconds: 60_000_000_000),
+            lyrics: ImmersiveLyricsViewModel { _ in .instrumental },
+            navigateToArtist: { _ in },
+            navigateToAlbum: { _, _, _ in }
+        )
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: {
+                guard let field = self.systemTitleField(in: window) else { return false }
+                return field.stringValue == "Focus" && !Self.isDark(field)
+            }),
+            "the page's title isn't in the bar in the light appearance"
+        )
+        let queueBefore = try XCTUnwrap(queueButtonFrame(in: window))
+
+        lyrics.isPresented = true
+        let lyricsTitle = ViewTestHost.localizedString("playback.controls.lyrics")
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: {
+                window.title == lyricsTitle && Self.barShowsLyricsTitle(in: window)
+            }),
+            "the lyrics' own title never showed in the bar"
+        )
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { lyrics.toolbarPresentation.isPresented }),
+            "the bar's buttons never followed the lyrics")
+        await AppKitTestSupport.settle()
+        XCTAssertTrue(lyrics.isPresented, "the lyrics closed by themselves")
+        XCTAssertEqual(window.title, lyricsTitle, "the window keeps the lyrics' name for the Window menu and VoiceOver")
+        if let field = systemTitleField(in: window), !Self.isDark(field) {
+            XCTFail(
+                "the window's title is drawn in the light appearance's dark text over the lyrics: \(field.stringValue)")
+        }
+        XCTAssertTrue(Self.barShowsLyricsTitle(in: window))
+        let queueOpen = try XCTUnwrap(queueButtonFrame(in: window), "the queue button left the bar")
+        XCTAssertGreaterThan(queueOpen.minX, window.frame.width / 2, "the bar's buttons left the trailing edge")
+
+        lyrics.isPresented = false
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: {
+                guard let field = self.systemTitleField(in: window) else { return false }
+                return field.stringValue == "Focus" && !Self.isDark(field) && !Self.barShowsLyricsTitle(in: window)
+                    && !lyrics.toolbarPresentation.isPresented
+            }),
+            "closing the lyrics didn't bring the page's title back in the light appearance: "
+                + "\(systemTitleField(in: window).map { "\($0.stringValue) dark \(Self.isDark($0))" } ?? "no title") "
+                + "lyrics title \(Self.barShowsLyricsTitle(in: window))"
+        )
+        await AppKitTestSupport.settle()
+        let queueAfter = try XCTUnwrap(queueButtonFrame(in: window))
+        XCTAssertEqual(queueAfter.minX, queueBefore.minX, accuracy: 0.5, "the bar's buttons moved")
+    }
+
+    /// #934: the lyrics' title in the bar is light in the light appearance too, as their own lines
+    /// are on their dark backdrop.
+    func testLyricsToolbarTitleIsLightInTheLightAppearance() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let renderer = ImageRenderer(
+                content: LyricsToolbarTitle().environment(\.colorScheme, scheme).padding(4))
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage, "the title should render")
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            var inked = 0
+            var darkInk = 0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                        color.alphaComponent > 0.6
+                    else { continue }
+                    inked += 1
+                    if color.brightnessComponent < 0.7 { darkInk += 1 }
+                }
+            }
+            XCTAssertGreaterThan(inked, 20, "the title drew nothing in \(scheme)")
+            XCTAssertEqual(darkInk, 0, "the title has dark text in \(scheme), which barely shows on the lyrics")
+        }
     }
 
     /// Launch lands on Home, then a playlist, then back to Home: the bar shows no

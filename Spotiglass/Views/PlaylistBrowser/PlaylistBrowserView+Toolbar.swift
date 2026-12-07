@@ -117,6 +117,9 @@ struct PlaylistBrowserPrefetchProgressToolbarItem: View {
 /// the lyrics swaps them without running the browser's body (#674).
 struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
     @ObservedObject var presentation: LyricsPresentationState
+    /// The bar's title over the open lyrics (#934). It changes with the window's name
+    /// (``LyricsAwareWindowTitle``), not after the fade with the buttons.
+    @ObservedObject var titlePresentation: LyricsPresentationState
     @ObservedObject var viewModel: PlaylistBrowserViewModel
     /// Only its button observes it, so opening the queue doesn't run the toolbar again (#673).
     let queuePanel: StoredFlag
@@ -130,9 +133,18 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
     let refreshButton: RefreshButton
 
     var body: some ToolbarContent {
+        // Over the lyrics the bar shows their own title, drawn in the lyrics' colors: AppKit drew
+        // the window's title in the light appearance's dark text over their dark backdrop (#934).
+        if titlePresentation.isPresented {
+            ToolbarItem(placement: .navigation) {
+                LyricsToolbarTitle()
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         // The title is what pushed the items to the bar's trailing edge; without it on Home they
-        // slid over next to the sidebar button. A flexible space takes its place (#495).
-        if !(presentation.isPresented || pageShowsTitle) {
+        // slid over next to the sidebar button. A flexible space takes its place (#495), and the
+        // lyrics' own title above.
+        if titlePresentation.isPresented || !pageShowsTitle {
             ToolbarSpacer(.flexible)
         }
         if let progress = viewModel.prefetchAllPlaylistsProgress {
@@ -203,7 +215,26 @@ struct LyricsAwareWindowTitle: ViewModifier {
         let lyrics = presentation.isPresented
         content
             .navigationTitle(lyrics ? SpotiglassL10n.string("playback.controls.lyrics") : pageTitle)
-            .toolbar(removing: lyrics || pageShowsTitle ? nil : .title)
+            // Over the lyrics the bar shows ``LyricsToolbarTitle`` in place of the window's title.
+            .toolbar(removing: !lyrics && pageShowsTitle ? nil : .title)
+    }
+}
+
+/// "Lyrics" in the bar while they are open, as the window's title looks in the dark appearance,
+/// whatever the app's: the lyrics' backdrop is dark in both, and the light appearance's dark
+/// title barely showed on it (#934). The window keeps the same name (``LyricsAwareWindowTitle``),
+/// which is what the Window menu and Mission Control read.
+struct LyricsToolbarTitle: View {
+    var body: some View {
+        Text(SpotiglassL10n.string("playback.controls.lyrics"))
+            // The window title's font in the bar (macOS 26).
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .environment(\.colorScheme, .dark)
+            // VoiceOver read the window's title in the bar as the heading it is.
+            .accessibilityAddTraits(.isHeader)
+            .hiddenFromAccessibilityBehindPalette()
     }
 }
 
