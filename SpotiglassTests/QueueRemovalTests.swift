@@ -133,6 +133,38 @@ final class QueueRemovalTests: XCTestCase {
         XCTAssertFalse(logged.isEmpty, "the failed undo reaches the log")
     }
 
+    /// Songs removed, then another album started, then ⌘Z (#944): the removal belonged to the queue
+    /// the start replaced, so the new album's queue stays as it is, and no error shows.
+    func testUndoAfterAnotherStartLeavesTheNewQueueAlone() async throws {
+        let h = try await playing(songs)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [songs[2], songs[5]]))
+        let receipt = try XCTUnwrap(receiptResult)
+        let album = (1...5).map { "applemusic:song:album-\($0)" }
+        try await h.provider.play(.items(uris: album, startURI: nil), deviceID: deviceID)
+        h.player.advance(by: 1)
+        await h.queue.requestQueueRefresh(trigger: .event, allowsHiddenPanel: false)
+
+        await h.queue.undoRemoval(receipt)
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(album.dropFirst()), "none of the old album's songs went in")
+        XCTAssertEqual(h.queue.upcomingItems.map(\.uri), Array(album.dropFirst()))
+        XCTAssertNil(h.queue.lastError, "an undo the start ended does nothing, quietly")
+    }
+
+    /// A start that fails leaves the queue as it was (#944): the removal's Undo still puts the songs back.
+    func testUndoAfterAFailedStartStillPutsTheSongsBack() async throws {
+        let h = try await playing(songs)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [songs[2]]))
+        let receipt = try XCTUnwrap(receiptResult)
+        h.player.failure = MusicPlaybackError(service: .appleMusic, reason: .notFound)
+        try? await h.provider.play(.items(uris: ["applemusic:song:album-1"], startURI: nil), deviceID: deviceID)
+        h.player.failure = nil
+
+        await h.queue.undoRemoval(receipt)
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(songs.dropFirst()))
+    }
+
     /// Clear takes out everything after the current song (also what the panel doesn't list), the
     /// current song keeps playing, and Undo brings it all back.
     func testClearRemovesEverythingAfterTheCurrentSongAndUndoBringsItBack() async throws {

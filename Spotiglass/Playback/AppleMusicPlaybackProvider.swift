@@ -115,6 +115,10 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
     /// Bumped by every disconnect: an add still looking up its song when the session ended
     /// leaves the queue alone.
     private var session: UInt64 = 0
+    /// The removals made in the queue the player holds now, for Undo (#944). A start that sets
+    /// a new queue empties it: an Undo of a removal from the queue it replaced does nothing
+    /// instead of putting those songs into the new one. As many as the player keeps for Undo.
+    private var undoableRemovals: [UUID] = []
     /// The generation of the play still running, if the latest play hasn't finished yet.
     private var runningPlayGeneration: UInt64?
     /// Queue reads waiting for the latest play. A newer play takes them over, so a read never
@@ -190,6 +194,8 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
             // waiting for it (``latestPlay``) sees it; a play that failed leaves the old queue
             // hidden, and one that outlived a sign-out doesn't count.
             if let self, self.session == session { self.isSessionEnded = false }
+            // The removals so far were from the queue this play replaced (#944).
+            self?.undoableRemovals = []
         }
         runningPlayGeneration = generation
         latestPlay = Task { [weak self] in
@@ -454,19 +460,21 @@ extension AppleMusicPlaybackProvider: MusicQueueEditing {
                 currentURI: player.readState().current?.uri,
                 seen: seen
             )
-            return player.removeUpcoming(at: positions)
+            return self.undoable(player.removeUpcoming(at: positions))
         }
     }
 
     func clearUpcomingQueue() async throws -> QueueRemovalReceipt {
         try await edit { [player] in
-            player.removeUpcoming(at: Array(player.readUpcoming().indices))
+            self.undoable(player.removeUpcoming(at: Array(player.readUpcoming().indices)))
         }
     }
 
     func restoreToQueue(_ receipt: QueueRemovalReceipt) async throws {
         let session = session
         try await edit { [weak self, player] in
+            // Made in a queue a start has replaced since (#944): its songs don't belong in this one.
+            guard let self, self.undoableRemovals.contains(receipt.id) else { throw CancellationError() }
             try await player.restoreUpcoming(
                 receipt,
                 isCurrent: { [weak self] in
@@ -475,6 +483,18 @@ extension AppleMusicPlaybackProvider: MusicQueueEditing {
                 })
         }
     }
+
+    /// Notes a removal as undoable in the current queue.
+    private func undoable(_ receipt: QueueRemovalReceipt) -> QueueRemovalReceipt {
+        guard receipt.count > 0 else { return receipt }
+        undoableRemovals.append(receipt.id)
+        if undoableRemovals.count > Self.removalUndoLimit {
+            undoableRemovals.removeFirst(undoableRemovals.count - Self.removalUndoLimit)
+        }
+        return receipt
+    }
+
+    private static let removalUndoLimit = 10
 }
 
 /// The titles of the songs I put right after the current one since the last start began (until
