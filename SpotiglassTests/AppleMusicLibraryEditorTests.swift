@@ -1467,10 +1467,19 @@ final class MockLibraryLookup: AppleMusicLibraryLookup, @unchecked Sendable {
     var catalogAlbumTracksError: Error?
     /// Awaited by the album songs read before it answers, while set.
     var catalogAlbumTracksGate: (@Sendable () async -> Void)?
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    private let catalogAlbumTracksLock = NSLock()
+    private var recordedCatalogAlbumTracksCalls: [[String]] = []
+    /// The album IDs of each album songs read, in the order they came in.
+    var catalogAlbumTracksCalls: [[String]] {
+        catalogAlbumTracksLock.withLock { recordedCatalogAlbumTracksCalls }
+    }
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
+        catalogAlbumTracksLock.withLock { recordedCatalogAlbumTracksCalls.append(albumIDs) }
         await catalogAlbumTracksGate?()
         if let catalogAlbumTracksError { throw catalogAlbumTracksError }
-        return albumIDs.flatMap { catalogAlbumTracksByID[$0] ?? [] }
+        return albumIDs.compactMap { id in
+            catalogAlbumTracksByID[id].map { CatalogAlbumTracks(albumID: id, tracks: $0) }
+        }
     }
 
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference] {
@@ -2478,7 +2487,7 @@ private final class RegistryLookup: AppleMusicLibraryLookup, @unchecked Sendable
     }
 
     func catalogTracks(ids: [String]) async throws -> [MusicTrack] { [] }
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] { [] }
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] { [] }
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference] { [] }
     func playlist(id: String) async throws -> AppleMusicPlaylistReference? { playlists[id] }
     func libraryIdentity(of reference: AppleMusicSongReference) async throws -> AppleMusicSongIdentity? { nil }
@@ -3031,7 +3040,7 @@ private final class RegistryBackedLookup: AppleMusicLibraryLookup, @unchecked Se
     }
 
     func catalogTracks(ids: [String]) async throws -> [MusicTrack] { try await base.catalogTracks(ids: ids) }
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
         try await base.catalogAlbumTracks(albumIDs: albumIDs)
     }
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference] { try await base.albums(ids: ids) }

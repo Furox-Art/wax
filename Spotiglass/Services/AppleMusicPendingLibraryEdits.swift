@@ -281,6 +281,12 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     /// went out and the songs removed from the library since: the next Liked Songs read tries
     /// again (#760).
     private var albumsAwaitingSongs: [String: AlbumAwaitingSongs] = [:]
+    /// Songs removed from the library while albums wait for their songs, numbered in order and
+    /// kept once for all of them: each album takes the ones from after its save (#923). Only
+    /// the ones a waiting album still needs are kept, at most `maxEntries`.
+    private var removalsWhileAlbumsAwait: [(number: Int, keys: Set<String>)] = []
+    /// The number the next removal gets.
+    private var nextRemovalNumber = 0
     private var createdPlaylists: [(summary: MusicPlaylistSummary, existingIDsWithSameName: Set<String>, at: Date)] = []
     /// The playlists (ID and name as sent) the last library read listed, for a create whose own
     /// read fails: those are the playlists it knows were there (#596).
@@ -350,6 +356,7 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         savedAlbums = [:]
         removedAlbums = [:]
         albumsAwaitingSongs = [:]
+        removalsWhileAlbumsAwait = []
         createdPlaylists = []
         lastListedPlaylists = nil
         forgottenListings += 1
@@ -398,8 +405,12 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             trim(&removedSongs)
             // Kept with each album still waiting for its songs: a read that no longer lists the
             // song ends the removal, and the album's songs read later must not bring it back.
-            for catalogID in albumsAwaitingSongs.keys {
-                albumsAwaitingSongs[catalogID]?.removedSince.append(keys)
+            if !albumsAwaitingSongs.isEmpty {
+                removalsWhileAlbumsAwait.append((nextRemovalNumber, keys))
+                nextRemovalNumber += 1
+                if removalsWhileAlbumsAwait.count > Self.maxEntries {
+                    removalsWhileAlbumsAwait.removeFirst(removalsWhileAlbumsAwait.count - Self.maxEntries)
+                }
             }
             // A playlist with no record: the last read that lists the song knows where it was.
             for (id, var read) in lastReads {
@@ -439,13 +450,16 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     /// finds them (#760).
     func recordAlbumAwaitingSongs(catalogID: String, requestedAt: Date) {
         locked {
-            albumsAwaitingSongs[catalogID] = AlbumAwaitingSongs(requestedAt: requestedAt, at: now())
+            albumsAwaitingSongs[catalogID] = AlbumAwaitingSongs(
+                requestedAt: requestedAt, at: now(), firstRemoval: nextRemovalNumber
+            )
             if albumsAwaitingSongs.count > Self.maxEntries {
                 for (key, _) in albumsAwaitingSongs.sorted(by: { $0.value.at < $1.value.at })
                     .prefix(albumsAwaitingSongs.count - Self.maxEntries)
                 {
                     albumsAwaitingSongs[key] = nil
                 }
+                dropRemovalsNoAlbumAwaits()
             }
         }
     }
@@ -464,13 +478,28 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     func takeAlbumAwaitingSongs(catalogID: String) -> AlbumAwaitingSongs? {
         locked {
             expire()
-            return albumsAwaitingSongs.removeValue(forKey: catalogID)
+            guard var album = albumsAwaitingSongs.removeValue(forKey: catalogID) else { return nil }
+            album.removedSince = removalsWhileAlbumsAwait.filter { $0.number >= album.firstRemoval }.map(\.keys)
+            dropRemovalsNoAlbumAwaits()
+            return album
         }
     }
 
     /// The album was removed again.
     func forgetAlbumAwaitingSongs(catalogID: String) {
-        locked { albumsAwaitingSongs[catalogID] = nil }
+        locked {
+            albumsAwaitingSongs[catalogID] = nil
+            dropRemovalsNoAlbumAwaits()
+        }
+    }
+
+    /// Removals from before the save of every album still waiting can't matter any more.
+    private func dropRemovalsNoAlbumAwaits() {
+        guard let first = albumsAwaitingSongs.values.map(\.firstRemoval).min() else {
+            removalsWhileAlbumsAwait = []
+            return
+        }
+        removalsWhileAlbumsAwait.removeAll { $0.number < first }
     }
 
     func recordRemovedAlbum(_ id: String) {
@@ -1353,6 +1382,7 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
         savedAlbums = savedAlbums.filter { $0.value >= cutoff }
         removedAlbums = removedAlbums.filter { $0.value >= cutoff }
         albumsAwaitingSongs = albumsAwaitingSongs.filter { $0.value.at >= cutoff }
+        dropRemovalsNoAlbumAwaits()
         createdPlaylists.removeAll { $0.at < cutoff }
         renamedPlaylists = renamedPlaylists.filter { $0.value.at >= cutoff }
         deletedPlaylists = deletedPlaylists.filter { $0.value >= cutoff }
@@ -1389,6 +1419,9 @@ struct AlbumAwaitingSongs {
     let requestedAt: Date
     /// When it was recorded, for expiry.
     let at: Date
-    /// The keys of songs removed from the library since: they stay out when the songs are read.
+    /// The number of the first song removal from after the save.
+    let firstRemoval: Int
+    /// The keys of songs removed from the library since, filled in when the album is taken:
+    /// they stay out when the songs are read.
     var removedSince: [Set<String>] = []
 }

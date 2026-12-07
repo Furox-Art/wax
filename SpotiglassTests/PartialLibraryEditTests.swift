@@ -933,6 +933,76 @@ final class PartialLibraryEditTests: XCTestCase {
         releaseLookup.yield()
     }
 
+    /// I save 250 albums while their songs can't be read (#923). The next Liked Songs read looks
+    /// them up in batches the catalog accepts, not one request per album, and shows them all.
+    func testManyAlbumsWaitingForTheirSongsAreReadInBatches() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        let albumIDs = (1...250).map { String(1000 + $0) }
+        for id in albumIDs {
+            lookup.catalogAlbumTracksByID[id] = [Self.albumTrack(id: "9\(id)", name: "Song of \(id)")]
+        }
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        try await editor.saveAlbums(ids: albumIDs)
+        XCTAssertEqual(lookup.catalogAlbumTracksCalls.count, 1, "the save's own read")
+        lookup.catalogAlbumTracksError = nil
+
+        await editor.showSongsOfSavedAlbums()
+
+        let reads = lookup.catalogAlbumTracksCalls.dropFirst()
+        XCTAssertEqual(reads.count, 3)
+        XCTAssertEqual(reads.map(\.count).sorted(), [50, 100, 100])
+        XCTAssertEqual(Set(reads.joined()), Set(albumIDs))
+        let liked = editor.pending.applied(toLibrarySongs: [], isComplete: false)
+        XCTAssertEqual(Set(liked.map(\.id)), Set(albumIDs.map { "9\($0)" }))
+
+        await editor.showSongsOfSavedAlbums()
+        XCTAssertEqual(lookup.catalogAlbumTracksCalls.count, 4, "nothing waits any more")
+    }
+
+    /// One batch of waiting albums can't be read: its albums wait for the next read, the other
+    /// batch's songs show.
+    func testAFailedBatchLeavesOnlyItsAlbumsWaiting() async throws {
+        let lookup = FailingBatchLookup(failing: "1101")
+        let pending = AppleMusicPendingLibraryEdits()
+        let editor = AppleMusicLibraryEditor(
+            lookup: lookup, cloud: MockCloudLibrary(), musicApp: MockMusicApp(), pending: pending,
+            songReferences: AppleMusicSongReferenceRegistry())
+        let albumIDs = (1...150).map { String(1000 + $0) }
+        for id in albumIDs {
+            pending.recordAlbumAwaitingSongs(catalogID: id, requestedAt: Date())
+        }
+
+        await editor.showSongsOfSavedAlbums()
+
+        XCTAssertEqual(Set(pending.albumIDsAwaitingSongs), Set(albumIDs.dropFirst(100)))
+        XCTAssertEqual(pending.applied(toLibrarySongs: [], isComplete: false).count, 100)
+    }
+
+    /// Songs removed while albums wait are kept once for all of them, and only as many as the
+    /// other pending edits (#923). An album only leaves out the songs removed after its save.
+    func testRemovalsKeptForWaitingAlbumsAreBoundedAndOnlyFromAfterTheirSave() {
+        let pending = AppleMusicPendingLibraryEdits()
+        pending.recordRemovedSong(["before"])
+        pending.recordAlbumAwaitingSongs(catalogID: "1", requestedAt: Date())
+        pending.recordRemovedSong(["between"])
+        pending.recordAlbumAwaitingSongs(catalogID: "2", requestedAt: Date())
+        for index in 0..<(AppleMusicPendingLibraryEdits.maxEntries + 100) {
+            pending.recordRemovedSong(["song \(index)"])
+        }
+
+        let second = pending.takeAlbumAwaitingSongs(catalogID: "2")
+        XCTAssertEqual(second?.removedSince.count, AppleMusicPendingLibraryEdits.maxEntries)
+        XCTAssertEqual(second?.removedSince.last, ["song \(AppleMusicPendingLibraryEdits.maxEntries + 99)"])
+        XCTAssertFalse(second?.removedSince.contains(["between"]) ?? true)
+        let first = pending.takeAlbumAwaitingSongs(catalogID: "1")
+        XCTAssertEqual(first?.removedSince.count, AppleMusicPendingLibraryEdits.maxEntries)
+        XCTAssertFalse(first?.removedSince.contains(["before"]) ?? true)
+
+        // No album waits: the removals are gone, a later save starts with none.
+        pending.recordAlbumAwaitingSongs(catalogID: "3", requestedAt: Date())
+        XCTAssertEqual(pending.takeAlbumAwaitingSongs(catalogID: "3")?.removedSince, [])
+    }
+
     /// I remove the album again before its songs could be read: they don't show up afterwards.
     func testASavedAlbumRemovedBeforeItsSongsWereReadDoesNotBringThemBack() async throws {
         let (editor, lookup, _) = appleMusicEditor()
@@ -1220,4 +1290,30 @@ private final class AccountMusicAuthorization: AppleMusicAuthorizing, @unchecked
     func isSignedInToMusic() async -> Bool? { signedIn }
     func accountChanges() -> AsyncStream<Void> { changes.stream }
     func accountIdentity() async -> String? { account }
+}
+
+/// Answers album songs reads with one song per album, except that a batch with `failing` in it
+/// fails.
+private final class FailingBatchLookup: AppleMusicLibraryLookup, @unchecked Sendable {
+    let failing: String
+    init(failing: String) { self.failing = failing }
+
+    func songs(ids: [String]) async throws -> [AppleMusicSongReference] { [] }
+    func catalogTracks(ids: [String]) async throws -> [MusicTrack] { [] }
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
+        if albumIDs.contains(failing) { throw URLError(.timedOut) }
+        return albumIDs.map { id in
+            CatalogAlbumTracks(
+                albumID: id,
+                tracks: [
+                    MusicTrack(
+                        id: "9\(id)", name: id, artists: ["Kraftwerk"], albumArtworkURL: nil,
+                        durationMilliseconds: 1000, isExplicit: false, isPlayable: true, linkedFromID: nil,
+                        uri: "applemusic:song:9\(id)")
+                ])
+        }
+    }
+    func albums(ids: [String]) async throws -> [AppleMusicAlbumReference] { [] }
+    func playlist(id: String) async throws -> AppleMusicPlaylistReference? { nil }
+    func libraryIdentity(of reference: AppleMusicSongReference) async throws -> AppleMusicSongIdentity? { nil }
 }

@@ -210,17 +210,17 @@ struct MusicKitLibraryLookup: AppleMusicLibraryLookup {
         return tracks
     }
 
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
         try await MusicKitContentSource.logged("library editor catalog album tracks read (\(albumIDs.count) albums)") {
             () async throws in
             try await unloggedCatalogAlbumTracks(albumIDs: albumIDs)
         }
     }
 
-    private func unloggedCatalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    private func unloggedCatalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
         let catalogIDs = albumIDs.filter(Self.isCatalogID)
         guard !catalogIDs.isEmpty else { return [] }
-        var tracks: [MusicTrack] = []
+        var albums: [CatalogAlbumTracks] = []
         for batch in Self.batches(catalogIDs) {
             var request = MusicCatalogResourceRequest<Album>(matching: \.id, memberOf: batch.map { MusicItemID($0) })
             request.properties = [.tracks]
@@ -231,10 +231,15 @@ struct MusicKitLibraryLookup: AppleMusicLibraryLookup {
                     limit: .max,
                     relationship: AppleMusicCatalogRelationship(kind: "albums", id: album.id.rawValue, name: "tracks")
                 )
-                tracks += albumTracks.map { AppleMusicItemMapping.track($0, album: album) }
+                albums.append(
+                    CatalogAlbumTracks(
+                        albumID: album.id.rawValue,
+                        tracks: albumTracks.map { AppleMusicItemMapping.track($0, album: album) }
+                    )
+                )
             }
         }
-        return tracks
+        return albums
     }
 
     /// Track batches one library album reads at most; only stops a runaway chain of batches.
