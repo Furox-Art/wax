@@ -118,10 +118,12 @@ struct PlaylistBrowserPrefetchProgressToolbarItem: View {
 struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
     @ObservedObject var presentation: LyricsPresentationState
     @ObservedObject var viewModel: PlaylistBrowserViewModel
+    /// Back and whether the page shows its title in the bar (not on Home, #495; the lyrics always
+    /// do). Observed here, not by the window, so a page change runs the toolbar and not every
+    /// view of the browser (#799).
+    @ObservedObject var navigation: BrowserNavigationState
     /// Only its button observes it, so opening the queue doesn't run the toolbar again (#673).
     let queuePanel: StoredFlag
-    /// Whether the page shows its title in the bar (not on Home, #495); the lyrics always do.
-    let pageShowsTitle: Bool
     let canDisconnect: Bool
     let disconnectHint: String
     let confirmDisconnect: () -> Void
@@ -143,7 +145,7 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
         // The title is what pushed the items to the bar's trailing edge; without it on Home they
         // slid over next to the sidebar button. A flexible space takes its place (#495), and the
         // lyrics' own title above.
-        if presentation.isPresented || !pageShowsTitle {
+        if presentation.isPresented || !BrowserToolbarPresentation.showsTitleInToolbar(for: navigation.breadcrumbPath) {
             ToolbarSpacer(.flexible)
         }
         if let progress = viewModel.prefetchAllPlaylistsProgress {
@@ -157,7 +159,7 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
         // Only once there is somewhere to go back to, like Music: at the
         // root a dimmed chevron would sit beside the title doing nothing.
         // Back belongs to the page under the lyrics, so it leaves with that page (#438).
-        if !presentation.isPresented, viewModel.canNavigateBack {
+        if !presentation.isPresented, navigation.canNavigateBack {
             ToolbarItem(placement: .navigation) {
                 NavigationToolbarChrome(viewModel: viewModel)
                     .hiddenFromAccessibilityBehindPalette()
@@ -207,11 +209,21 @@ struct BrowserToolbarItems<RefreshButton: View>: ToolbarContent {
 /// lyrics' state itself, so the browser's body doesn't run when they open or close (#674).
 struct LyricsAwareWindowTitle: ViewModifier {
     @ObservedObject var presentation: LyricsPresentationState
-    let pageTitle: String
-    let pageShowsTitle: Bool
+    /// Where you are, Home at the root unless nothing is selected. Observed here so a page change
+    /// renames the window without running the browser's body (#799).
+    @ObservedObject var navigation: BrowserNavigationState
+    @Environment(\.spotiglassLocale) private var spotiglassLocale
 
     func body(content: Content) -> some View {
         let lyrics = presentation.isPresented
+        let pageTitle = BrowserToolbarPresentation.windowTitle(
+            for: navigation.breadcrumbPath,
+            selection: navigation.sidebarSelection,
+            locale: spotiglassLocale
+        )
+        // The window keeps its name everywhere; only the bar above Home, which has its own
+        // greeting, shows none (#495).
+        let pageShowsTitle = BrowserToolbarPresentation.showsTitleInToolbar(for: navigation.breadcrumbPath)
         content
             .navigationTitle(lyrics ? SpotiglassL10n.string("playback.controls.lyrics") : pageTitle)
             // Over the lyrics the bar shows ``LyricsToolbarTitle`` in place of the window's title.
@@ -236,6 +248,34 @@ struct LyricsToolbarTitle: View {
             // VoiceOver read the window's title in the bar as the heading it is.
             .accessibilityAddTraits(.isHeader)
             .hiddenFromAccessibilityBehindPalette()
+    }
+}
+
+/// Back comes and goes in the toolbar with a short fade. Its own modifier, so only it observes the
+/// browser's place, not the window around it (#799).
+struct BackButtonAppearance: ViewModifier {
+    @ObservedObject var navigation: BrowserNavigationState
+
+    func body(content: Content) -> some View {
+        content.animation(.easeOut(duration: 0.2), value: navigation.canNavigateBack)
+    }
+}
+
+/// What the browser does when it goes somewhere else, run from a view of its own in the
+/// background: the window's body doesn't observe where the browser is, so a page change doesn't
+/// run it and with it every column (#799).
+struct BrowserNavigationReactions: View {
+    @ObservedObject var navigation: BrowserNavigationState
+    let viewModel: PlaylistBrowserViewModel
+    let selectionChanged: () -> Void
+    let canNavigateBackChanged: (Bool) -> Void
+    let coveredPageChanged: (LyricsCoveredPage, LyricsCoveredPage) -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: navigation.sidebarSelection) { _, _ in selectionChanged() }
+            .onChange(of: navigation.canNavigateBack) { _, newValue in canNavigateBackChanged(newValue) }
+            .onChange(of: LyricsCoveredPage(viewModel)) { oldPage, newPage in coveredPageChanged(oldPage, newPage) }
     }
 }
 

@@ -3,6 +3,9 @@ import SwiftUI
 
 struct PlaylistBrowserSidebar: View {
     @ObservedObject var viewModel: PlaylistBrowserViewModel
+    /// The selection, which the browser doesn't announce itself: a page change runs the sidebar
+    /// without running every other view of the browser first (#799).
+    @ObservedObject var navigation: BrowserNavigationState
     /// Not observed: the rows read their own playing state, and the scroll to the playing
     /// playlist follows ``PlaybackSessionViewModel/activePlaylistID`` alone (#422).
     let playbackViewModel: PlaybackSessionViewModel
@@ -36,7 +39,7 @@ struct PlaylistBrowserSidebar: View {
             let _ = ViewBodyTally.record("PlaylistBrowserSidebar")
         #endif
         ScrollViewReader { proxy in
-            List(selection: $viewModel.sidebarSelection) {
+            List(selection: $navigation.sidebarSelection) {
                 Section {
                     // First in Library, like Spotify's Search at the top of its sidebar. Pins and
                     // Home follow in the order the user dragged them into (pins above Home by
@@ -55,6 +58,7 @@ struct PlaylistBrowserSidebar: View {
                         playlistState: viewModel.playlistState,
                         likedSongsStubRow: likedSongsStubRow,
                         viewModel: viewModel,
+                        navigation: navigation,
                         playbackViewModel: playbackViewModel,
                         playlistSummaryFromRow: playlistSummaryFromRow
                     )
@@ -65,7 +69,7 @@ struct PlaylistBrowserSidebar: View {
             .dropDestination(for: PinnedItemTransfer.self) { transfers, _ in
                 pinDroppedTransfers(transfers)
             }
-            .onChange(of: viewModel.sidebarSelection) { oldValue, newValue in
+            .onChange(of: navigation.sidebarSelection) { oldValue, newValue in
                 onSidebarListSelectionChange(oldValue, newValue)
             }
             // The first value is the playlist playing already: like `onChange`, only a new one scrolls.
@@ -168,7 +172,7 @@ struct PlaylistBrowserSidebar: View {
         case .home:
             LibraryHomeSidebarRow()
         case .pinned(let item):
-            PinnedSidebarLibraryRow(item: item, isSelected: viewModel.sidebarSelection == .pinnedItem(item.id))
+            PinnedSidebarLibraryRow(item: item, isSelected: navigation.sidebarSelection == .pinnedItem(item.id))
         }
     }
 }

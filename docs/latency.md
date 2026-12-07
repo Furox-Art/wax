@@ -185,9 +185,9 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
 | `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 per pass; 16 per refresh | 42 → 15-34 → 10-12 per pass; 20-26 per refresh | #752‖, #933; per refresh #987 |
-| `page.search` | ⌘F opens Search | 86 | 89 | #675 |
-| `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
-| `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
+| `page.search` | ⌘F opens Search | 86 → 25-27 | 89 → 28-30 | fixed in #701 and #799° |
+| `page.back` | ⌘[ goes back a page | 41-62 → 35-38 → 24-28 | 45-63 → 38-48 → 30-42 | #730, fixed with #799° (was never) |
+| `page.sidebarClick` | Click a playlist in the sidebar | 60 → 34-45 | 66 → 46-55 | #675° |
 | `playback.toggle.longList` | Space with the 1000-song playlist open | 40-52 → 30-36 → 31-35 | 44-63 → 31-48 → 32-45 | #678, #726§ |
 | `list.scroll` | Scrolling a 1000-song playlist | 30 | 37 | |
 | `settings.open` | ⌘, opens Settings (Settings on screen) | 99 → 43-53 | 113 → 46-61 | #676 |
@@ -203,7 +203,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `switcher.open` | Click the service switcher (its list opens) | 21-22 | 26-27 | |
 | `service.switch` | ⌃1 / ⌃2 switches to the other service (it shows with its sidebar's playlists) | 81-95 | 92-102 | #939 |
 | `queue.remove` | Remove on a song in Apple Music's queue (its row has left the panel) | 39-40 | 41-45 | |
-| `palette.pick` | Return on a highlighted palette result (palette closed, page open) | 48-50 | 50-60 | #799 |
+| `palette.pick` | Return on a highlighted palette result (palette closed, page open) | 48-50 → 32-42 | 50-60 → 38-45 | #799° |
 | `palette.pin` | ⌘↩ on a highlighted palette result (the pin is there) | 67-76 → 23-38 | 74-79 → 33-41 | #797 § |
 | `settings.colorScheme` | Click Light or Dark in Settings (the main window has turned) | 158-164 → 109-122 | 168-178 → 123 | #796¶ |
 | `settings.language` | Click another language in Settings (the app speaks it) | 157-169 → 109-112 | 162-177 → 119 | #796¶ |
@@ -374,6 +374,13 @@ when Return on a result in the same run was slow too (checked 48 and 57; 47-57 o
 root, the whole browser twice, the open page and every visible song row before it showed. Now it
 renders the new pin's row in the Library and the pinned item's own row: the views
 that show pins read them themselves, and the root and the browser only act on them.
+° After #799 (2026-12-07, Release, three runs of each build back to back with only the page and palette
+steps; main at load 8-15, the change at load 32-52): where the browser is (the sidebar's selection,
+the title's trail and Back) is observed on its own, so a page change first runs only the sidebar,
+the toolbar and the window title instead of every view of the browser. Main gave Return on a palette
+result 49-52 / 51-66 ms, a sidebar click 56-65 / 62-77, ⌘F 34-41 / 40-45 and Back 30-33 / 37-47; with
+the change 32-42 / 38-45, 34-45 / 46-55, 25-27 / 28-30 and 24-28 / 30-42. What is left of a pick is
+the palette's own close: Esc alone took 42 / 49 in the same runs.
 ¶ After #796's first part (2026-12-02, two Release runs at load 13-23; in the second, another app
 held the key window for three tries of each step, so only the first has a checked time): a settings edit no longer
 re-runs the app's scenes and rebuilds the menu bar (an unrelated setting took 59 ms, now 33-35),

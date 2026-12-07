@@ -33,21 +33,13 @@
       "issue": 798,
       "measuredMs": 64
     },
-    "page.back": {
-      "issue": 675,
-      "measuredMs": 47
-    },
-    "page.search": {
-      "issue": 675,
-      "measuredMs": 52
-    },
     "page.sidebarClick": {
       "issue": 675,
       "measuredMs": 54
     },
     "palette.pick": {
       "issue": 799,
-      "measuredMs": 60
+      "measuredMs": 45
     },
     "popOut.holdLine": {
       "issue": 879,

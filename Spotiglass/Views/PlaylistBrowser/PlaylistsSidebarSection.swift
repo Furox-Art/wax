@@ -30,6 +30,8 @@ struct PlaylistsSidebarSectionContent: View {
     let playlistState: BrowsingLoadState<[PlaylistRowViewModel]>
     let likedSongsStubRow: PlaylistRowViewModel
     @ObservedObject var viewModel: PlaylistBrowserViewModel
+    /// Which row is selected, which the browser doesn't announce itself (#799).
+    @ObservedObject var navigation: BrowserNavigationState
     /// Not observed: each row reads by itself whether its playlist is the one playing, so
     /// play/pause re-renders that row only, not the whole section and every row (#422).
     let playbackViewModel: PlaybackSessionViewModel
@@ -78,7 +80,7 @@ struct PlaylistsSidebarSectionContent: View {
                         } : nil)
             }
         }
-        .onChange(of: viewModel.sidebarSelection) { _, newSelection in
+        .onChange(of: navigation.sidebarSelection) { _, newSelection in
             guard let editingPlaylistID,
                 newSelection != .playlist(editingPlaylistID)
             else { return }
@@ -115,7 +117,7 @@ struct PlaylistsSidebarSectionContent: View {
                 currentUserID: viewModel.currentUserID,
                 isActive: mark.isActive,
                 isPlaying: mark.isPlaying,
-                isListSelected: viewModel.sidebarSelection == .likedSongs,
+                isListSelected: navigation.sidebarSelection == .likedSongs,
                 isPinned: false
             )
         }
@@ -142,7 +144,7 @@ struct PlaylistsSidebarSectionContent: View {
                 currentUserID: viewModel.currentUserID,
                 isActive: mark.isActive,
                 isPlaying: mark.isPlaying,
-                isListSelected: viewModel.sidebarSelection == .playlist(playlist.id),
+                isListSelected: navigation.sidebarSelection == .playlist(playlist.id),
                 isPinned: pinned,
                 titleOverride: editingPlaylistID == playlist.id
                     ? AnyView(playlistRenameEditor(playlist: playlist))

@@ -23,6 +23,13 @@ final class PageChangeRenderScopeTests: XCTestCase {
     private func hostBrowserAtHome() async throws -> (
         PlaylistBrowserViewModel, CommandPaletteManager, LyricsOverlayController
     ) {
+        let (browser, palette, lyrics, _, _) = try await hostBrowserAtHomeWithAPI()
+        return (browser, palette, lyrics)
+    }
+
+    private func hostBrowserAtHomeWithAPI() async throws -> (
+        PlaylistBrowserViewModel, CommandPaletteManager, LyricsOverlayController, MockBrowsingAPI, NSWindow
+    ) {
         let api = MockBrowsingAPI(
             playlistResults: [
                 .success([
@@ -56,9 +63,10 @@ final class PageChangeRenderScopeTests: XCTestCase {
             size: CGSize(width: 1_600, height: 1_000)
         )
         await AppKitTestSupport.settle()
-        controller.view.window?.setContentSize(NSSize(width: 1_700, height: 1_000))
+        let window = try XCTUnwrap(controller.view.window)
+        window.setContentSize(NSSize(width: 1_700, height: 1_000))
         await AppKitTestSupport.settle()
-        return (browserVM, palette, lyrics)
+        return (browserVM, palette, lyrics, api, window)
     }
 
     /// Records every value each of the palette's published properties announces, starting with
@@ -135,5 +143,42 @@ final class PageChangeRenderScopeTests: XCTestCase {
             XCTAssertTrue(opened, "the playlist never opened")
         }
         XCTAssertEqual(repeated, [], "announced again without a change")
+    }
+
+    /// Return on a playlist in the palette (#799), and a click on its sidebar row (#675), show the
+    /// new place in the sidebar, the title and Back before the page has anything to show. That
+    /// first frame ran every view that observes the browser (the window's body, Home under it,
+    /// the queue column), which took a pick 48-60 ms and a click 56-62 ms in a Release build. Now
+    /// it runs only the views that show where the browser is.
+    func testOpeningAPlaylistFromThePaletteShowsItWithoutRunningTheWholeBrowser() async throws {
+        let (browser, palette, _, api, window) = try await hostBrowserAtHomeWithAPI()
+        // The page waits on its last read, after the sidebar, the trail and Back have changed
+        // and before the page's own state does: the frame the latency probe times.
+        let hold = MockBrowsingAPI.LastReadHold()
+        api.lastReadHolds["p2"] = hold
+        defer { hold.release.signal() }
+        XCTAssertNotEqual(window.title, "Daily")
+
+        ViewBodyTally.counts = [:]
+        // What Return on the palette's "Daily" result runs.
+        palette.execute(commandID: "navigation.playlist.open", args: ["playlistID": .string("p2")])
+        let reading = await hold.entered.wait(timeout: .seconds(mustHappenTimeout))
+        XCTAssertTrue(reading, "the playlist never started loading")
+        await AppKitTestSupport.settle()
+
+        XCTAssertEqual(browser.sidebarSelection, .playlist("p2"))
+        XCTAssertTrue(browser.canNavigateBack)
+        XCTAssertNotNil(ViewBodyTally.counts?["PlaylistBrowserSidebar"], "the sidebar didn't show the playlist")
+        XCTAssertEqual(window.title, "Daily", "the window wasn't named after the playlist")
+        for view in ["PlaylistBrowserView", "HomeView", "PlaylistBrowserMainDetailColumn", "BrowserTransportBar"] {
+            XCTAssertNil(ViewBodyTally.counts?[view], "\(view) ran before the page had anything new to show")
+        }
+        ViewBodyTally.counts = nil
+
+        hold.release.signal()
+        let opened = await AppKitTestSupport.settle(until: {
+            PlaylistBrowsingTestFixtures.playlistTracks(browser.detailState).count == 20
+        })
+        XCTAssertTrue(opened, "the playlist never opened")
     }
 }

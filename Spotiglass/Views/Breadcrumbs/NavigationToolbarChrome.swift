@@ -11,7 +11,15 @@ import SwiftUI
 /// breadcrumb row: the title names where you are, Home is in the sidebar.
 struct NavigationToolbarChrome: View {
     @ObservedObject var viewModel: PlaylistBrowserViewModel
+    /// Back and where it goes change with the browser's place, which the browser doesn't
+    /// announce itself (#799).
+    @ObservedObject private var navigation: BrowserNavigationState
     @Environment(\.spotiglassLocale) private var spotiglassLocale
+
+    init(viewModel: PlaylistBrowserViewModel) {
+        _viewModel = ObservedObject(wrappedValue: viewModel)
+        _navigation = ObservedObject(wrappedValue: viewModel.navigation)
+    }
 
     var body: some View {
         Button {
@@ -23,7 +31,7 @@ struct NavigationToolbarChrome: View {
             Label(destinationDescription, systemImage: "chevron.left")
         }
         .labelStyle(.iconOnly)
-        .disabled(!viewModel.canNavigateBack)
+        .disabled(!navigation.canNavigateBack)
         .help(destinationDescription)
     }
 

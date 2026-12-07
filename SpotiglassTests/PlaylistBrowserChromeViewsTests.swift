@@ -60,6 +60,7 @@ final class PlaylistBrowserChromeViewsTests: XCTestCase {
                 artworkURL: nil
             ),
             viewModel: browserVM,
+            navigation: browserVM.navigation,
             playbackViewModel: playbackVM,
             playlistSummaryFromRow: { row in
                 MusicPlaylistSummary(
@@ -99,6 +100,7 @@ final class PlaylistBrowserChromeViewsTests: XCTestCase {
             playlistState: .loading,
             likedSongsStubRow: liked,
             viewModel: browserVM,
+            navigation: browserVM.navigation,
             playbackViewModel: playbackVM,
             playlistSummaryFromRow: summary
         )
@@ -110,6 +112,7 @@ final class PlaylistBrowserChromeViewsTests: XCTestCase {
             playlistState: .error(DisplayError.reported(ErrorMessage(title: "Oops", message: "Fail", canRetry: true))),
             likedSongsStubRow: liked,
             viewModel: browserVM,
+            navigation: browserVM.navigation,
             playbackViewModel: playbackVM,
             playlistSummaryFromRow: summary
         )

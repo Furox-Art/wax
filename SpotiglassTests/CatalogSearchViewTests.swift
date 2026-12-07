@@ -367,9 +367,13 @@ final class CatalogSearchViewTests: XCTestCase {
 
         // The page opens on a later turn of the main actor: wait for the selection to change.
         let searchOpened = expectation(description: "the Search page opened")
-        let opening = browserViewModel.$sidebarSelection
-            .first { $0 == .search }
-            .sink { _ in searchOpened.fulfill() }
+        searchOpened.assertForOverFulfill = false
+        // The browser's place announces a change before storing it: look once it is stored.
+        let opening = browserViewModel.navigation.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { _ in
+                if browserViewModel.sidebarSelection == .search { searchOpened.fulfill() }
+            }
         await showAllRow.action()
         await fulfillment(of: [searchOpened], timeout: mustHappenTimeout)
         opening.cancel()

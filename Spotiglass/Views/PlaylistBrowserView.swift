@@ -25,7 +25,6 @@ struct PlaylistBrowserView: View {
         return pinnedStoreReference
     }
     @EnvironmentObject var lyricsOverlay: LyricsOverlayController
-    @Environment(\.spotiglassLocale) private var spotiglassLocale
     /// Not `@AppStorage`: that re-ran this whole body on every write to the defaults, and AppKit
     /// writes the window frame there on each resize step (#473). Not observed here either: the
     /// views that show it (the queue column, its toolbar button, the sidebar's drag limit) observe
@@ -167,22 +166,6 @@ struct PlaylistBrowserView: View {
         return SpotiglassL10n.format("browser.disconnect.hint.switch", next.displayName)
     }
 
-    /// Where you are, Home at the root unless nothing is selected. With the lyrics open the window
-    /// is named after them instead (``LyricsAwareWindowTitle``, #438).
-    private var pageWindowTitle: String {
-        BrowserToolbarPresentation.windowTitle(
-            for: viewModel.breadcrumbPath,
-            selection: viewModel.sidebarSelection,
-            locale: spotiglassLocale
-        )
-    }
-
-    /// The window keeps its name (`pageWindowTitle`) everywhere; only the bar above Home, which
-    /// has its own greeting, shows none (#495). The lyrics always show theirs.
-    private var pageShowsTitleInToolbar: Bool {
-        BrowserToolbarPresentation.showsTitleInToolbar(for: viewModel.breadcrumbPath)
-    }
-
     // The browser body is split into sequential stages on purpose. As one
     // expression the modifier chain exceeded the Swift type-checker's budget on
     // CI's toolchain ("unable to type-check this expression in reasonable
@@ -192,6 +175,7 @@ struct PlaylistBrowserView: View {
         NavigationSplitView(columnVisibility: $playlistColumnVisibility) {
             PlaylistBrowserSidebar(
                 viewModel: viewModel,
+                navigation: viewModel.navigation,
                 playbackViewModel: playbackViewModel,
                 libraryRowOrder: libraryRowOrder,
                 signInPaused: signInWaitHold.showsWait(signInPaused: signInPaused),
@@ -286,8 +270,8 @@ struct PlaylistBrowserView: View {
                 BrowserToolbarItems(
                     presentation: lyricsOverlay.toolbarPresentation,
                     viewModel: viewModel,
+                    navigation: viewModel.navigation,
                     queuePanel: queuePanel,
-                    pageShowsTitle: pageShowsTitleInToolbar,
                     canDisconnect: canDisconnect,
                     disconnectHint: Self.disconnectHint(switchingTo: disconnectSwitchesTo),
                     confirmDisconnect: { isConfirmingDisconnect = true },
@@ -333,7 +317,7 @@ struct PlaylistBrowserView: View {
 
     private var browserChrome: some View {
         browserSplitLayout
-            .animation(.easeOut(duration: 0.2), value: viewModel.canNavigateBack)
+            .modifier(BackButtonAppearance(navigation: viewModel.navigation))
             // Measure the width the window offers, not the split view's own width. Below the
             // sidebar + detail minimums the split view keeps its minimum and overflows the window,
             // so its own width never dropped under the collapse breakpoint: the sidebar was cut off
@@ -361,8 +345,7 @@ struct PlaylistBrowserView: View {
             .modifier(
                 LyricsAwareWindowTitle(
                     presentation: lyricsOverlay.toolbarPresentation,
-                    pageTitle: pageWindowTitle,
-                    pageShowsTitle: pageShowsTitleInToolbar
+                    navigation: viewModel.navigation
                 )
             )
             .alert(
@@ -452,8 +435,24 @@ struct PlaylistBrowserView: View {
 
     private var browserCommandBindings: some View {
         browserLifecycle
-            .onChange(of: viewModel.sidebarSelection) { _, _ in
-                bindCommandPalette(queueVisible: queueVisibleBinding, lyricsPresented: isLyricsPresentedBinding)
+            // Where the browser is isn't observed here (#799): what follows it runs from a view
+            // that observes it alone.
+            .background {
+                BrowserNavigationReactions(
+                    navigation: viewModel.navigation,
+                    viewModel: viewModel,
+                    selectionChanged: {
+                        bindCommandPalette(queueVisible: queueVisibleBinding, lyricsPresented: isLyricsPresentedBinding)
+                    },
+                    canNavigateBackChanged: { [commandPaletteManager] in commandPaletteManager.canNavigateBack = $0 },
+                    // The sidebar, the queue and the player bar stay usable next to the lyrics, so
+                    // you can go somewhere else while they are open (a sidebar row, an artist link,
+                    // Back). The new page would load out of sight under the lyrics, so going there
+                    // closes them (#438).
+                    coveredPageChanged: { [lyricsOverlay] oldPage, newPage in
+                        if lyricsOverlay.isPresented, newPage.isAnotherPage(than: oldPage) { lyricsOverlay.dismiss() }
+                    }
+                )
             }
             .onChange(of: viewModel.detailState) { _, _ in
                 bindCommandPalette(queueVisible: queueVisibleBinding, lyricsPresented: isLyricsPresentedBinding)
@@ -461,9 +460,6 @@ struct PlaylistBrowserView: View {
             }
             .onChange(of: viewModel.prefetchAllPlaylistsProgress) { _, newValue in
                 commandPaletteManager.setPrefetchProgress(newValue)
-            }
-            .onChange(of: viewModel.canNavigateBack) { _, newValue in
-                commandPaletteManager.canNavigateBack = newValue
             }
             // The menu bar dims and re-titles its selection items from this, so it
             // has to follow both the selection and the pinned set (#132).
@@ -570,12 +566,6 @@ struct PlaylistBrowserView: View {
             // every ⌥⌘L (#674). It reports the new value before it is stored.
             .onReceive(lyricsOverlay.presentation.$isPresented.removeDuplicates()) { presented in
                 syncUnifiedRefreshRoutingToViewModel(lyricsPresented: presented)
-            }
-            // The sidebar, the queue and the player bar stay usable next to the lyrics, so you can
-            // go somewhere else while they are open (a sidebar row, an artist link, Back). The new
-            // page would load out of sight under the lyrics, so going there closes them (#438).
-            .onChange(of: LyricsCoveredPage(viewModel)) { oldPage, newPage in
-                if lyricsOverlay.isPresented, newPage.isAnotherPage(than: oldPage) { lyricsOverlay.dismiss() }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 queueViewModel.setAppActive(true)

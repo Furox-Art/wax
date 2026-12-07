@@ -102,7 +102,16 @@ final class PlaylistBrowserViewModel: ObservableObject {
     /// ("Added 4 tracks to My Workout"). Read+set by views; auto-clears. Looked up when shown,
     /// so a toast on screen follows a language switch (#571).
     @Published var trackMutationToast: ToastMessage?
-    @Published var sidebarSelection: SidebarSelection?
+    /// Where the browser is. Kept in ``navigation`` rather than published here: everything that
+    /// observes the browser (the window, Home, the page, the queue column, the toolbar) ran again
+    /// on each page change before the sidebar could show the new row, and a sidebar click or a
+    /// palette pick took 50-60 ms to show (#675, #799).
+    var sidebarSelection: SidebarSelection? {
+        get { navigation.sidebarSelection }
+        set { navigation.sidebarSelection = newValue }
+    }
+    /// The sidebar's selection, the title's trail and Back, observed only by the views that show them.
+    let navigation = BrowserNavigationState()
     /// Backing model for the dedicated catalog Search surface. Owned here so the
     /// sidebar row, the `navigation.search.open` command and the palette's
     /// "Show all results" handoff all address the same instance.
@@ -116,9 +125,17 @@ final class PlaylistBrowserViewModel: ObservableObject {
     var homeTopTrackData: [MusicTrack] = []
     /// Generation token so a stale home section load can't overwrite a newer one.
     var homeFeedGeneration = 0
-    @Published internal(set) var canNavigateBack = false
-    /// Logical drill-in path for the principal toolbar; empty at Home.
-    @Published internal(set) var breadcrumbPath: [BrowserBreadcrumb] = []
+    /// In ``navigation`` (see ``sidebarSelection``).
+    internal(set) var canNavigateBack: Bool {
+        get { navigation.canNavigateBack }
+        set { navigation.canNavigateBack = newValue }
+    }
+    /// Logical drill-in path for the principal toolbar; empty at Home. In ``navigation`` (see
+    /// ``sidebarSelection``).
+    internal(set) var breadcrumbPath: [BrowserBreadcrumb] {
+        get { navigation.breadcrumbPath }
+        set { navigation.breadcrumbPath = newValue }
+    }
 
     /// Immersive lyrics cover the window; unified refresh targets the underlying browser surface.
     var refreshRoutingLyricsPresented = false
@@ -435,6 +452,39 @@ struct DisabledBrowsingCache: MusicBrowsingCache {
     func saveTracks(_ tracks: [MusicPlaylistTrackItem], playlistID: String, snapshotID: String, cachedAt: Date) throws {
     }
     func invalidateTracks(playlistID: String) throws {}
+}
+
+/// Where the browser is: the sidebar's selection, the trail the title names and whether Back has
+/// somewhere to go (``PlaylistBrowserViewModel/navigation``). Observed on its own, by the sidebar,
+/// the toolbar and the window title, so a page change shows there first without running every
+/// view of the browser; the page itself follows once its content is set (#675, #799).
+@MainActor
+final class BrowserNavigationState: ObservableObject {
+    /// Writing the value already there announces nothing: the sidebar's list writes its selection
+    /// back, and Back and the trail are set again on most page changes.
+    var sidebarSelection: SidebarSelection? {
+        get { storedSelection }
+        set { announce(newValue, over: \.storedSelection) }
+    }
+    var canNavigateBack: Bool {
+        get { storedCanNavigateBack }
+        set { announce(newValue, over: \.storedCanNavigateBack) }
+    }
+    var breadcrumbPath: [BrowserBreadcrumb] {
+        get { storedBreadcrumbPath }
+        set { announce(newValue, over: \.storedBreadcrumbPath) }
+    }
+    private var storedSelection: SidebarSelection?
+    private var storedCanNavigateBack = false
+    private var storedBreadcrumbPath: [BrowserBreadcrumb] = []
+
+    private func announce<Value: Equatable>(
+        _ value: Value, over keyPath: ReferenceWritableKeyPath<BrowserNavigationState, Value>
+    ) {
+        guard self[keyPath: keyPath] != value else { return }
+        objectWillChange.send()
+        self[keyPath: keyPath] = value
+    }
 }
 
 /// The rows selected in the detail table (``PlaylistBrowserViewModel/selectedDetailTrackIDs``),
