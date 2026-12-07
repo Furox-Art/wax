@@ -209,6 +209,46 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(hub.isLiked(key), true)
     }
 
+    /// A song menu's edit of several songs stopped part way, before the playing song: its heart
+    /// goes blank and asks again instead of staying blank.
+    func testAnEditThatStoppedPartWayAsksAgain() async {
+        let api = makeAPI(saved: true)
+        let hub = makeHub(api)
+        await hub.refresh(key)
+        let generation = hub.generation
+
+        hub.record(LikedSongsChange(service: .spotify, ids: ["t1"], isSaved: nil, origin: nil))
+
+        XCTAssertNil(hub.isLiked(key))
+        XCTAssertNotEqual(hub.generation, generation, "the hearts ask again")
+    }
+
+    /// An album saved while the heart's click is out, and then the click fails: what the library
+    /// has is unknown now, so the heart asks again instead of going back to before the album.
+    func testAClickThatFailsAfterAnAlbumSaveAsksAgain() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(
+            saved: false,
+            save: { _ in
+                await gate.wait()
+                throw URLError(.notConnectedToInternet)
+            })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { api.saveTracksCalls.count == 1 }
+        window.shareLikedSongsEdit(ids: [], isSaved: nil)
+        let generation = hub.generation
+        gate.signal()
+        await liking.value
+
+        XCTAssertNil(hub.isLiked(key))
+        XCTAssertNotEqual(hub.generation, generation, "the heart asks again")
+        XCTAssertNotNil(hub.failure)
+    }
+
     /// Like, then unlike before the like came back: the unlike goes out only after the like, so
     /// the last write is the last click, and the last change the windows hear says "not liked",
     /// as the heart does.
