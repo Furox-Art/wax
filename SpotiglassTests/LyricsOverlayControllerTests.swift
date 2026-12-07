@@ -778,12 +778,24 @@ final class LyricsOverlayControllerTests: XCTestCase {
         defer { ViewTestHost.tearDownAll() }
         let showing = ReopenProbeShowing()
         let size = CGSize(width: 360, height: 420)
-        let controller = ViewTestHost.host(ReopenProbeLyrics(showing: showing), size: size, measuresLayout: true)
-        AppKitTestSupport.settle()
-        let scrollView = try XCTUnwrap(Self.firstScrollView(in: controller.view))
+        let geometry = ReopenProbeGeometry()
+        let controller = ViewTestHost.host(
+            ReopenProbeLyrics(showing: showing, geometry: geometry), size: size, measuresLayout: true)
         // In the list: half its height of room before the first line, then the lines.
         let currentLineMidY =
             size.height / 2 + (CGFloat(ReopenProbeLyrics.activeLine) + 0.5) * ReopenProbeLyrics.lineHeight
+        // While they open, the lyrics put the current line back in the middle each time the list
+        // reports a new height or a new height of its lines. On a busy runner the last report can
+        // come after `settle()` returned, and its snap then undid the scroll below (#968). So wait
+        // until the list reported its real sizes, after which nothing moves it on its own.
+        let finalGeometry = ReopenProbeGeometry.Sizes(
+            visible: size.height,
+            content: size.height + CGFloat(ReopenProbeLyrics.lineCount) * ReopenProbeLyrics.lineHeight)
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { geometry.last == finalGeometry }),
+            "the lyrics never reported their real size: \(String(describing: geometry.last))")
+        AppKitTestSupport.settle()
+        let scrollView = try XCTUnwrap(Self.firstScrollView(in: controller.view))
         func isCentred() -> Bool {
             abs(scrollView.contentView.bounds.midY - currentLineMidY) < ReopenProbeLyrics.lineHeight / 2
         }
@@ -947,20 +959,40 @@ private final class ReopenProbeShowing: ObservableObject {
     @Published var isShowing = true
 }
 
+/// The sizes the list in ``ReopenProbeLyrics`` last reported, the same reports that make the
+/// lyrics snap to the current line while they open.
+@MainActor
+private final class ReopenProbeGeometry {
+    struct Sizes: Equatable {
+        let visible: CGFloat
+        let content: CGFloat
+    }
+
+    private(set) var last: Sizes?
+    func note(_ sizes: Sizes) { last = sizes }
+}
+
 /// The real lyrics list on line 30 of 60, kept built while it is closed.
 private struct ReopenProbeLyrics: View {
     static let lineHeight: CGFloat = 32
+    static let lineCount = 60
     static let activeLine = 30
     @ObservedObject var showing: ReopenProbeShowing
+    let geometry: ReopenProbeGeometry
 
     var body: some View {
         ImmersiveLyricsScrollCore(activeID: Self.activeLine, reduceMotion: true, usesLyricsScrollEdgeFade: false) { _ in
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<60) { index in
+                ForEach(0..<Self.lineCount, id: \.self) { index in
                     Text("Line \(index)").frame(height: Self.lineHeight).id(index)
                 }
             }
             .scrollTargetLayout()
+        }
+        .onScrollGeometryChange(for: ReopenProbeGeometry.Sizes.self) {
+            .init(visible: $0.containerSize.height, content: $0.contentSize.height)
+        } action: { _, sizes in
+            geometry.note(sizes)
         }
         .environment(\.lyricsAreShowing, showing.isShowing)
     }
