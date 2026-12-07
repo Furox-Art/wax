@@ -14,11 +14,16 @@ protocol AppleMusicAuthorizing: Sendable {
     /// Fires whenever the account's Apple Music status changes, e.g. on a sign-in or sign-out in
     /// the Music app (#654).
     func accountChanges() -> AsyncStream<Void>
+    /// Names the Apple Account signed in to Music, the same name for as long as it is the same
+    /// account, so a switch to another one can be told from a change of that account's
+    /// subscription or Sync Library (#898). `nil` when it can't tell.
+    func accountIdentity() async -> String?
 }
 
 extension AppleMusicAuthorizing {
     func isSignedInToMusic() async -> Bool? { nil }
     func accountChanges() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+    func accountIdentity() async -> String? { nil }
 }
 
 /// Apple Music sign-in state for the browser. There is no account to sign in to in Spotiglass:
@@ -166,7 +171,14 @@ final class AppleMusicSession: ObservableObject {
         case .authorized:
             let trustsSignIn = reusingRecentSignIn && state == .authorized && signedInRecently
             let invalidations = signInInvalidations
-            let check = Task { [authorization] () -> (canPlay: Bool?, signedIn: Bool?, asked: Bool) in
+            let check = Task { [authorization, pendingEdits] () -> (canPlay: Bool?, signedIn: Bool?, asked: Bool) in
+                // Music may have switched to another Apple Account without ever showing signed
+                // out: the pending edits were made in the old one (#898). The account is read
+                // from disk, so this is settled before the subscription check waits on Apple and
+                // a library read meanwhile doesn't lay the old account's edits over the new one.
+                if let account = await authorization.accountIdentity() {
+                    pendingEdits.belong(toAccount: account)
+                }
                 let canPlay = await authorization.canPlayCatalogContent()
                 // A subscription that plays means an account is signed in; only otherwise ask,
                 // and not again so soon after Apple said yes.

@@ -288,6 +288,8 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     /// Counts the times an account's playlists were forgotten, so a read that began before
     /// doesn't bring them back when it finishes (#712).
     private var forgottenListings = 0
+    /// The Apple Account the edits here were made in, once it is known (#898).
+    private var account: String?
     private var renamedPlaylists: [String: (name: String, at: Date)] = [:]
     private var deletedPlaylists: [String: Date] = [:]
     /// Cloud library IDs (`p.…`) learned for library playlists, by the playlist's MusicKit ID.
@@ -325,21 +327,38 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
     /// Wax: every edit here was made in that account, so none of it may be laid over the library
     /// of the account that comes next (#712).
     func forgetAccount() {
+        locked { forgetEverything() }
+    }
+
+    /// Music is signed in to `account` (``AppleMusicAuthorizing/accountIdentity()``). When the
+    /// edits here were made in another Apple Account, Music switched accounts without ever
+    /// showing signed out, so they are forgotten like at a sign-out; a change that leaves the same
+    /// account (its subscription, Sync Library) keeps them (#898).
+    func belong(toAccount account: String) {
         locked {
-            savedSongs = []
-            removedSongs = [:]
-            savedAlbums = [:]
-            removedAlbums = [:]
-            albumsAwaitingSongs = [:]
-            createdPlaylists = []
-            lastListedPlaylists = nil
-            forgottenListings += 1
-            renamedPlaylists = [:]
-            deletedPlaylists = [:]
-            cloudPlaylistIDs = [:]
-            playlistEdits = [:]
-            lastReads = [:]
+            if let known = self.account, known != account {
+                forgetEverything()
+            }
+            self.account = account
         }
+    }
+
+    /// Call with the lock held.
+    private func forgetEverything() {
+        savedSongs = []
+        removedSongs = [:]
+        savedAlbums = [:]
+        removedAlbums = [:]
+        albumsAwaitingSongs = [:]
+        createdPlaylists = []
+        lastListedPlaylists = nil
+        forgottenListings += 1
+        renamedPlaylists = [:]
+        deletedPlaylists = [:]
+        cloudPlaylistIDs = [:]
+        playlistEdits = [:]
+        lastReads = [:]
+        account = nil
     }
 
     /// The account may have changed (MusicKit announced a change): the playlists the last read

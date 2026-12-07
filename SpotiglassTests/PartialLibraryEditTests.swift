@@ -697,6 +697,159 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(cloud.calls, [])
     }
 
+    /// Every kind of pending edit, made in the Apple Account `authorization` names now: a new
+    /// "Mix", "Road Trip" renamed, "Gym" deleted, a song and an album saved, a song and an album
+    /// removed.
+    private func makeEditsOfEveryKind(
+        _ provider: AppleMusicBrowsingProvider, _ editor: AppleMusicLibraryEditor, _ cloud: MockCloudLibrary,
+        _ lookup: MockLibraryLookup
+    ) async throws {
+        cloud.createdPlaylistID = "p.new"
+        lookup.catalogTracksError = URLError(.timedOut)
+        _ = try await provider.createPlaylist(userID: "", name: "Mix", isPublic: false, trackURIs: [])
+        editor.pending.recordRenamedPlaylist("-2", name: "Old account's name")
+        editor.pending.recordDeletedPlaylist("-3")
+        let saved = MusicTrack(
+            id: "699902614", name: "Computer Love", artists: ["Kraftwerk"], albumArtworkURL: nil,
+            durationMilliseconds: 1000, isExplicit: false, isPlayable: true, linkedFromID: nil,
+            uri: "applemusic:song:699902614"
+        )
+        try await provider.saveTracks(ids: ["699902614"], shown: [saved])
+        editor.pending.recordRemovedSong(["i.removed"])
+        editor.pending.recordSavedAlbum("1440")
+        editor.pending.recordRemovedAlbum("l.album")
+    }
+
+    /// Music switches to another Apple Account without ever showing signed out (#898). The new
+    /// account's library has its own "Road Trip" and "Gym" under the same IDs, and its own song
+    /// and album with the IDs I removed: none of my edits from the old account may show over it.
+    func testAQuietSwitchToAnotherAppleAccountForgetsTheOldAccountsPendingEdits() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        source.playlists = [
+            try AppleMusicFixtures.playlist(id: "-2", name: "Road Trip"),
+            try AppleMusicFixtures.playlist(id: "-3", name: "Gym"),
+        ]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let authorization = AccountMusicAuthorization()
+        authorization.account = "account A"
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        try await makeEditsOfEveryKind(provider, editor, cloud, lookup)
+
+        authorization.account = "account B"
+        let following = Task { await session.followAccountChanges { authorization.handled.continuation.yield() } }
+        authorization.changes.continuation.yield()
+        for await _ in authorization.handled.stream { break }
+        following.cancel()
+        XCTAssertEqual(session.state, .authorized, "no sign-out on the way")
+
+        let listed = try await provider.libraryPlaylists(limit: 100)
+        XCTAssertEqual(listed.map(\.id), ["-2", "-3"], "no new Mix, and the new account's Gym isn't hidden")
+        XCTAssertEqual(listed.map(\.name), ["Road Trip", "Gym"], "the new account's Road Trip keeps its name")
+        let newSong = MusicTrack(
+            id: "i.removed", name: "Their Song", artists: ["Someone"], albumArtworkURL: nil,
+            durationMilliseconds: 1000, isExplicit: false, isPlayable: true, linkedFromID: nil,
+            uri: "applemusic:song:i.removed"
+        )
+        let liked = editor.pending.applied(toLibrarySongs: [(newSong, ["i.removed"])], isComplete: true)
+        XCTAssertEqual(
+            liked.map(\.id), ["i.removed"],
+            "the old account's saved song isn't listed, and its removal doesn't hide this one")
+        XCTAssertFalse(editor.pending.isSavedAlbum("1440"))
+        XCTAssertFalse(editor.pending.isRemovedAlbum("l.album"))
+    }
+
+    /// The subscription check can wait on Apple's servers for seconds. A library read meanwhile
+    /// must not lay the old account's edits over the new account's library (#898).
+    func testAQuietSwitchIsSettledBeforeTheSubscriptionCheckAnswers() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "-2", name: "Road Trip")]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let authorization = AccountMusicAuthorization()
+        authorization.account = "account A"
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        try await makeEditsOfEveryKind(provider, editor, cloud, lookup)
+
+        authorization.account = "account B"
+        let asked = AsyncStream<Void>.makeStream()
+        let answer = AsyncStream<Void>.makeStream()
+        authorization.subscriptionAsked = asked.continuation
+        authorization.subscriptionAnswer = answer.stream
+        let refreshing = Task { await session.refresh() }
+        for await _ in asked.stream { break }
+
+        let listed = try await provider.libraryPlaylists(limit: 100)
+        XCTAssertEqual(listed.map(\.name), ["Road Trip"], "no new Mix, and the old rename isn't laid over it")
+        XCTAssertFalse(editor.pending.isSavedAlbum("1440"))
+        answer.continuation.yield()
+        await refreshing.value
+    }
+
+    /// An account change MusicKit announces for the same Apple Account (Sync Library turned on,
+    /// the subscription renewed) keeps my edits: the new "Mix" stays until the library lists it.
+    func testAnAccountChangeThatKeepsTheSameAppleAccountKeepsThePendingEdits() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        source.playlists = [
+            try AppleMusicFixtures.playlist(id: "-2", name: "Road Trip"),
+            try AppleMusicFixtures.playlist(id: "-3", name: "Gym"),
+        ]
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let authorization = AccountMusicAuthorization()
+        authorization.account = "account A"
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        try await makeEditsOfEveryKind(provider, editor, cloud, lookup)
+
+        let following = Task { await session.followAccountChanges { authorization.handled.continuation.yield() } }
+        authorization.changes.continuation.yield()
+        for await _ in authorization.handled.stream { break }
+        following.cancel()
+
+        let listed = try await provider.libraryPlaylists(limit: 100)
+        XCTAssertEqual(listed.map(\.id), ["p.new", "-2"])
+        XCTAssertEqual(listed.map(\.name), ["Mix", "Old account's name"])
+        XCTAssertTrue(editor.pending.isSaved(["699902614"]))
+        XCTAssertTrue(editor.pending.isRemoved(["i.removed"]))
+        XCTAssertTrue(editor.pending.isSavedAlbum("1440"))
+        XCTAssertTrue(editor.pending.isRemovedAlbum("l.album"))
+    }
+
+    /// When Music's account can't be named (the value is missing), an account change can't tell
+    /// a switch from the same account, so the edits stay as before.
+    func testAnAccountThatCannotBeNamedKeepsThePendingEdits() async throws {
+        let (editor, lookup, cloud) = appleMusicEditor()
+        let source = EditTestContentSource()
+        let provider = AppleMusicBrowsingProvider(source: source, editor: editor)
+        let authorization = AccountMusicAuthorization()
+        authorization.account = "account A"
+        let session = AppleMusicSession(authorization: authorization, pendingEdits: editor.pending)
+        await session.refresh()
+        try await makeEditsOfEveryKind(provider, editor, cloud, lookup)
+
+        authorization.account = nil
+        await session.refresh()
+
+        XCTAssertTrue(editor.pending.isSavedAlbum("1440"))
+    }
+
+    /// The account is named by a digest of Music's account ID: the same ID gives the same name,
+    /// another ID another one, and none when it is missing.
+    func testMusicsAccountIDNamesTheAccount() {
+        let named = SystemAppleMusicAuthorization.accountIdentity(fromSubscriptionStatus:)
+        let a = named(["lastKnownActiveDSID": NSNumber(value: 12_345_678_901 as Int64)])
+        XCTAssertNotNil(a)
+        XCTAssertEqual(a, named(["lastKnownActiveDSID": NSNumber(value: 12_345_678_901 as Int64)]))
+        XCTAssertNotEqual(a, named(["lastKnownActiveDSID": NSNumber(value: 12_345_678_902 as Int64)]))
+        XCTAssertFalse(a?.contains("12345678901") ?? true, "the ID itself isn't kept")
+        XCTAssertNil(named(nil))
+        XCTAssertNil(named([:]))
+        XCTAssertNil(named(["lastKnownActiveDSID": NSNumber(value: 0)]))
+    }
+
     /// The save went through, then the catalog lookup of the song failed: Liked Songs still
     /// lists it, from the row I liked.
     func testASavedSongShowsInLikedSongsWhenItsLookupFails() async throws {
@@ -1045,13 +1198,26 @@ final class RoutedHTTPClient: HTTPClient, @unchecked Sendable {
 /// Apple Music access allowed, with the Music sign-in and account changes under the test's control.
 private final class AccountMusicAuthorization: AppleMusicAuthorizing, @unchecked Sendable {
     var signedIn: Bool? = true
+    /// The Apple Account signed in to Music, `nil` when it can't be named.
+    var account: String?
     let changes = AsyncStream<Void>.makeStream()
     /// Yields after each account change was handled.
     let handled = AsyncStream<Void>.makeStream()
+    /// Told when the subscription check starts.
+    var subscriptionAsked: AsyncStream<Void>.Continuation?
+    /// When set, the subscription check waits for it, like one still waiting on Apple's servers.
+    var subscriptionAnswer: AsyncStream<Void>?
 
     func currentStatus() -> MusicAuthorization.Status { .authorized }
     func requestAuthorization() async -> MusicAuthorization.Status { .authorized }
-    func canPlayCatalogContent() async -> Bool? { false }
+    func canPlayCatalogContent() async -> Bool? {
+        subscriptionAsked?.yield()
+        if let subscriptionAnswer {
+            for await _ in subscriptionAnswer { break }
+        }
+        return false
+    }
     func isSignedInToMusic() async -> Bool? { signedIn }
     func accountChanges() -> AsyncStream<Void> { changes.stream }
+    func accountIdentity() async -> String? { account }
 }
