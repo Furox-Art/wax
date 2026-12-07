@@ -666,6 +666,43 @@ final class LyricsPopOutTests: XCTestCase {
             AppKitTestSupport.pumpRunLoop(until: { playPauseButtons() == 1 }), "the views never showed the medium size")
     }
 
+    /// SwiftUI can redraw right inside the store's change notice: a window just opened did, and the
+    /// latency probe's slim pop-out then stayed at the size with lyrics for good, its views having
+    /// drawn the old size and counted themselves up to date. The notice comes once the new size is
+    /// stored, so a redraw there already draws it.
+    func testARedrawInsideTheChangeNoticeDrawsTheNewSize() throws {
+        let (_, keymap) = makeManager()
+        defer { ViewTestHost.tearDownAll() }
+        let (playback, _, _, lyrics) = playingWithLyrics()
+        let window = try hostPopOut(
+            LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
+            size: LyricsPopOutSize.lyrics.windowSize
+        )
+        waitUntilReady(lyrics)
+        let playPause: Set = [SpotiglassL10n.string("playback.pause"), SpotiglassL10n.string("playback.play")]
+        func playPauseButtons() -> Int {
+            Set(
+                InteractionLatencyProbe.accessibilityFrames(under: window.contentView, labelledAnyOf: playPause)
+                    .map(NSStringFromRect)
+            ).count
+        }
+        XCTAssertEqual(playPauseButtons(), 1, "with lyrics: only the row's")
+
+        let sizes = LyricsPopOutSizeStore.shared
+        var sizeInNotice: LyricsPopOutSize?
+        let redrawing = sizes.objectWillChange.sink { _ in
+            sizeInNotice = sizes.size
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        defer { redrawing.cancel() }
+        sizes.size = .slim
+
+        XCTAssertEqual(sizeInNotice, .slim, "the notice comes once the new size is stored")
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { playPauseButtons() == 2 }), "the views never showed the slim size")
+    }
+
     /// At the medium size the header, its spacing and the controls' room add up to more than the
     /// glass; the column once insisted on its height and pushed the row of controls 20 pt down,
     /// half under the glass's bottom edge. Every control sits inside the glass, with room below it.

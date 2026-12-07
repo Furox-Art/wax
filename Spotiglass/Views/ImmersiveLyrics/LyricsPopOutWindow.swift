@@ -187,11 +187,14 @@ final class LyricsPopOutSizeStore: ObservableObject {
     static let shared = LyricsPopOutSizeStore(defaults: AppMetadata.isRunningUnitTests ? nil : .standard)
 
     private let defaults: UserDefaults?
-    @Published private var stored: LyricsPopOutSize
+    private var stored: LyricsPopOutSize
     /// Sends a new size before anyone else hears of it, SwiftUI included, so the window can make
-    /// room first (#983). Work done in `@Published`'s own notice ran before the value was stored:
-    /// a layout forced there drew the old size, and the views never heard of the new one.
+    /// room first (#983).
     let willChange = PassthroughSubject<LyricsPopOutSize, Never>()
+    /// Sent once the new size is stored, not before as `@Published` does. SwiftUI can redraw right
+    /// inside that notice (a window just opened did, and so did a layout forced while the window
+    /// made room): it then drew the old size, counted itself up to date and never drew the new one.
+    let objectWillChange = ObservableObjectPublisher()
 
     var size: LyricsPopOutSize {
         get { stored }
@@ -199,6 +202,7 @@ final class LyricsPopOutSizeStore: ObservableObject {
             guard newValue != stored else { return }
             willChange.send(newValue)
             stored = newValue
+            objectWillChange.send()
             defaults?.set(newValue.rawValue, forKey: LyricsPopOutSize.storageKey)
         }
     }

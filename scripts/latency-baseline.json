@@ -57,6 +57,10 @@
       "issue": 879,
       "measuredMs": 44
     },
+    "popOut.resize.frames": {
+      "issue": 993,
+      "measuredMs": 28
+    },
     "playback.next": {
       "issue": 704,
       "measuredMs": 52
