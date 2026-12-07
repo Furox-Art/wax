@@ -356,9 +356,9 @@ final class QueueAutoplay: ObservableObject {
     private var copiesBeforeRestart: Int?
     /// What plays next as Wax's own player listed it in the report that brought the latest
     /// position (Spotify's Web Playback SDK `next_tracks`), or `nil` when that position came
-    /// from elsewhere (a read of another device) or the list didn't change. From the report of
-    /// the song starting again, it already has copies queued from another app and other
-    /// editions, which the last queue read may not (#930).
+    /// from elsewhere (a read of the queue's device). From the report of the song starting
+    /// again, it already has copies queued from another app and other editions, which the last
+    /// queue read may not (#930).
     private var nextFromPlayer: [PlaybackNowPlaying]?
     /// Whether Wax's own player plays and reports what plays next with every state.
     private var ownPlayerListsNext: @MainActor () -> Bool = { false }
@@ -489,7 +489,7 @@ final class QueueAutoplay: ObservableObject {
             .sink { [weak self] anchor in self?.positionReported(anchor) }
         // Wax's own player lists what plays next in each state it reports, before the position
         // of that same report; a player that is read (another device, Apple Music) doesn't.
-        playerNextChanges = session.$sdkNextTracks.dropFirst()
+        playerNextChanges = session.sdkReportedNextTracks
             .sink { [weak self] next in self?.nextFromPlayer = next }
         ownPlayerListsNext = { [weak session] in session.map { !$0.isPlayerStateRead } ?? false }
     }
@@ -627,7 +627,10 @@ final class QueueAutoplay: ObservableObject {
             // Only an answer that says this song plays: one from before it started would count
             // the copy that is playing now.
             guard let answer, answer.says(keys) else { return }
-            self.copiesOfCurrentAhead = answer.leadingCopies(of: keys)
+            // Never fewer: a slow answer can come after the next copy started, before Wax heard
+            // it start, and then lists that copy no longer. Lowering the count to it would let
+            // that start pass as no copy starting, and the last song would get nothing after it.
+            self.copiesOfCurrentAhead = max(self.copiesOfCurrentAhead, answer.leadingCopies(of: keys))
         }
     }
 

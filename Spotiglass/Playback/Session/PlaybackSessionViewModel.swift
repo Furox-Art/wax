@@ -212,6 +212,10 @@ final class PlaybackSessionViewModel: ObservableObject {
     @PublishedWhenChanged var activePlaylistID: String?
     /// Upcoming tracks from Web Playback SDK `track_window.next_tracks` (immediate UI).
     @PublishedWhenChanged var sdkNextTracks: [PlaybackNowPlaying] = []
+    /// ``sdkNextTracks`` with every state Wax's own player reports, before that report's
+    /// position, also when the list didn't change: Autoplay tells from it which list came with
+    /// a song starting again (#930). Not published, so the views don't re-render for it.
+    let sdkReportedNextTracks = PassthroughSubject<[PlaybackNowPlaying], Never>()
     /// Songs played before the current one, oldest first, from `track_window.previous_tracks`:
     /// what a previous skip shows at once (#687).
     var sdkPreviousTracks: [PlaybackNowPlaying] = []

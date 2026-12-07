@@ -196,8 +196,7 @@ extension PlaybackSessionViewModel {
         // that report would be the one held): the bar shows its song in the state I chose. A press
         // Spotify never answers still goes back to what it last reported, as without a skip.
         if let pausedMeanwhile, pausedMeanwhile != isPaused, let movedOn {
-            sdkNextTracks = nextTracks
-            sdkPreviousTracks = previousTracks
+            takeReportedNeighbours(next: nextTracks, previous: previousTracks)
             // What the page has, moved on: a refused press later goes back to it. A press the
             // page answered since the report is newer than the report, and keeps its play state.
             let pageIsPaused = pageReportedPlayState.map(Self.isPaused) ?? isPaused
