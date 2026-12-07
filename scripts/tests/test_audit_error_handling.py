@@ -655,6 +655,30 @@ class RulesFailOnNewCode(Fixture):
         self.assertIn('Spotiglass/Browse/Store.swift:3: [string-error]', out)
         self.assertNotIn('Store.swift:2:', out)
 
+    def test_a_condition_line_starting_with_case_is_not_a_switch_label(self):
+        # swift-format breaks `if let x = y, case .a = x {` before `case`: that line
+        # continues a condition, so the logged case still reaches past it (#925).
+        self.write('Spotiglass/Browse/Store.swift', '''\
+            final class Store: ObservableObject {
+                @Published var notice: String?
+                func show(_ state: State) {
+                    switch state {
+                    case .failed(let error):
+                        SpotiglassLog.error(.api, "load failed")
+                        if let failure = error as? APIError,
+                            case .offline = failure
+                        {
+                            retry()
+                        }
+                        notice = "Couldn't load"
+                    default:
+                        break
+                    }
+                }
+            }
+            ''')
+        self.assertFinding('Spotiglass/Browse/Store.swift', 2, 'string-error')
+
     def test_text_copied_from_a_display_error_into_a_stored_property_is_a_failure(self):
         # Reading the DisplayError's text in a getter is fine; storing a copy of it
         # from a catch keeps the failure as text again (#925).
