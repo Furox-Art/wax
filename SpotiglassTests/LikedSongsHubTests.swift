@@ -149,6 +149,34 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(second.savedTrackState(for: "t1"), true)
     }
 
+    /// An album saved in a window while the heart's lookup is out: the lookup answers from before
+    /// the save, and the hearts' own ask for the save found it on its way. The heart asks again
+    /// instead of keeping the stale answer until the next song.
+    func testAnAlbumSavedDuringALookupIsAskedAgain() async {
+        let gate = AsyncSignal()
+        let answers = LookupAnswers()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in
+                let answer = answers.next()
+                if answer.waits { await gate.wait() }
+                return ids.map { _ in answer.isSaved }
+            })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+
+        let lookup = Task { await hub.refresh(key) }
+        await settle { api.savedTrackStatusesCalls.count == 1 }
+        // The album's songs, this one among them, are now in the library; which, the window doesn't say.
+        window.shareLikedSongsEdit(ids: [], isSaved: nil)
+        await hub.refresh(key)  // the heart's ask for that edit: the first lookup is still out
+        gate.signal()
+        await lookup.value
+
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 2)
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
     /// Another account's songs aren't this one's: its answers go with a sign-out or switch.
     func testForgettingAServiceDropsItsAnswers() async {
         let api = makeAPI(saved: true)
@@ -159,5 +187,18 @@ final class LikedSongsHubTests: XCTestCase {
         hub.forget(.spotify)
 
         XCTAssertNil(hub.isLiked(key))
+    }
+}
+
+/// The first lookup answers "not liked" and waits to be let go; the ones after answer "liked" at once.
+private final class LookupAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> (isSaved: Bool, waits: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        return count == 1 ? (false, true) : (true, false)
     }
 }

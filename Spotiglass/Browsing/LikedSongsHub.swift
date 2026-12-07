@@ -90,17 +90,26 @@ final class LikedSongsHub: ObservableObject {
 
     /// Asks whether the song is liked, unless a click or a lookup for it is on its way.
     func refresh(_ key: Key) async {
-        guard let provider = provider(for: key.service), editsInFlight[key] == nil,
-            !lookupsInFlight.contains(key)
-        else { return }
+        guard editsInFlight[key] == nil, !lookupsInFlight.contains(key) else { return }
         lookupsInFlight.insert(key)
         defer { lookupsInFlight.remove(key) }
-        let editsBefore = edits[key, default: 0]
-        // try?: an unanswered lookup leaves the heart as it was; the next song or edit asks again.
-        guard let statuses = try? await provider.savedTrackStatuses(ids: [key.id]), let isSaved = statuses.first,
-            edits[key, default: 0] == editsBefore
-        else { return }
-        states[key] = isSaved
+        // An edit elsewhere that may touch this song (an album saved, the song under another ID)
+        // while the lookup is out makes its answer stale, and the hearts' own ask for that edit
+        // found this one on its way: ask again. Bounded, so a burst of edits can't keep it going.
+        for _ in 0..<3 {
+            guard let provider = provider(for: key.service) else { return }
+            let editsBefore = edits[key, default: 0]
+            let generationBefore = generation
+            // try?: an unanswered lookup leaves the heart as it was; the next song or edit asks again.
+            guard let statuses = try? await provider.savedTrackStatuses(ids: [key.id]),
+                let isSaved = statuses.first,
+                edits[key, default: 0] == editsBefore
+            else { return }
+            if generation == generationBefore {
+                states[key] = isSaved
+                return
+            }
+        }
     }
 
     /// Likes or unlikes the song. The heart changes at once (#656); the request follows, and a
