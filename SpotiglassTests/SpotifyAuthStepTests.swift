@@ -2277,6 +2277,85 @@ extension SpotifyAuthStepTests {
         XCTAssertEqual(token, "new-sign-in")
     }
 
+    /// The issue's replay (#947): the old token is refreshed while Reconnect waits in the browser,
+    /// Spotify answers with a new refresh token, and Cancel lands before the app handled that
+    /// answer. Spotify retired the token it replaced, so the next refresh must send the new one.
+    @MainActor
+    func testCancelAfterSpotifysRefreshAnswerKeepsTheNewRefreshToken() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = InterruptedAnswerTokenHTTPClient(
+            first: Self.grantJSON("refreshed-mid-sign-in", refreshToken: "rotated-refresh-token"),
+            then: Self.grantJSON("after-cancel", refreshToken: nil)
+        )
+        let flow = HangUntilCancelledAuthorizationFlow()
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+        http.afterFirstAnswer = { viewModel.cancelSignIn() }
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+        _ = try? await viewModel.accessToken()
+        await reconnect.finished.value
+
+        XCTAssertEqual(viewModel.state, .signedIn(expiring), "Cancel goes back to the sign-in from before")
+        XCTAssertEqual(
+            try store.loadRefreshToken(), "rotated-refresh-token",
+            "the refresh token Spotify sent before Cancel landed is kept")
+
+        let token = try await viewModel.accessToken()
+        XCTAssertEqual(token, "after-cancel")
+        XCTAssertEqual(
+            http.sentRefreshTokens, ["good-refresh-token", "rotated-refresh-token"],
+            "the next refresh sends the new token, not the one Spotify retired")
+        XCTAssertEqual(cleaner.callCount, 0, "nobody is signed out")
+    }
+
+    /// A sign-out that lands after Spotify's refresh answer stays a sign-out: the new refresh token
+    /// of the stopped refresh must not bring the deleted sign-in back (#947).
+    @MainActor
+    func testSignOutAfterSpotifysRefreshAnswerKeepsTheSignInDeleted() async throws {
+        let store = InMemoryRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = InterruptedAnswerTokenHTTPClient(
+            first: Self.grantJSON("refreshed", refreshToken: "rotated-refresh-token"),
+            then: Self.grantJSON("unused", refreshToken: nil)
+        )
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: HangUntilCancelledAuthorizationFlow(),
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: {},
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+        http.afterFirstAnswer = { await viewModel.signOut() }
+
+        _ = try? await viewModel.accessToken()
+
+        XCTAssertEqual(viewModel.state, .signedOut)
+        XCTAssertNil(try store.loadRefreshToken(), "the stopped refresh brought the deleted sign-in back")
+    }
+
     /// The old grant's refresh gets its dead-grant answer only after the reconnect saved its new
     /// grant. The request that waited on it must neither settle that answer (it would delete the
     /// new sign-in) nor be dropped: it gets the new sign-in's token.
@@ -2706,5 +2785,44 @@ private enum LoopbackTestSocket {
         _ = request.withCString { write(fd, $0, strlen($0)) }
         var buffer = [UInt8](repeating: 0, count: 1024)
         while buffer.withUnsafeMutableBytes({ read(fd, $0.baseAddress, $0.count) }) > 0 {}
+    }
+}
+
+/// A token endpoint whose first answer has already come back from Spotify when `afterFirstAnswer`
+/// runs on the main actor, before the app gets to handle it (#947). Records the refresh token each
+/// request sends.
+private final class InterruptedAnswerTokenHTTPClient: HTTPClient, @unchecked Sendable {
+    @MainActor var afterFirstAnswer: () async -> Void = {}
+    private let first: String
+    private let then: String
+    private let lock = NSLock()
+    private var sent: [String] = []
+
+    init(first: String, then: String) {
+        self.first = first
+        self.then = then
+    }
+
+    var sentRefreshTokens: [String] { lock.withLock { sent } }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let form = URLComponents(string: "?" + String(decoding: request.httpBody ?? Data(), as: UTF8.self))
+        let refreshToken = form?.queryItems?.first { $0.name == "refresh_token" }?.value ?? ""
+        let number = lock.withLock {
+            sent.append(refreshToken)
+            return sent.count
+        }
+        let answer = (
+            Data((number == 1 ? first : then).utf8),
+            HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+        )
+        if number == 1 {
+            await runAfterFirstAnswer()
+        }
+        return answer
+    }
+
+    @MainActor private func runAfterFirstAnswer() async {
+        await afterFirstAnswer()
     }
 }
