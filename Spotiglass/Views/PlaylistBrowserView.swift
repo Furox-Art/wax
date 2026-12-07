@@ -533,8 +533,16 @@ struct PlaylistBrowserView: View {
             }
             .onChange(of: playlistColumnVisibility, initial: true) { oldValue, newValue in
                 viewModel.isSidebarShown = newValue != .detailOnly
-                browserWidthSampler.playerBarPlacement.update(
-                    isSidebarShown: newValue != .detailOnly, animated: oldValue != newValue)
+                // After the frame that starts the sidebar moving, so the bar's new width doesn't
+                // hold that frame back (#976); the bar then moves with the sidebar.
+                let placement = browserWidthSampler.playerBarPlacement
+                if oldValue == newValue {
+                    placement.update(isSidebarShown: newValue != .detailOnly)
+                } else {
+                    MainRunLoop.afterThisFrame {
+                        placement.update(isSidebarShown: newValue != .detailOnly, animated: true)
+                    }
+                }
             }
             .onChange(of: playlistColumnVisibility) { _, newValue in
                 // After the frame: the manager re-renders the whole window and the menu bar (#672).
