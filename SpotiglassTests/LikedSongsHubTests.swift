@@ -172,9 +172,11 @@ final class LikedSongsHubTests: XCTestCase {
         await settle { api.savedTrackStatusesCalls.count == 1 }
         // The album's songs, this one among them, are now in the library; which, the window doesn't say.
         window.shareLikedSongsEdit(ids: [], isSaved: nil)
-        await hub.refresh(key)  // the heart's ask for that edit: the first lookup is still out
+        // The heart's ask for that edit: the first lookup is still out, so it waits for that one.
+        let ask = Task { await hub.refresh(key) }
         gate.signal()
         await lookup.value
+        await ask.value
 
         XCTAssertEqual(api.savedTrackStatusesCalls.count, 2)
         XCTAssertEqual(hub.isLiked(key), true)
@@ -201,9 +203,11 @@ final class LikedSongsHubTests: XCTestCase {
         await settle { api.savedTrackStatusesCalls.count == 2 }
         window.shareLikedSongsEdit(ids: [], isSaved: nil)
         XCTAssertNil(hub.isLiked(key))
-        await hub.refresh(key)  // the heart's ask for that edit: the lookup is still out
+        // The heart's ask for that edit: the lookup is still out, so it waits for that one.
+        let ask = Task { await hub.refresh(key) }
         gate.signal()
         await lookup.value
+        await ask.value
 
         XCTAssertEqual(api.savedTrackStatusesCalls.count, 3)
         XCTAssertEqual(hub.isLiked(key), true)
@@ -247,6 +251,59 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertNil(hub.isLiked(key))
         XCTAssertNotEqual(hub.generation, generation, "the heart asks again")
         XCTAssertNotNil(hub.failure)
+    }
+
+    /// An album edit restarts the heart's task, which cancels the one that asked: the lookup it
+    /// started still answers, asks again for the edit, and the new task waits for it instead of
+    /// finding it on its way and giving up. Before, the heart stayed blank and disabled.
+    func testACancelledAskLeavesTheLookupRunning() async {
+        let gate = AsyncSignal()
+        let answers = LookupAnswers([(false, true)])
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in
+                let answer = answers.next()
+                if answer.waits { await gate.wait() }
+                return ids.map { _ in answer.isSaved }
+            })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+
+        let firstAsk = Task { await hub.refresh(key) }
+        await settle { api.savedTrackStatusesCalls.count == 1 }
+        window.shareLikedSongsEdit(ids: [], isSaved: nil)
+        firstAsk.cancel()  // what SwiftUI does to the heart's task when generation changes
+        let secondAsk = Task { await hub.refresh(key) }
+        gate.signal()
+        await firstAsk.value
+        await secondAsk.value
+
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 2, "asked again for the album edit")
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
+    /// A song-menu like that finishes after the account switched was the old account's: it
+    /// doesn't set the new account's heart, and the new account's windows don't hear of it.
+    func testAMenuLikeFromTheOldAccountChangesNothingAfterASwitch() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: false, save: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        let oldWindow = makeWindow(api, hub: hub)
+        var heard: [LikedSongsChange] = []
+        let listening = hub.changes.sink { heard.append($0) }
+        defer { listening.cancel() }
+
+        let liking = Task { await oldWindow.favoriteRows([row("t1")]) }
+        await settle { api.saveTracksCalls.count == 1 }
+        hub.forget(.spotify)
+        let newWindow = makeWindow(api, hub: hub)
+        gate.signal()
+        await liking.value
+        await settle { false }
+
+        XCTAssertEqual(heard, [])
+        XCTAssertNil(hub.isLiked(key))
+        XCTAssertNotEqual(newWindow.savedTrackState(for: "t1"), true)
     }
 
     /// Like, then unlike before the like came back: the unlike goes out only after the like, so

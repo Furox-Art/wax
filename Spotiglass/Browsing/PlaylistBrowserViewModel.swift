@@ -57,6 +57,8 @@ final class PlaylistBrowserViewModel: ObservableObject {
     var likedSongsHub: LikedSongsHub?
     /// Which service's changes in ``likedSongsHub`` are this browser's.
     var likedSongsService: MusicService?
+    /// The account this browser was made for, as ``LikedSongsHub/account(_:)`` counts them.
+    var likedSongsAccount: Int?
     var likedSongsSubscription: AnyCancellable?
     /// Library state keyed by album ID, for providers that can save albums.
     @Published internal(set) var savedAlbumStates: [String: Bool] = [:]

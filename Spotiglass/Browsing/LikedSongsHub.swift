@@ -60,7 +60,10 @@ final class LikedSongsHub: ObservableObject {
     private var providers: [MusicService: any MusicBrowsingProvider] = [:]
     /// Per song, how many clicks so far: a lookup that left before a click doesn't overwrite it.
     private var edits: [Key: Int] = [:]
-    private var lookupsInFlight: Set<Key> = []
+    /// Each song's lookup on its way. The hub owns it rather than the heart that asked, so a
+    /// heart whose task SwiftUI cancels and starts again (an album edit changes ``generation``)
+    /// doesn't cut the lookup short: the new ask waits for the same one.
+    private var lookups: [Key: Task<Void, Never>] = [:]
     private var editsInFlight: [Key: Int] = [:]
     /// Each song's latest request, which the next click's waits for.
     private var writes: [Key: Task<Void, Never>] = [:]
@@ -99,11 +102,23 @@ final class LikedSongsHub: ObservableObject {
         provider(for: service)?.supportedLibraryEdits.contains(.confirmLibraryRemoval) ?? false
     }
 
-    /// Asks whether the song is liked, unless a click or a lookup for it is on its way.
+    /// Asks whether the song is liked, unless a click for it is on its way; joins the lookup
+    /// already on its way, if there is one.
     func refresh(_ key: Key) async {
-        guard editsInFlight[key] == nil, !lookupsInFlight.contains(key) else { return }
-        lookupsInFlight.insert(key)
-        defer { lookupsInFlight.remove(key) }
+        guard editsInFlight[key] == nil else { return }
+        if let lookup = lookups[key] {
+            await lookup.value
+            return
+        }
+        let lookup = Task { [weak self] in
+            await self?.lookUp(key)
+            self?.lookups[key] = nil
+        }
+        lookups[key] = lookup
+        await lookup.value
+    }
+
+    private func lookUp(_ key: Key) async {
         // An edit elsewhere that may touch this song (an album saved, the song under another ID,
         // the account changing) while the lookup is out makes its answer stale, and the hearts'
         // own ask for that edit found this one on its way: ask again. A click, or a change that
@@ -212,8 +227,16 @@ final class LikedSongsHub: ObservableObject {
         failure = nil
     }
 
+    /// Which of the service's accounts is signed in now, as ``forget(_:)`` counts them. A window
+    /// keeps the one it was made for, so an edit it finishes after a switch changes nothing.
+    func account(_ service: MusicService) -> Int {
+        accounts[service, default: 0]
+    }
+
     /// A like or unlike a window made: the hearts follow it, and the other windows hear of it.
-    func record(_ change: LikedSongsChange) {
+    /// One from an account that has since left (`account`) is no one's now.
+    func record(_ change: LikedSongsChange, account: Int? = nil) {
+        if let account, account != accounts[change.service, default: 0] { return }
         apply(change)
         changes.send(change)
     }

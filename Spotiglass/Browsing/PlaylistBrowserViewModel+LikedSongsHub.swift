@@ -8,6 +8,7 @@ extension PlaylistBrowserViewModel {
     func followLikedSongs(_ hub: LikedSongsHub, service: MusicService) {
         likedSongsHub = hub
         likedSongsService = service
+        likedSongsAccount = hub.account(service)
         let me = ObjectIdentifier(self)
         likedSongsSubscription = hub.changes
             .filter { $0.service == service && $0.origin != me }
@@ -21,8 +22,11 @@ extension PlaylistBrowserViewModel {
     /// but which isn't known (an album saved or removed), so everyone asks again.
     func shareLikedSongsEdit(ids: [String], isSaved: Bool?) {
         guard let likedSongsHub, let likedSongsService else { return }
+        // An edit that finishes after the account switched was this browser's account's, not the
+        // new one's: the hub drops it.
         likedSongsHub.record(
-            LikedSongsChange(service: likedSongsService, ids: ids, isSaved: isSaved, origin: ObjectIdentifier(self)))
+            LikedSongsChange(service: likedSongsService, ids: ids, isSaved: isSaved, origin: ObjectIdentifier(self)),
+            account: likedSongsAccount)
     }
 
     /// Takes in a like or unlike made elsewhere: the song menus offer the other action, an open
