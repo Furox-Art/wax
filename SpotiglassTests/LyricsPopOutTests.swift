@@ -553,6 +553,36 @@ final class LyricsPopOutTests: XCTestCase {
         XCTAssertEqual(window.frame.size, LyricsPopOutSize.lyrics.windowSize, "an older shrink never lands")
     }
 
+    /// Dragged while the glass shrinks, the window follows the smaller glass from where it was put,
+    /// not from where the shrink began.
+    func testAWindowDraggedWhileTheGlassShrinksStaysWhereItWasPut() async {
+        let window = makeWindow()
+        defer { AppKitTestSupport.closeWindowSafely(window) }
+        let visible = window.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_440, height: 900)
+        let lyrics = LyricsPopOutSize.lyrics.windowSize
+        window.setFrame(
+            NSRect(
+                x: visible.minX + 20, y: visible.maxY - 20 - lyrics.height, width: lyrics.width, height: lyrics.height),
+            display: false
+        )
+        var waits: [CheckedContinuation<Void, Never>] = []
+        let resize = LyricsPopOutResize(waitForGlass: {
+            await withCheckedContinuation { waits.append($0) }
+        })
+
+        resize.run(window, to: .slim)
+        _ = await AppKitTestSupport.settle(until: { !waits.isEmpty })
+        // Dragged down and to the right while the glass shrinks.
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 60, y: window.frame.minY - 40))
+        let dragged = window.frame
+        waits.removeFirst().resume()
+        _ = await AppKitTestSupport.settle(until: { window.frame.size == LyricsPopOutSize.slim.windowSize })
+
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.slim.windowSize)
+        XCTAssertEqual(window.frame.minX, dragged.minX, "where it was put, not where the shrink began")
+        XCTAssertEqual(window.frame.maxY, dragged.maxY, "its top edge where it was put")
+    }
+
     /// Real trackpad phases: a swipe down grows once, however far it goes; up shrinks; a mostly
     /// sideways swipe and a nudge under the threshold do nothing.
     func testATwoFingerSwipeStepsTheSizeOncePerSwipe() {
@@ -634,6 +664,39 @@ final class LyricsPopOutTests: XCTestCase {
         XCTAssertEqual(sizeWhileMakingRoom, .slim, "the room is made before the size changes")
         XCTAssertTrue(
             AppKitTestSupport.pumpRunLoop(until: { playPauseButtons() == 1 }), "the views never showed the medium size")
+    }
+
+    /// At the medium size the header, its spacing and the controls' room add up to more than the
+    /// glass; the column once insisted on its height and pushed the row of controls 20 pt down,
+    /// half under the glass's bottom edge. Every control sits inside the glass, with room below it.
+    func testTheControlsSitInsideTheGlassAtTheBiggerSizes() throws {
+        let (_, keymap) = makeManager()
+        defer { ViewTestHost.tearDownAll() }
+        let labels: Set = [
+            SpotiglassL10n.string("playback.controls.previous"),
+            SpotiglassL10n.string("playback.pause"),
+            SpotiglassL10n.string("playback.play"),
+            SpotiglassL10n.string("playback.controls.next"),
+        ]
+        for size in [LyricsPopOutSize.medium, .lyrics] {
+            let (playback, _, _, lyrics) = playingWithLyrics()
+            let window = try hostPopOut(
+                LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
+                size: size.windowSize
+            )
+            waitUntilReady(lyrics)
+            let glass = window.convertToScreen(try XCTUnwrap(window.contentView).frame)
+            let controls = InteractionLatencyProbe.accessibilityFrames(under: window.contentView, labelledAnyOf: labels)
+            XCTAssertFalse(controls.isEmpty, "\(size)")
+            for frame in controls {
+                XCTAssertGreaterThanOrEqual(
+                    frame.minY - glass.minY,
+                    SpotiglassDesign.spacingS,
+                    "\(size): a control at \(frame) runs under the glass's bottom edge (\(glass.minY))"
+                )
+            }
+            ViewTestHost.tearDownAll()
+        }
     }
 
     /// The widget has no window buttons, no system background and no resize edges.

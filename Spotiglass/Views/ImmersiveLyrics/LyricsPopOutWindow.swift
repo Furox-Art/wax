@@ -422,7 +422,11 @@ final class LyricsPopOutResize {
         trim = Task { [weak window, waitForGlass] in
             await waitForGlass()
             guard !Task.isCancelled, let window else { return }
-            Self.place(window, at: target)
+            // From where the window is now: dragged meanwhile, it stays where it was put.
+            Self.place(
+                window,
+                at: LyricsPopOutWindow.frame(for: size, from: window.frame, within: window.screen?.visibleFrame)
+            )
         }
     }
 

@@ -398,7 +398,11 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
             }
             .padding(.top, size == .slim ? Self.slimInset : Self.inset)
             .padding(.horizontal, Self.inset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // No minimum of its own: at the medium size the header, its spacing and the controls'
+            // room add up to more than the glass, and a column that insisted on its height pushed
+            // the controls 20 pt down, under the glass's bottom edge. The collapsed lyrics hang
+            // into the controls' room instead, out of sight.
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .padding(.bottom, showsControls && player != nil ? SpotiglassDesign.Layout.lyricsPopOutControlsHeight : 0)
 
             if let player {
