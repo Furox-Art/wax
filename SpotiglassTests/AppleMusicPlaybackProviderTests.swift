@@ -714,6 +714,46 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         XCTAssertFalse(displayError.message.contains("Spotify"))
     }
 
+    /// A play that fails with a MusicKit request that printed its headers (#927): the
+    /// "play(uri:) failed" and "playFromPlaylist failed" lines say what failed, without the user
+    /// token or the developer token.
+    func testAFailedPlayIsLoggedWithoutTheTokens() async throws {
+        let userToken = "AmUserTok927\(UUID().uuidString.prefix(8))"
+        let developerToken = "devTok927\(UUID().uuidString.prefix(8))"
+        let player = ScriptedAppleMusicPlayer()
+        // How MusicKitApplicationPlayer wraps a MusicKit failure: its print as the detail.
+        player.failure = MusicPlaybackError(
+            service: .appleMusic, reason: .failed,
+            detail:
+                #"request failed: GET https://api.music.apple.com/v1/me/library ["Music-User-Token": "\#(userToken)", "Authorization": "Bearer \#(developerToken)", "Accept": "application/json"]"#
+        )
+        let provider = AppleMusicPlaybackProvider(player: player)
+        let session = PlaybackSessionViewModel(provider: provider)
+        session.deviceID = AppleMusicPlaybackProvider.deviceID
+        session.setActivePlaybackDeviceID(AppleMusicPlaybackProvider.deviceID)
+        session.setConnectionState(.ready(deviceID: AppleMusicPlaybackProvider.deviceID))
+        let playBefore = try SpotiglassLogReader.lines(containing: "play(uri:) failed")
+        let listBefore = try SpotiglassLogReader.lines(containing: "playFromPlaylist failed")
+
+        await session.play(uri: Self.uris[0])
+        session.setConnectionState(.ready(deviceID: AppleMusicPlaybackProvider.deviceID))
+        await session.playFromPlaylist(clickedURI: Self.uris[1], playableURIs: Self.uris)
+
+        let playLine = try XCTUnwrap(
+            SpotiglassLogReader.lines(containing: "play(uri:) failed").first { !playBefore.contains($0) },
+            "the failed play is logged")
+        let listLine = try XCTUnwrap(
+            SpotiglassLogReader.lines(containing: "playFromPlaylist failed").first { !listBefore.contains($0) },
+            "the failed list play is logged")
+        for line in [playLine, listLine] {
+            XCTAssertTrue(line.contains("request failed"), line)
+            XCTAssertTrue(line.contains("api.music.apple.com"), line)
+            XCTAssertTrue(line.contains("Accept"), line)
+        }
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: userToken).isEmpty, playLine + "\n" + listLine)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: developerToken).isEmpty, playLine + "\n" + listLine)
+    }
+
     /// A cancelled MusicKit request (a newer queue edit replaced it) must not put up a banner.
     /// The queue's banner skips a cancelled request by its type, or, for a network failure, by
     /// the English word "cancelled" in its sentence, so with the app in German the sentence alone

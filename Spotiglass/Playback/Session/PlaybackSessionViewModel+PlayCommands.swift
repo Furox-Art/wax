@@ -55,14 +55,14 @@ extension PlaybackSessionViewModel {
             }
             finalizePlayCommandDispatchIfCurrent(dispatch)
         } catch {
-            SpotiglassLog.error(.playback, "play(uri:) failed uri=\(uri) error=\(error)")
+            SpotiglassLog.error(.playback, "play(uri:) failed uri=\(uri) error=\(SpotiglassLog.describe(error))")
             guard ownsPlaybackHostGeneration(generation), !Task.isCancelled,
                 isPlayCommandDispatchCurrent(dispatch)
             else { return }
             if playerReportsPlay(of: dispatch) {
                 // Only the answer was lost: the player plays what was asked, so nothing failed.
                 SpotiglassLog.info(
-                    .playback, "play request failed after the player started it: \(error.localizedDescription)")
+                    .playback, "play request failed after the player started it: \(SpotiglassLog.describe(error))")
                 finalizePlayCommandDispatchIfCurrent(dispatch)
                 return
             }
@@ -118,7 +118,7 @@ extension PlaybackSessionViewModel {
             if playerReportsPlay(of: dispatch) {
                 // Only the answer was lost: the player plays what was asked, so nothing failed.
                 SpotiglassLog.info(
-                    .playback, "play request failed after the player started it: \(error.localizedDescription)")
+                    .playback, "play request failed after the player started it: \(SpotiglassLog.describe(error))")
                 finalizePlayCommandDispatchIfCurrent(dispatch)
                 return
             }
@@ -214,14 +214,15 @@ extension PlaybackSessionViewModel {
             }
             finalizePlayCommandDispatchIfCurrent(dispatch)
         } catch {
-            SpotiglassLog.error(.playback, "playFromPlaylist failed clickedURI=\(clickedURI) error=\(error)")
+            SpotiglassLog.error(
+                .playback, "playFromPlaylist failed clickedURI=\(clickedURI) error=\(SpotiglassLog.describe(error))")
             guard ownsPlaybackHostGeneration(generation), !Task.isCancelled,
                 isPlayCommandDispatchCurrent(dispatch)
             else { return }
             if playerReportsPlay(of: dispatch) {
                 // Only the answer was lost: the player plays what was asked, so nothing failed.
                 SpotiglassLog.info(
-                    .playback, "play request failed after the player started it: \(error.localizedDescription)")
+                    .playback, "play request failed after the player started it: \(SpotiglassLog.describe(error))")
                 finalizePlayCommandDispatchIfCurrent(dispatch)
                 return
             }

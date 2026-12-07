@@ -810,7 +810,7 @@ extension PlaybackSessionViewModel {
                 let liveDispatch = pendingSkipDispatch, hasObservedSkipAdvance(liveDispatch)
             {
                 SpotiglassLog.info(
-                    .playback, "skip request failed after the player moved on: \(error.localizedDescription)")
+                    .playback, "skip request failed after the player moved on: \(SpotiglassLog.describe(error))")
                 noteLocalPlaybackMutation()
                 return true
             }
