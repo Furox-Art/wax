@@ -1875,6 +1875,34 @@ final class PlaybackChromeViewsTests: XCTestCase {
         XCTAssertEqual(like.isLiked, false, "the heart shows what the library really holds")
     }
 
+    /// A second press while the first like is on its way started an unlike beside it: the two
+    /// could land in either order, and the first answer cleared what the second showed.
+    func testHeartIgnoresAPressWhileTheLastOneIsOnItsWay() async {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            saveTracksHandler: { _ in
+                for await _ in gate { break }
+            },
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
+        )
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let like = browser.nowPlayingLike
+        like.follow(Self.midnightCity())
+        _ = await AppKitTestSupport.settle(until: { like.isLiked == false })
+
+        like.toggle()
+        like.toggle()
+        XCTAssertEqual(like.isLiked, true, "the second press changes nothing")
+        open.yield()
+        open.finish()
+        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
+        XCTAssertTrue(answered)
+        XCTAssertEqual(api.saveTracksCalls, [["midnight"]])
+        XCTAssertEqual(api.removeSavedTracksCalls, [], "no unlike went out beside the like")
+        XCTAssertEqual(like.isLiked, true)
+    }
+
     /// An episode or a local file can't go into Liked Songs: the heart stays, greyed and off.
     func testHeartIsOffForWhatCantBeLiked() {
         let browser = PlaylistBrowserViewModel(

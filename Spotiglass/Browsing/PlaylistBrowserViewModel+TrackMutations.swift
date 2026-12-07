@@ -972,10 +972,19 @@ final class NowPlayingLikeModel: ObservableObject {
         }
     }
 
-    /// Likes the song, or unlikes it when it is liked.
+    /// Likes the song, or unlikes it when it is liked. A press while the last one is still on its
+    /// way does nothing: two requests at once could land in either order and leave the heart
+    /// showing the wrong one.
     func toggle() {
-        guard let browser, let row, let id = trackID else { return }
+        guard pendingValue == nil, let browser, let row, let id = trackID else { return }
         let liking = isLiked != true
+        // Apple Music asks before an unlike, since the song leaves the library and its playlists.
+        // The heart stays full while it asks and empties once the removal went through; emptied
+        // at once, it filled again while the box was open and emptied a third time after it.
+        if !liking, browser.supportedLibraryEdits.contains(.confirmLibraryRemoval) {
+            Task { await browser.unfavoriteRows([row]) }
+            return
+        }
         pendingValue = liking
         show()
         Task { [weak self, browser] in
