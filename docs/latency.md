@@ -203,7 +203,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `switcher.open` | Click the service switcher (its list opens) | 21-22 | 26-27 | |
 | `service.switch` | ⌃1 / ⌃2 switches to the other service (it shows with its sidebar's playlists) | 81-95 | 92-102 | #939 |
 | `queue.remove` | Remove on a song in Apple Music's queue (its row has left the panel) | 39-40 | 41-45 | |
-| `palette.pick` | Return on a highlighted palette result (palette closed, page open) | 48-50 → 32-42 | 50-60 → 38-45 | #799° |
+| `palette.pick` | Return on a highlighted palette result (palette closed, the playlist selected in the sidebar) | 48-50 → 32-42 | 50-60 → 38-45 | #799° |
 | `palette.pin` | ⌘↩ on a highlighted palette result (the pin is there) | 67-76 → 23-38 | 74-79 → 33-41 | #797 § |
 | `settings.colorScheme` | Click Light or Dark in Settings (the main window has turned) | 158-164 → 109-122 | 168-178 → 123 | #796¶ |
 | `settings.language` | Click another language in Settings (the app speaks it) | 157-169 → 109-112 | 162-177 → 119 | #796¶ |
@@ -380,7 +380,10 @@ the title's trail and Back) is observed on its own, so a page change first runs 
 the toolbar and the window title instead of every view of the browser. Main gave Return on a palette
 result 49-52 / 51-66 ms, a sidebar click 56-65 / 62-77, ⌘F 34-41 / 40-45 and Back 30-33 / 37-47; with
 the change 32-42 / 38-45, 34-45 / 46-55, 25-27 / 28-30 and 24-28 / 30-42. What is left of a pick is
-the palette's own close: Esc alone took 42 / 49 in the same runs.
+the palette's own close: Esc alone took 42 / 49 in the same runs. These steps end when the sidebar
+shows the new place, not when the page's songs do. Timed to the songs instead (three runs of each,
+alternating, load 5-11), a sidebar click took 89-103 / 98-114 on main and 71-79 / 76-94 with the change,
+and a pick 74-85 / 89-93 and 73-81 / 81-95: the page doesn't come any later.
 ¶ After #796's first part (2026-12-02, two Release runs at load 13-23; in the second, another app
 held the key window for three tries of each step, so only the first has a checked time): a settings edit no longer
 re-runs the app's scenes and rebuilds the menu bar (an unrelated setting took 59 ms, now 33-35),
