@@ -238,8 +238,8 @@ line's height (up, or back down when the last line is held), from the drag event
 frame that shows the next line held, or the release, to the first frame after the hold ended with
 the song's new timing saved. After each try it forgets that timing, so nothing stays shifted. The
 lyrics come from LRCLIB as in any screenshot-mode run, so these steps need the network. The
-pop-out is opened from the menu command and sized by the probe: its usual 340 by 460 points, then
-340 by 100 for the strip, and put back as it was afterwards. In the lyrics view both stayed
+pop-out is opened from the menu command and set by the probe to its size with lyrics, then to the
+slim size for the strip (#977), and put back as it was afterwards. In the lyrics view both stayed
 under 50 ms in every run. In the pop-out they went over it in some runs, the strip's release in
 every one (#867).
 

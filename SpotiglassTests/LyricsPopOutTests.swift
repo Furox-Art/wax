@@ -467,12 +467,143 @@ final class LyricsPopOutTests: XCTestCase {
         XCTAssertTrue(LyricsPopOutWindow.isPinnedByDefault)
     }
 
-    func testLayoutShrinksToAStripAndDropsSkipButtonsWhenNarrow() {
-        XCTAssertEqual(LyricsPopOutLayout.layout(for: LyricsPopOutWindow.defaultSize), .full)
-        XCTAssertEqual(LyricsPopOutLayout.layout(for: LyricsPopOutWindow.minimumSize), .strip)
-        XCTAssertEqual(LyricsPopOutLayout.layout(for: CGSize(width: 600, height: 120)), .strip)
-        XCTAssertTrue(LyricsPopOutLayout.showsSkipButtons(width: LyricsPopOutWindow.defaultSize.width))
-        XCTAssertFalse(LyricsPopOutLayout.showsSkipButtons(width: LyricsPopOutWindow.minimumSize.width))
+    // MARK: Its three sizes (#977)
+
+    func testItOpensWithTheLyricsAndStepsOneSizeAtATime() {
+        XCTAssertEqual(LyricsPopOutWindow.defaultSize, LyricsPopOutSize.lyrics.windowSize)
+        XCTAssertEqual(LyricsPopOutSizeStore(defaults: nil).size, .lyrics)
+        XCTAssertEqual(LyricsPopOutSize.slim.stepped(grow: true), .medium)
+        XCTAssertEqual(LyricsPopOutSize.medium.stepped(grow: true), .lyrics)
+        XCTAssertEqual(LyricsPopOutSize.lyrics.stepped(grow: true), .lyrics, "the biggest stays")
+        XCTAssertEqual(LyricsPopOutSize.lyrics.stepped(grow: false), .medium)
+        XCTAssertEqual(LyricsPopOutSize.slim.stepped(grow: false), .slim, "the smallest stays")
+        for size in LyricsPopOutSize.allCases {
+            XCTAssertEqual(LyricsPopOutSize.fitting(height: size.windowSize.height), size)
+            XCTAssertEqual(size.windowSize.width, LyricsPopOutSize.width, "one width for every size")
+        }
+        XCTAssertLessThan(LyricsPopOutSize.slim.windowSize.height, LyricsPopOutSize.medium.windowSize.height)
+        XCTAssertLessThan(LyricsPopOutSize.medium.windowSize.height, LyricsPopOutSize.lyrics.windowSize.height)
+    }
+
+    func testThePickedSizeIsRememberedBetweenLaunches() throws {
+        let suite = "LyricsPopOutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LyricsPopOutSizeStore(defaults: defaults).size = .slim
+        XCTAssertEqual(LyricsPopOutSizeStore(defaults: defaults).size, .slim)
+        defaults.set("bogus", forKey: LyricsPopOutSize.storageKey)
+        XCTAssertEqual(LyricsPopOutSizeStore(defaults: defaults).size, .lyrics)
+    }
+
+    /// The glass grows and shrinks downward from its top edge, and never past the screen.
+    func testResizingKeepsTheTopEdgeAndStaysOnTheScreen() {
+        let screen = NSRect(x: 0, y: 0, width: 1_440, height: 900)
+        let lyrics = NSRect(
+            x: 100, y: 300, width: LyricsPopOutSize.width, height: LyricsPopOutSize.lyrics.windowSize.height)
+        let slim = LyricsPopOutWindow.frame(for: .slim, from: lyrics, within: screen)
+        XCTAssertEqual(slim.maxY, lyrics.maxY)
+        XCTAssertEqual(slim.minX, lyrics.minX)
+        XCTAssertEqual(slim.size, LyricsPopOutSize.slim.windowSize)
+        XCTAssertEqual(LyricsPopOutWindow.frame(for: .lyrics, from: slim, within: screen), lyrics)
+
+        // Slim near the bottom of the screen: growing pushes it up just enough to fit.
+        let low = NSRect(x: 100, y: 20, width: LyricsPopOutSize.width, height: LyricsPopOutSize.slim.windowSize.height)
+        let grown = LyricsPopOutWindow.frame(for: .lyrics, from: low, within: screen)
+        XCTAssertEqual(grown.minY, screen.minY)
+        XCTAssertEqual(grown.size, LyricsPopOutSize.lyrics.windowSize)
+    }
+
+    /// The window makes room for a bigger glass at once, and follows a smaller one only once the
+    /// glass has shrunk; a newer size picked meanwhile wins.
+    func testTheWindowGrowsAtOnceAndShrinksAfterTheGlass() async {
+        let window = makeWindow()
+        defer { AppKitTestSupport.closeWindowSafely(window) }
+        // Near the top of its screen, so the bigger size fits below without moving up.
+        let visible = window.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_440, height: 900)
+        let slim = LyricsPopOutSize.slim.windowSize
+        window.setFrame(
+            NSRect(x: visible.minX + 20, y: visible.maxY - 20 - slim.height, width: slim.width, height: slim.height),
+            display: false
+        )
+        let top = window.frame.maxY
+        var waits: [CheckedContinuation<Void, Never>] = []
+        let resize = LyricsPopOutResize(waitForGlass: {
+            await withCheckedContinuation { waits.append($0) }
+        })
+
+        resize.run(window, to: .lyrics)
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.lyrics.windowSize, "room for the bigger glass at once")
+        XCTAssertEqual(window.frame.maxY, top, "the top edge stays")
+
+        resize.run(window, to: .medium)
+        _ = await AppKitTestSupport.settle(until: { !waits.isEmpty })
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.lyrics.windowSize, "still the room the glass shrinks in")
+        waits.removeFirst().resume()
+        _ = await AppKitTestSupport.settle(until: { window.frame.size == LyricsPopOutSize.medium.windowSize })
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.medium.windowSize)
+        XCTAssertEqual(window.frame.maxY, top)
+
+        // Shrinking to slim, then picking the lyrics before the glass got there.
+        resize.run(window, to: .slim)
+        _ = await AppKitTestSupport.settle(until: { !waits.isEmpty })
+        resize.run(window, to: .lyrics)
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.lyrics.windowSize)
+        waits.removeFirst().resume()
+        await AppKitTestSupport.settle()
+        XCTAssertEqual(window.frame.size, LyricsPopOutSize.lyrics.windowSize, "an older shrink never lands")
+    }
+
+    /// Real trackpad phases: a swipe down grows once, however far it goes; up shrinks; a mostly
+    /// sideways swipe and a nudge under the threshold do nothing.
+    func testATwoFingerSwipeStepsTheSizeOncePerSwipe() {
+        var swipe = LyricsPopOutSwipe()
+        XCTAssertNil(swipe.handle(phase: .mayBegin, fingersDown: 0, sideways: 0))
+        XCTAssertNil(swipe.handle(phase: .began, fingersDown: 4, sideways: 0))
+        XCTAssertNil(swipe.handle(phase: .changed, fingersDown: 6, sideways: 1))
+        XCTAssertEqual(swipe.handle(phase: .changed, fingersDown: 12, sideways: 0), true)
+        XCTAssertNil(swipe.handle(phase: .changed, fingersDown: 40, sideways: 0), "one step per swipe")
+        XCTAssertNil(swipe.handle(phase: .ended, fingersDown: 0, sideways: 0))
+        XCTAssertFalse(swipe.isTracking)
+
+        XCTAssertNil(swipe.handle(phase: .began, fingersDown: -10, sideways: 0))
+        XCTAssertEqual(swipe.handle(phase: .changed, fingersDown: -10, sideways: 2), false)
+        XCTAssertNil(swipe.handle(phase: .ended, fingersDown: 0, sideways: 0))
+
+        XCTAssertNil(swipe.handle(phase: .began, fingersDown: 5, sideways: 30))
+        XCTAssertNil(swipe.handle(phase: .changed, fingersDown: 10, sideways: 40), "sideways is not a size swipe")
+        XCTAssertNil(swipe.handle(phase: .ended, fingersDown: 0, sideways: 0))
+
+        XCTAssertNil(swipe.handle(phase: .began, fingersDown: 5, sideways: 0))
+        XCTAssertNil(swipe.handle(phase: .changed, fingersDown: 5, sideways: 0))
+        XCTAssertNil(swipe.handle(phase: .cancelled, fingersDown: 0, sideways: 0), "a nudge is not a swipe")
+
+        // Nothing counts outside a swipe: a stray event after it ended.
+        XCTAssertNil(swipe.handle(phase: .changed, fingersDown: 50, sideways: 0))
+    }
+
+    /// With the lyrics showing, a swipe on them scrolls them; on the header or the controls it
+    /// resizes. The smaller sizes have nothing to scroll.
+    func testASwipeOnTheLyricsScrollsThemInstead() {
+        let bounds = NSRect(origin: .zero, size: LyricsPopOutSize.lyrics.windowSize)
+        let onHeader = NSPoint(x: 100, y: bounds.maxY - 20)
+        let onLyrics = NSPoint(x: 100, y: bounds.midY)
+        let onControls = NSPoint(x: 100, y: 20)
+        XCTAssertTrue(LyricsPopOutSwipeArea.resizes(size: .lyrics, at: onHeader, in: bounds))
+        XCTAssertFalse(LyricsPopOutSwipeArea.resizes(size: .lyrics, at: onLyrics, in: bounds))
+        XCTAssertTrue(LyricsPopOutSwipeArea.resizes(size: .lyrics, at: onControls, in: bounds))
+        XCTAssertTrue(LyricsPopOutSwipeArea.resizes(size: .medium, at: NSPoint(x: 100, y: 70), in: bounds))
+    }
+
+    /// The widget has no window buttons, no system background and no resize edges.
+    func testTheAdoptedWindowLooksLikeAPieceOfGlass() {
+        let window = makeWindow()
+        defer { AppKitTestSupport.closeWindowSafely(window) }
+        LyricsPopOutWindow.adopt(window)
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertEqual(window.backgroundColor, .clear)
+        XCTAssertFalse(window.styleMask.contains(.resizable))
+        XCTAssertEqual(window.standardWindowButton(.closeButton)?.isHidden ?? true, true)
+        XCTAssertEqual(window.standardWindowButton(.zoomButton)?.isHidden ?? true, true)
     }
 
     // MARK: The strip's line
@@ -538,6 +669,8 @@ final class LyricsPopOutTests: XCTestCase {
     /// Hosts the pop-out's content the way the app does and lets it settle. The content adopts
     /// its window as the pop-out (the configurator in its background).
     private func hostPopOut(_ view: some View, size: CGSize) throws -> NSWindow {
+        // The content lays itself out for the size picked; the test window is the matching size.
+        LyricsPopOutSizeStore.shared.size = .fitting(height: size.height)
         let settings = try ViewTestHost.makeSettingsStore()
         let controller = ViewTestHost.host(view.environmentObject(settings), size: size)
         let window = try XCTUnwrap(controller.view.window)
@@ -568,11 +701,7 @@ final class LyricsPopOutTests: XCTestCase {
     func testAtEverySizeTheWindowLoadsTheSongsLyricsAndBecomesThePinnedPopOut() throws {
         let (_, keymap) = makeManager()
         defer { ViewTestHost.tearDownAll() }
-        for size in [
-            LyricsPopOutWindow.defaultSize,
-            CGSize(width: 360, height: LyricsPopOutWindow.minimumSize.height),
-            LyricsPopOutWindow.minimumSize,
-        ] {
+        for size in LyricsPopOutSize.allCases.map(\.windowSize) {
             let (playback, _, _, lyrics) = playingWithLyrics()
             let window = try hostPopOut(
                 LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
@@ -608,9 +737,8 @@ final class LyricsPopOutTests: XCTestCase {
         }
         let window = try hostPopOut(
             LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
-            size: LyricsPopOutWindow.minimumSize
+            size: LyricsPopOutSize.slim.windowSize
         )
-        XCTAssertEqual(LyricsPopOutLayout.layout(for: LyricsPopOutWindow.minimumSize), .strip)
         waitUntilReady(lyrics)
         // Paused at 5 s, so the song stands still however long the machine takes.
         let track = try XCTUnwrap(playback.connectionState.currentTrack)
@@ -659,7 +787,7 @@ final class LyricsPopOutTests: XCTestCase {
         }
         let window = try hostPopOut(
             LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
-            size: LyricsPopOutWindow.minimumSize
+            size: LyricsPopOutSize.slim.windowSize
         )
         waitUntilReady(lyrics)
         // Paused at 5 s, so nothing moves but the hold.
@@ -720,7 +848,7 @@ final class LyricsPopOutTests: XCTestCase {
             LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
             size: LyricsPopOutWindow.defaultSize
         )
-        XCTAssertNotEqual(LyricsPopOutLayout.layout(for: LyricsPopOutWindow.defaultSize), .strip)
+        XCTAssertEqual(LyricsPopOutSize.fitting(height: LyricsPopOutWindow.defaultSize.height), .lyrics)
         waitUntilReady(lyrics)
         // Paused at 5 s, so nothing moves but the hold.
         let track = try XCTUnwrap(playback.connectionState.currentTrack)
@@ -1020,7 +1148,7 @@ final class LyricsPopOutTests: XCTestCase {
             return .instrumental
         })
         defer { ViewTestHost.tearDownAll() }
-        for size in [LyricsPopOutWindow.defaultSize, LyricsPopOutWindow.minimumSize] {
+        for size in [LyricsPopOutWindow.defaultSize, LyricsPopOutSize.slim.windowSize] {
             _ = try hostPopOut(
                 LyricsPopOutView(player: playback, keymapStore: keymap, makeLyricsModel: { lyrics }),
                 size: size
@@ -1318,5 +1446,12 @@ private final class WaitGate {
         isOpen = true
         continuation?.resume()
         continuation = nil
+    }
+}
+
+extension LyricsPopOutSize {
+    /// The size whose height is closest to `height`: the size a test window of that height shows.
+    static func fitting(height: CGFloat) -> LyricsPopOutSize {
+        allCases.min { abs($0.windowSize.height - height) < abs($1.windowSize.height - height) } ?? .lyrics
     }
 }

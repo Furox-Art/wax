@@ -164,7 +164,7 @@ struct LyricsPopOutView: View {
                         .frame(width: 0, height: 0)
                 }
         } else {
-            LyricsPopOutChrome(track: nil) { _ in
+            LyricsPopOutChrome(track: nil) {
                 LyricsPopOutEmptyState()
             }
         }
@@ -216,8 +216,8 @@ private struct LyricsPopOutPlayerView: View {
             service: playbackViewModel.service,
             status: content.status,
             notice: playbackViewModel.refusedPlayPause,
-            controls: AnyView(controls)
-        ) { layout in
+            player: playbackViewModel
+        ) {
             switch content {
             case .nothingPlaying:
                 LyricsPopOutEmptyState()
@@ -228,13 +228,9 @@ private struct LyricsPopOutPlayerView: View {
                     LyricsPopOutEmptyState()
                 }
             case .noLyrics:
-                if layout == .full {
-                    LyricsPopOutEmptyState(message: SpotiglassL10n.string("lyrics.error.noLyrics"))
-                }
+                LyricsPopOutEmptyState(message: SpotiglassL10n.string("lyrics.error.noLyrics"))
             case .lyrics:
-                if layout == .full {
-                    fullLyrics
-                }
+                fullLyrics
             }
         } stripLine: {
             if let track {
@@ -320,14 +316,11 @@ private struct LyricsPopOutPlayerView: View {
             store: timingStore
         )
     }
-
-    private var controls: some View {
-        LyricsPopOutTransportControls(playbackViewModel: playbackViewModel)
-    }
 }
 
-/// Background, header and heart, shared by every state of the window. Keep on Top is in the
-/// window's right-click menu (#982).
+/// The glass, header, controls and menu, shared by every state of the window (#977). Its size is
+/// the one you picked: slim (one row), medium (adds the progress bar and every control) or with
+/// the lyrics between the two. The heart ends the controls (#982); Keep on Top is in the menu.
 private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
     let track: PlaybackNowPlaying?
     /// Whose song plays, for the heart.
@@ -337,8 +330,10 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
     /// A refused play / pause (#437): its title replaces the artist line for a moment, as on the
     /// player bar, with the reason on hover.
     let notice: DisplayError?
-    let controls: AnyView?
-    let content: (LyricsPopOutLayout) -> Body
+    let player: PlaybackSessionViewModel?
+    /// What shows under the header with the lyrics size: the lyrics, or why there are none.
+    let content: () -> Body
+    /// The slim size's text: the line being sung, or the title.
     let stripLine: () -> StripLine
 
     init(
@@ -346,15 +341,15 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
         service: MusicService?,
         status: (title: String, subtitle: String)?,
         notice: DisplayError?,
-        controls: AnyView?,
-        @ViewBuilder content: @escaping (LyricsPopOutLayout) -> Body,
+        player: PlaybackSessionViewModel?,
+        @ViewBuilder content: @escaping () -> Body,
         @ViewBuilder stripLine: @escaping () -> StripLine
     ) {
         self.track = track
         self.service = service
         self.status = status
         self.notice = notice
-        self.controls = controls
+        self.player = player
         self.content = content
         self.stripLine = stripLine
     }
@@ -362,94 +357,168 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
     /// Not `@AppStorage`, which re-ran this view on every write to the defaults, a resize of any
     /// window included (#473).
     @ObservedObject private var pin = StoredFlag.lyricsPopOutPinned
+    @ObservedObject private var sizes = LyricsPopOutSizeStore.shared
     private var isPinned: Bool {
         get { pin.isOn }
         nonmutating set { pin.isOn = newValue }
     }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The system's (or the app's chosen) appearance: light is clear glass, dark is tinted glass.
+    /// The content itself is always light on the glass.
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    private var size: LyricsPopOutSize { sizes.size }
 
     var body: some View {
         #if DEBUG
             let _ = ViewBodyTally.record("LyricsPopOutChrome:\(track?.uri ?? "-")")
         #endif
-        GeometryReader { geo in
-            let layout = LyricsPopOutLayout.layout(for: geo.size)
-            let showsSkip = LyricsPopOutLayout.showsSkipButtons(width: geo.size.width)
+        let size = size
+        let shape = RoundedRectangle(cornerRadius: SpotiglassDesign.Layout.lyricsPopOutCornerRadius, style: .continuous)
+        // Every part stays built at every size and only fades: a size change then builds nothing,
+        // so the glass starts to move in the next frame. The hidden lyrics stand still meanwhile.
+        let showsContent = size == .lyrics || (size == .medium && player == nil)
+        let showsControls = size != .slim
+        ZStack(alignment: .top) {
             VStack(alignment: .leading, spacing: SpotiglassDesign.spacingS) {
-                header(layout: layout)
-                    .environment(\.lyricsPopOutShowsSkipButtons, showsSkip)
-                if layout == .full {
-                    content(layout)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
+                header(size: size)
+                // Laid out once at its full height; while the glass grows or shrinks only the part
+                // above the controls shows, so the lyrics never run under them.
+                content()
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(height: Self.lyricsHeight, alignment: .top)
+                    .frame(minHeight: 0, maxHeight: Self.lyricsHeight, alignment: .top)
+                    .clipShape(HorizontalOverhangClip(overhang: LyricsTimingHighlight.boxOverhang))
+                    .opacity(showsContent ? 1 : 0)
+                    .allowsHitTesting(showsContent)
+                    .accessibilityHidden(!showsContent)
+                    .environment(\.lyricsAreShowing, showsContent)
             }
-            // The strip's one row sits in the middle of the room under the window buttons.
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout == .full ? .topLeading : .leading)
-            .padding(.top, Self.titleBarClearance)
-            .padding(.horizontal, SpotiglassDesign.spacingM)
-            .padding(.bottom, layout == .full ? 0 : SpotiglassDesign.spacingS)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .padding(.top, size == .slim ? Self.slimInset : Self.inset)
+            .padding(.horizontal, Self.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.bottom, showsControls && player != nil ? SpotiglassDesign.Layout.lyricsPopOutControlsHeight : 0)
+
+            if let player {
+                LyricsPopOutControlsSection(playbackViewModel: player, heart: heart)
+                    .padding(.horizontal, Self.inset)
+                    .padding(.bottom, Self.inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .opacity(showsControls ? 1 : 0)
+                    .allowsHitTesting(showsControls)
+                    .accessibilityHidden(!showsControls)
+                    .disabled(!showsControls)
+            }
         }
+        // While the glass grows or shrinks, the header and the lyrics keep their place at the top
+        // and the controls ride its bottom edge: nothing inside changes size on the way.
+        .frame(width: LyricsPopOutSize.width, height: size.windowSize.height, alignment: .top)
         .background {
-            ImmersiveLyricsBackgroundLayer(
-                reduceTransparency: reduceTransparency,
-                albumArtURL: track?.albumArtURL
-            )
-            .ignoresSafeArea()
+            LyricsPopOutGlass(isDark: colorScheme == .dark, reduceTransparency: reduceTransparency)
         }
-        // The lyrics surface is always light text on the dimmed artwork, in light and dark mode
-        // alike, so its controls render for a dark background.
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.32), lineWidth: 1)
+        }
+        // Light text on the glass in light and dark mode alike, so the controls render for a dark
+        // background.
         .environment(\.colorScheme, .dark)
-        .ignoresSafeArea()
-        // SwiftUI adds the hidden title bar's height to the content's minimum, so the content asks
-        // for the window's minimum less that bar; otherwise the strip couldn't get below 116 pt.
-        .frame(
-            minWidth: LyricsPopOutWindow.minimumSize.width,
-            minHeight: LyricsPopOutWindow.minimumSize.height - Self.titleBarClearance
-        )
-        .background {
-            LyricsPopOutWindowConfigurator(isPinned: isPinned)
-                .frame(width: 0, height: 0)
-        }
+        .animation(reduceMotion ? nil : LyricsPopOutSize.resizeAnimation, value: size)
+        // The glass hangs from the window's top edge: the window is taller than the glass while
+        // it shrinks, and that room is clear.
+        .frame(maxHeight: .infinity, alignment: .top)
         // Right-click anywhere but on the lyrics, whose right-click holds their timing (#640).
-        .contextMenu {
-            Toggle(SpotiglassL10n.string("lyrics.popOut.pin"), isOn: $pin.isOn)
+        .contextMenu { menu }
+        .accessibilityActions {
+            ForEach(LyricsPopOutSize.allCases, id: \.self) { option in
+                Button(SpotiglassL10n.string(option.titleKey)) { sizes.size = option }
+            }
+        }
+        .ignoresSafeArea()
+        // No minimum height of its own: SwiftUI adds the hidden title bar's height to whatever the
+        // content asks for, which kept the slim glass 22 pt too tall. The sizes set the frame.
+        .frame(minWidth: LyricsPopOutSize.width, minHeight: 0, maxHeight: .infinity)
+        .background {
+            LyricsPopOutWindowConfigurator(
+                isPinned: isPinned,
+                size: size,
+                reduceMotion: reduceMotion,
+                onSwipe: { grow in sizes.size = sizes.size.stepped(grow: grow) }
+            )
+            .frame(width: 0, height: 0)
         }
     }
 
-    /// The hidden title bar still holds the window buttons: content starts below them.
-    static var titleBarClearance: CGFloat { SpotiglassDesign.Layout.lyricsPopOutTitleBarClearance }
+    static var inset: CGFloat { SpotiglassDesign.spacingM }
+    /// The slim size's row sits in the middle of its height.
+    static var slimInset: CGFloat {
+        (LyricsPopOutSize.slim.windowSize.height - SpotiglassDesign.Layout.lyricsPopOutSlimArtworkSize) / 2
+    }
+    /// The lyrics' room between the header and the controls.
+    static var lyricsHeight: CGFloat {
+        LyricsPopOutSize.lyrics.windowSize.height
+            - SpotiglassDesign.Layout.lyricsPopOutHeaderHeight
+            - SpotiglassDesign.Layout.lyricsPopOutControlsHeight
+            - SpotiglassDesign.spacingS
+    }
 
-    private func header(layout: LyricsPopOutLayout) -> some View {
+    private func header(size: LyricsPopOutSize) -> some View {
         HStack(spacing: SpotiglassDesign.spacingS) {
             ArtworkView(
                 url: track?.albumArtURL,
-                size: layout == .full
-                    ? SpotiglassDesign.Layout.nowPlayingArtworkSize
-                    : SpotiglassDesign.Layout.compactRowArtworkSize
+                size: size == .slim
+                    ? SpotiglassDesign.Layout.lyricsPopOutSlimArtworkSize
+                    : SpotiglassDesign.Layout.lyricsPopOutArtworkSize
             )
             .accessibilityHidden(true)
 
             Group {
-                if layout == .strip, track != nil {
+                if size == .slim, track != nil {
                     stripLine()
                 } else {
                     LyricsPopOutTitleBlock(
                         title: track?.name ?? status?.title ?? SpotiglassL10n.string("lyrics.popOut.nothingPlaying"),
-                        subtitle: notice?.title ?? track?.artistText ?? status?.subtitle
+                        subtitle: notice?.title ?? track?.artistText ?? status?.subtitle,
+                        isHeader: true
                     )
                     .help(notice?.message ?? "")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let controls {
-                controls
+            if size == .slim {
+                if let player {
+                    LyricsPopOutSlimControls(playbackViewModel: player)
+                }
+                heart
+            } else if let player {
+                LyricsPopOutPlayingGlyph(playbackViewModel: player)
             }
+        }
+    }
 
-            if let service {
-                NowPlayingLikeButton(service: service, playing: track, onArtwork: true)
+    /// Likes the playing song (#982), at the end of the slim row and of the row of controls.
+    @ViewBuilder
+    private var heart: some View {
+        if let service {
+            NowPlayingLikeButton(service: service, playing: track, onArtwork: true)
+        }
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        Picker(SpotiglassL10n.string("lyrics.popOut.size"), selection: $sizes.size) {
+            ForEach(LyricsPopOutSize.allCases, id: \.self) { option in
+                Text(SpotiglassL10n.string(option.titleKey)).tag(option)
             }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Toggle(SpotiglassL10n.string("lyrics.popOut.pin"), isOn: $pin.isOn)
+        Button(SpotiglassL10n.string("lyrics.popOut.close")) {
+            dismissWindow(id: LyricsPopOutWindow.sceneID)
         }
     }
 }
@@ -457,103 +526,215 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
 extension LyricsPopOutChrome where StripLine == EmptyView {
     init(
         track: PlaybackNowPlaying?,
-        @ViewBuilder content: @escaping (LyricsPopOutLayout) -> Body
+        @ViewBuilder content: @escaping () -> Body
     ) {
         self.init(
-            track: track, service: nil, status: nil, notice: nil, controls: nil, content: content,
+            track: track, service: nil, status: nil, notice: nil, player: nil, content: content,
             stripLine: { EmptyView() })
     }
 }
 
-private struct LyricsPopOutShowsSkipButtonsKey: EnvironmentKey {
-    static let defaultValue = true
-}
+/// The pop-out's glass: clear in light mode, tinted and darkest at the top in dark mode. With
+/// Reduce Transparency it is solid.
+private struct LyricsPopOutGlass: View {
+    let isDark: Bool
+    let reduceTransparency: Bool
 
-extension EnvironmentValues {
-    fileprivate var lyricsPopOutShowsSkipButtons: Bool {
-        get { self[LyricsPopOutShowsSkipButtonsKey.self] }
-        set { self[LyricsPopOutShowsSkipButtonsKey.self] = newValue }
+    var body: some View {
+        if reduceTransparency {
+            LinearGradient(
+                colors: [Color(white: 0.10), Color(white: 0.18)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            ZStack {
+                LyricsPopOutBlur()
+                    // Clear glass lets most of the desktop through; tinted glass frosts it fully.
+                    .opacity(isDark ? 1 : 0.55)
+                LinearGradient(
+                    colors: isDark
+                        ? [.black.opacity(0.62), .black.opacity(0.34)]
+                        : [.black.opacity(0.16), .black.opacity(0.26)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
     }
 }
 
-/// Previous, Play/Pause and Next, enabled by the same rules as the player bar's.
-private struct LyricsPopOutTransportControls: View {
+/// The desktop behind the window, blurred.
+private struct LyricsPopOutBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = .hudWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// The waveform in the corner of the bigger sizes: it moves while music plays.
+private struct LyricsPopOutPlayingGlyph: View {
     @ObservedObject var playbackViewModel: PlaybackSessionViewModel
-    @Environment(\.lyricsPopOutShowsSkipButtons) private var showsSkipButtons
-
-    private func canRun(_ commandID: String) -> Bool {
-        LyricsPopOutTransport.canRun(commandID, on: playbackViewModel)
-    }
-
-    private func run(_ commandID: String) {
-        LyricsPopOutTransport.run(commandID, on: playbackViewModel)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPlaying: Bool {
         if case .playing = playbackViewModel.connectionState { return true }
         return false
     }
 
-    private var service: MusicService {
-        playbackViewModel.service
+    var body: some View {
+        Image(systemName: "waveform")
+            .font(.body.weight(.medium))
+            .foregroundStyle(.white.opacity(0.8))
+            .symbolEffect(.variableColor.iterative, isActive: isPlaying && !reduceMotion)
+            // In the corner, level with the title rather than the middle of the cover.
+            .frame(
+                width: SpotiglassDesign.Layout.iconButtonSize,
+                height: SpotiglassDesign.Layout.lyricsPopOutArtworkSize,
+                alignment: .topTrailing
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// Previous, Play/Pause and Next, enabled by the same rules as the player bar's.
+@MainActor
+private struct LyricsPopOutTransportRules {
+    let playbackViewModel: PlaybackSessionViewModel
+
+    func canRun(_ commandID: String) -> Bool {
+        LyricsPopOutTransport.canRun(commandID, on: playbackViewModel)
     }
 
+    func run(_ commandID: String) {
+        LyricsPopOutTransport.run(commandID, on: playbackViewModel)
+    }
+
+    var isPlaying: Bool {
+        if case .playing = playbackViewModel.connectionState { return true }
+        return false
+    }
+
+    var playPauseLabel: String {
+        isPlaying ? SpotiglassL10n.string("playback.pause") : SpotiglassL10n.string("playback.play")
+    }
+
+    var service: MusicService { playbackViewModel.service }
+
+    func button(_ commandID: String, font: Font) -> some View {
+        let label: String
+        let hint: String
+        let icon: String
+        let help: String
+        switch commandID {
+        case CommandPaletteCommandID.previousTrack:
+            label = SpotiglassL10n.string("playback.controls.previous")
+            hint = PlaybackControlsView.serviceString(
+                "playback.controls.previous.hint", appleMusic: "playback.controls.previous.appleMusic.hint",
+                service: service)
+            icon = "backward.fill"
+            help = SpotiglassL10n.string("tooltip.playback.previous")
+        case CommandPaletteCommandID.nextTrack:
+            label = SpotiglassL10n.string("playback.controls.next")
+            hint = PlaybackControlsView.serviceString(
+                "playback.controls.next.hint", appleMusic: "playback.controls.next.appleMusic.hint", service: service)
+            icon = "forward.fill"
+            help = SpotiglassL10n.string("tooltip.playback.next")
+        default:
+            label = playPauseLabel
+            hint = PlaybackControlsView.serviceString(
+                "playback.controls.playPause.hint", appleMusic: "playback.controls.playPause.appleMusic.hint",
+                service: service)
+            icon = isPlaying ? "pause.fill" : "play.fill"
+            help = playPauseLabel
+        }
+        let enabled = canRun(commandID)
+        return PlaybackTransportButton(
+            accessibilityLabel: label,
+            accessibilityHint: hint,
+            isEnabled: enabled,
+            action: { run(commandID) }
+        ) {
+            Image(systemName: icon)
+                .font(font)
+                .contentTransition(.symbolEffect(.replace))
+                .opacity(enabled ? 1 : 0.45)
+        }
+        .help(help)
+    }
+}
+
+/// The slim size's Play/Pause and Next.
+private struct LyricsPopOutSlimControls: View {
+    @ObservedObject var playbackViewModel: PlaybackSessionViewModel
+
     var body: some View {
+        let rules = LyricsPopOutTransportRules(playbackViewModel: playbackViewModel)
         HStack(spacing: SpotiglassDesign.spacingHalf) {
-            if showsSkipButtons {
-                PlaybackTransportButton(
-                    accessibilityLabel: SpotiglassL10n.string("playback.controls.previous"),
-                    accessibilityHint: PlaybackControlsView.serviceString(
-                        "playback.controls.previous.hint",
-                        appleMusic: "playback.controls.previous.appleMusic.hint",
-                        service: service
-                    ),
-                    isEnabled: canRun(CommandPaletteCommandID.previousTrack),
-                    action: { run(CommandPaletteCommandID.previousTrack) }
-                ) {
-                    Image(systemName: "backward.fill")
-                }
-                .help(SpotiglassL10n.string("tooltip.playback.previous"))
-            }
-
-            PlaybackTransportButton(
-                accessibilityLabel: playPauseLabel,
-                accessibilityHint: PlaybackControlsView.serviceString(
-                    "playback.controls.playPause.hint",
-                    appleMusic: "playback.controls.playPause.appleMusic.hint",
-                    service: service
-                ),
-                isEnabled: canRun(CommandPaletteCommandID.togglePlayback),
-                action: { run(CommandPaletteCommandID.togglePlayback) }
-            ) {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .contentTransition(.symbolEffect(.replace))
-                    .opacity(playbackViewModel.isPlaybackToggleReady ? 1 : 0.45)
-            }
-            .help(playPauseLabel)
-
-            if showsSkipButtons {
-                PlaybackTransportButton(
-                    accessibilityLabel: SpotiglassL10n.string("playback.controls.next"),
-                    accessibilityHint: PlaybackControlsView.serviceString(
-                        "playback.controls.next.hint",
-                        appleMusic: "playback.controls.next.appleMusic.hint",
-                        service: service
-                    ),
-                    isEnabled: canRun(CommandPaletteCommandID.nextTrack),
-                    action: { run(CommandPaletteCommandID.nextTrack) }
-                ) {
-                    Image(systemName: "forward.fill")
-                }
-                .help(SpotiglassL10n.string("tooltip.playback.next"))
-            }
+            rules.button(CommandPaletteCommandID.togglePlayback, font: .title3)
+            rules.button(CommandPaletteCommandID.nextTrack, font: .title3)
         }
         .foregroundStyle(.white)
     }
+}
 
-    private var playPauseLabel: String {
-        isPlaying ? SpotiglassL10n.string("playback.pause") : SpotiglassL10n.string("playback.play")
+/// The bigger sizes' progress bar over Repeat, Previous, Play/Pause, Next and the heart.
+private struct LyricsPopOutControlsSection<Heart: View>: View {
+    @ObservedObject var playbackViewModel: PlaybackSessionViewModel
+    let heart: Heart
+
+    private var track: PlaybackNowPlaying? { playbackViewModel.connectionState.currentTrack }
+
+    var body: some View {
+        let rules = LyricsPopOutTransportRules(playbackViewModel: playbackViewModel)
+        VStack(spacing: SpotiglassDesign.spacingXS) {
+            // Only the bar follows each new position (#409).
+            PlaybackProgressReader(progress: playbackViewModel.progress) { [playbackViewModel] anchor in
+                PlaybackProgressScrubberGroup(
+                    progressAnchor: anchor,
+                    durationMilliseconds: track?.durationMilliseconds ?? 0,
+                    isEnabled: track != nil,
+                    onSeek: { milliseconds in
+                        Task { await playbackViewModel.seek(to: milliseconds) }
+                    }
+                )
+            }
+            HStack(spacing: 0) {
+                repeatButton
+                Spacer(minLength: 0)
+                rules.button(CommandPaletteCommandID.previousTrack, font: .title2)
+                Spacer(minLength: 0)
+                rules.button(CommandPaletteCommandID.togglePlayback, font: .title)
+                Spacer(minLength: 0)
+                rules.button(CommandPaletteCommandID.nextTrack, font: .title2)
+                Spacer(minLength: 0)
+                heart
+            }
+            .foregroundStyle(.white)
+        }
+    }
+
+    private var repeatButton: some View {
+        PlaybackTransportButton(
+            accessibilityLabel: PlaybackControlsView.repeatAccessibilityLabel(playbackViewModel.repeatMode),
+            accessibilityHint: SpotiglassL10n.string("playback.controls.repeat.hint"),
+            isEnabled: playbackViewModel.isTransportMutationReady,
+            action: { Task { await playbackViewModel.cycleRepeat() } }
+        ) {
+            Image(systemName: PlaybackControlsView.repeatIcon(playbackViewModel.repeatMode))
+                .font(.body.weight(.medium))
+                .foregroundStyle(
+                    playbackViewModel.repeatMode == .off
+                        ? AnyShapeStyle(.white.opacity(0.6)) : AnyShapeStyle(SpotiglassAccentStyle())
+                )
+        }
+        .help(PlaybackTransportTooltips.repeatTooltip(currentMode: playbackViewModel.repeatMode))
     }
 }
 
@@ -561,11 +742,15 @@ private struct LyricsPopOutTransportControls: View {
 private struct LyricsPopOutTitleBlock: View {
     let title: String
     let subtitle: String?
+    /// A song's title (not a lyric line) is set in small capitals, spaced a little, as in #977.
+    var isHeader = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: SpotiglassDesign.spacingHalf) {
             Text(title)
-                .font(.headline)
+                .font(isHeader ? .system(size: 14, weight: .semibold) : .headline)
+                .textCase(isHeader ? .uppercase : nil)
+                .tracking(isHeader ? 0.6 : 0)
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if let subtitle {
@@ -622,7 +807,8 @@ struct LyricsPopOutStripLine: View {
         )
         return LyricsPopOutTitleBlock(
             title: lyric ?? track.name,
-            subtitle: LyricsPopOutStripText.subtitle(track: track, lyric: lyric, notice: notice)
+            subtitle: LyricsPopOutStripText.subtitle(track: track, lyric: lyric, notice: notice),
+            isHeader: lyric == nil
         )
         .help(notice?.message ?? "")
         .contentTransition(.opacity)

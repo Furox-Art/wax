@@ -189,16 +189,18 @@ enum SpotiglassDesign {
         static let lyricsSideColumnMaxWidth: CGFloat = 320
         /// Smallest height the lyrics column keeps in a short window.
         static let lyricsColumnMinHeight: CGFloat = 200
-        /// The pop-out lyrics window (#439): its first size, and the one-line strip it shrinks to.
-        static let lyricsPopOutDefaultWidth: CGFloat = 340
-        static let lyricsPopOutDefaultHeight: CGFloat = 460
-        static let lyricsPopOutMinWidth: CGFloat = 240
-        static let lyricsPopOutMinHeight: CGFloat = 84
-        /// Below this height the pop-out is a strip; below this width it drops Previous and Next.
-        static let lyricsPopOutStripMaxHeight: CGFloat = 200
-        static let lyricsPopOutSkipButtonsMinWidth: CGFloat = 300
-        /// Room for the window buttons in the pop-out's hidden title bar.
-        static let lyricsPopOutTitleBarClearance: CGFloat = 32
+        /// The pop-out player (#439, #977): one width, three heights (slim, medium, with lyrics).
+        static let lyricsPopOutWidth: CGFloat = 320
+        static let lyricsPopOutSlimHeight: CGFloat = 64
+        static let lyricsPopOutMediumHeight: CGFloat = 148
+        static let lyricsPopOutLyricsHeight: CGFloat = 432
+        /// Its header (cover, title, artist) and its controls (progress bar, buttons), measured from
+        /// the top and the bottom edge: a swipe there resizes it even with the lyrics showing.
+        static let lyricsPopOutHeaderHeight: CGFloat = 76
+        static let lyricsPopOutControlsHeight: CGFloat = 88
+        static let lyricsPopOutCornerRadius: CGFloat = 24
+        static let lyricsPopOutSlimArtworkSize: CGFloat = 44
+        static let lyricsPopOutArtworkSize: CGFloat = 52
         /// Artwork on the service choice buttons of the welcome screen.
         static let serviceChoiceLogoSize: CGFloat = 44
         static let serviceChoiceWidth: CGFloat = 192

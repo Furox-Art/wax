@@ -548,7 +548,7 @@ final class InteractionLatencyProbe {
                     _ = await probe.waitUntil { NSApp.keyWindow === $0.window }
                 }
             ),
-        ] + pointerSteps + paletteResultSteps + settingsSteps + lyricsHoldSteps + appleMusicSteps
+        ] + pointerSteps + paletteResultSteps + settingsSteps + popOutSteps + lyricsHoldSteps + appleMusicSteps
     }
 
     /// Right-click menus, the player bar's sliders and links, the queue and the service switcher
@@ -808,6 +808,73 @@ final class InteractionLatencyProbe {
                     probe.showMainWindowAgain()
                 },
                 done: { $0.putShortcutBack() }
+            ),
+        ]
+    }
+
+    /// The pop-out player (#977): its Play/Pause, and the two-finger swipe that grows or shrinks it
+    /// a size. The swipe counts once the glass starts to move; every frame of its resize is timed
+    /// too, so a resize that skips frames fails.
+    private static var popOutSteps: [Step] {
+        [
+            Step(
+                id: "popOut.toggle.click",
+                title: "Click Play/Pause in the pop-out",
+                // In front, as after the first click on it: that click also brings the window
+                // forward, which is the window server's work, not the button's.
+                prepare: { probe in
+                    guard await probe.showPopOut(.medium), let popOut = probe.popOutWindow else { return false }
+                    popOut.makeKeyAndOrderFront(nil)
+                    return await probe.waitUntil { $0.popOutWindow?.isKeyWindow == true }
+                },
+                start: { probe in
+                    guard let popOut = probe.popOutWindow,
+                        let frame = accessibilityFrames(
+                            under: popOut.contentView,
+                            labelledAnyOf: [
+                                SpotiglassL10n.string("playback.pause"), SpotiglassL10n.string("playback.play"),
+                            ]
+                        ).first
+                    else { return nil }
+                    let wasPlaying = probe.isPlaying
+                    probe.click(at: popOut.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: popOut)
+                    return { probe.isPlaying != wasPlaying }
+                },
+                done: { await $0.closePopOut() }
+            ),
+            Step(
+                id: "popOut.resize",
+                title: "A two-finger swipe grows or shrinks the pop-out",
+                prepare: { probe in
+                    guard await probe.showPopOut(nil) else { return false }
+                    // Ready once the last resize has ended.
+                    return await probe.waitUntil { probe in
+                        guard let popOut = probe.popOutWindow else { return false }
+                        return popOut.frame.size == LyricsPopOutSizeStore.shared.size.windowSize
+                    }
+                },
+                // Shown once the size the glass is drawn at has changed: its animation starts in
+                // that frame.
+                start: { probe in
+                    guard let popOut = probe.popOutWindow else { return nil }
+                    let sizes = LyricsPopOutSizeStore.shared
+                    let before = sizes.size
+                    // Down from the slim size and the medium one, back up from the lyrics.
+                    guard probe.swipe(in: popOut, fingersDown: before != .lyrics) else { return nil }
+                    return { sizes.size != before }
+                },
+                done: { await $0.closePopOut() },
+                // Settled once the window has room for the whole glass. After a shrink the window
+                // trims its clear room to the glass a moment later, which shows nothing.
+                followUp: { probe in
+                    (
+                        LyricsPopOutSize.resizeDuration,
+                        {
+                            (probe.popOutWindow?.frame.height ?? 0)
+                                >= LyricsPopOutSizeStore.shared.size.windowSize.height
+                        }
+                    )
+                }
             ),
         ]
     }
@@ -2257,9 +2324,9 @@ final class InteractionLatencyProbe {
     enum LyricsHoldPlace: String, CaseIterable {
         /// The lyrics view in the main window (⌥⌘L).
         case lyrics
-        /// The pop-out lyrics window at its usual size.
+        /// The pop-out at its size with lyrics.
         case popOut
-        /// The pop-out made short enough for its one-line strip (#643).
+        /// The slim pop-out, whose one line is the one being sung (#643, #977).
         case strip = "popOut.strip"
 
         var title: String {
@@ -2294,11 +2361,56 @@ final class InteractionLatencyProbe {
     }
 
     private var lyricsHold: LyricsHoldDrive?
-    /// The pop-out's frame before the probe sized it, put back when its steps are done.
-    private var popOutFrameBeforeSteps: NSRect?
+    /// The pop-out's size before the probe picked one, put back when its steps are done.
+    private var popOutSizeBeforeSteps: LyricsPopOutSize?
 
     private var popOutWindow: NSWindow? {
         NSApp.windows.first { LyricsPopOutWindow.isPopOut($0) && $0.isVisible }
+    }
+
+    /// Opens the pop-out at `size` (as it is when `nil`) and waits for it to show at that size.
+    private func showPopOut(_ size: LyricsPopOutSize?) async -> Bool {
+        if popOutWindow == nil {
+            scene.commandPaletteManager.execute(commandID: CommandPaletteCommandID.popOutLyrics)
+            guard await waitUntil({ $0.popOutWindow != nil }) else { return false }
+        }
+        let sizes = LyricsPopOutSizeStore.shared
+        popOutSizeBeforeSteps = popOutSizeBeforeSteps ?? sizes.size
+        if let size { sizes.size = size }
+        return await waitUntil { $0.popOutWindow?.frame.size == sizes.size.windowSize }
+    }
+
+    private func closePopOut() async {
+        if let size = popOutSizeBeforeSteps { LyricsPopOutSizeStore.shared.size = size }
+        popOutSizeBeforeSteps = nil
+        popOutWindow?.close()
+        await waitUntil { $0.popOutWindow == nil }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// A two-finger trackpad swipe over the pop-out's header, as the trackpad sends it: began, a
+    /// few moves, ended. It goes straight to the pop-out's swipe handling, where the window's
+    /// scroll events end up.
+    private func swipe(in window: NSWindow, fingersDown: Bool) -> Bool {
+        guard
+            let surface = views(
+                in: window.contentView?.superview,
+                where: {
+                    $0 is LyricsPopOutWindowConfigurator.ProbeView
+                }
+            ).first as? LyricsPopOutWindowConfigurator.ProbeView,
+            let bounds = window.contentView?.bounds
+        else { return false }
+        let point = NSPoint(x: bounds.midX, y: bounds.maxY - 20)
+        let step: CGFloat = fingersDown ? 6 : -6
+        inputSentAt = inputSentAt ?? CACurrentMediaTime()
+        let phases: [(NSEvent.Phase, CGFloat)] = [
+            (.began, 0), (.changed, step), (.changed, step), (.changed, step), (.changed, step), (.ended, 0),
+        ]
+        for (phase, delta) in phases {
+            _ = surface.handleSwipe(phase: phase, fingersDown: delta, sideways: 0, at: point)
+        }
+        return true
     }
 
     /// The surface that would take a right press at `place` in `window`: lyrics on screen, timed
@@ -2327,14 +2439,9 @@ final class InteractionLatencyProbe {
                 await waitUntil { $0.popOutWindow != nil }
             }
             guard let popOut = popOutWindow else { return false }
-            popOutFrameBeforeSteps = popOutFrameBeforeSteps ?? popOut.frame
-            let size = place == .strip ? Self.stripSize : LyricsPopOutWindow.defaultSize
-            if popOut.frame.size != size {
-                var frame = popOut.frame
-                frame.origin.y += frame.height - size.height
-                frame.size = size
-                popOut.setFrame(frame, display: true)
-            }
+            let sizes = LyricsPopOutSizeStore.shared
+            popOutSizeBeforeSteps = popOutSizeBeforeSteps ?? sizes.size
+            sizes.size = place == .strip ? .slim : .lyrics
             window = popOut
         }
         // The lyrics come from LRCLIB, as in a normal run (docs/screenshots.md).
@@ -2351,12 +2458,6 @@ final class InteractionLatencyProbe {
         inputSentAt = nil
         return await waitUntil { _ in surface.input.hold.session != nil }
     }
-
-    /// The pop-out's size for its strip: its usual width, under the strip's height.
-    private static let stripSize = CGSize(
-        width: LyricsPopOutWindow.defaultSize.width,
-        height: LyricsPopOutWindow.minimumSize.height + 16
-    )
 
     /// A right press at `point` and a move sideways past the drag slop: the hold starts at once,
     /// at the line on screen, with the lyrics not moved.
@@ -2447,8 +2548,8 @@ final class InteractionLatencyProbe {
             await waitUntil { !$0.scene.lyricsOverlayController.isPresented }
         case .popOut, .strip:
             guard let popOut = popOutWindow else { return }
-            if let frame = popOutFrameBeforeSteps { popOut.setFrame(frame, display: true) }
-            popOutFrameBeforeSteps = nil
+            if let size = popOutSizeBeforeSteps { LyricsPopOutSizeStore.shared.size = size }
+            popOutSizeBeforeSteps = nil
             popOut.close()
             await waitUntil { $0.popOutWindow == nil }
         }
