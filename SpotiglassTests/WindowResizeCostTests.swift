@@ -396,35 +396,43 @@ final class WindowResizeCostTests: XCTestCase {
 
     /// The window's name is in its toolbar: changing it to Lyrics and back, and whether the page
     /// shows one, laid the whole toolbar out again during the fade, about a third of a frame that
-    /// took 11-18 ms on closing (#933). It changes with the toolbar's items once the fade has played; the bar's
-    /// Lyrics buttons change during it.
+    /// took 11-18 ms on closing (#933). It changes with the toolbar's items once the fade has
+    /// played; the bar's Lyrics buttons change during it. The window says when its name changes,
+    /// and at that moment the toolbar's items must have followed already, however slow the Mac.
     func testTheWindowsNameWaitsForTheLyricsFade() async throws {
         let lyrics = LyricsOverlayController(buildsLyricsAhead: true)
         let window = try await hostBrowser(on: .bigPlaylist, lyrics: lyrics)
         let lyricsTitle = SpotiglassL10n.string("playback.controls.lyrics")
         let pageTitle = window.title
         XCTAssertNotEqual(pageTitle, lyricsTitle)
+        var expectedTitle = pageTitle
+        var toolbarWhenRenamed: [Bool] = []
+        let observation = window.observe(\.title) { window, _ in
+            MainActor.assumeIsolated {
+                if window.title == expectedTitle { toolbarWhenRenamed.append(lyrics.toolbarPresentation.isPresented) }
+            }
+        }
+        defer { observation.invalidate() }
         for presented in [true, false] {
             await waitUntilNothingRenders()
             let action = presented ? "opening" : "closing"
-            let toggled = Date()
+            expectedTitle = presented ? lyricsTitle : pageTitle
+            toolbarWhenRenamed = []
             lyrics.isPresented = presented
-            XCTAssertTrue(
-                AppKitTestSupport.pumpRunLoop(until: { lyrics.chromePresentation.isPresented == presented }),
-                "\(action) the lyrics never changed the bar's Lyrics buttons")
-            // A few frames for a name that followed the buttons to reach the window.
-            await AppKitTestSupport.settle(passes: 3)
-            if Date().timeIntervalSince(toggled) < LyricsOverlayController.fadeSeconds {
-                XCTAssertEqual(
-                    window.title, presented ? pageTitle : lyricsTitle,
-                    "\(action) the lyrics changed the window's name during their fade")
-            }
-            XCTAssertTrue(
-                AppKitTestSupport.pumpRunLoop(until: { (window.title == lyricsTitle) == presented }),
-                "\(action) the lyrics left the window named \(window.title)")
-            XCTAssertGreaterThanOrEqual(
-                Date().timeIntervalSince(toggled), LyricsOverlayController.fadeSeconds,
-                "\(action) the lyrics changed the window's name before their fade had played")
+            let renamed = await AppKitTestSupport.settle(until: { window.title == expectedTitle })
+            XCTAssertTrue(renamed, "\(action) the lyrics left the window named \(window.title)")
+            XCTAssertTrue(lyrics.chromePresentation.isPresented == presented)
+            XCTAssertFalse(toolbarWhenRenamed.isEmpty, "\(action) the lyrics renamed the window unseen")
+            XCTAssertEqual(
+                toolbarWhenRenamed, toolbarWhenRenamed.map { _ in presented },
+                "\(action) the lyrics changed the window's name during their fade, before the toolbar's items")
+            // The next toggle starts from a toolbar that caught up: a toggle before the fade has
+            // played calls off its wait (#752).
+            let toolbarFollowed = await AppKitTestSupport.settle(until: {
+                lyrics.toolbarPresentation.isPresented == presented
+                    && lyrics.coverPresentation.isPresented == presented
+            })
+            XCTAssertTrue(toolbarFollowed, "\(action) the lyrics never changed the toolbar's items")
         }
     }
 
