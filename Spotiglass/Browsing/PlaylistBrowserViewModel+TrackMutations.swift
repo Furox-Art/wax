@@ -477,6 +477,7 @@ extension PlaylistBrowserViewModel {
             for id in ids {
                 setSavedTrackStateFromEdit(id, true)
             }
+            shareLikedSongsEdit(ids: ids, isSaved: true)
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
             invalidateLikedSongsCache()
@@ -516,6 +517,7 @@ extension PlaylistBrowserViewModel {
             for id in ids {
                 setSavedTrackStateFromEdit(id, false)
             }
+            shareLikedSongsEdit(ids: ids, isSaved: false)
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
             invalidateLikedSongsCache()
@@ -608,6 +610,12 @@ extension PlaylistBrowserViewModel {
         undoOpenAlbumMarks(marks, kept: Set(unique.prefix(partial.completed)))
         for id in unique.dropFirst(partial.completed) {
             setSavedTrackStateFromEdit(id, nil)
+        }
+        if partial.completed > 0 {
+            shareLikedSongsEdit(ids: Array(unique.prefix(partial.completed)), isSaved: isSaved)
+        }
+        if unique.count > partial.completed {
+            shareLikedSongsEdit(ids: Array(unique.dropFirst(partial.completed)), isSaved: nil)
         }
         savedAlbumStates = [:]
         invalidateLikedSongsCache()

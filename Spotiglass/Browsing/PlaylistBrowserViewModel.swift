@@ -52,6 +52,12 @@ final class PlaylistBrowserViewModel: ObservableObject {
     /// How many times a like or unlike wrote each song's saved state. A lookup that was on its
     /// way before one of them answers for what was, so it leaves that song alone (#784).
     var savedTrackStateEdits: [String: Int] = [:]
+    /// The app-wide Liked Songs state this browser shares its likes with, and hears the others'
+    /// from: the hearts in the player bar and the pop-out, and the other windows (#982).
+    var likedSongsHub: LikedSongsHub?
+    /// Which service's changes in ``likedSongsHub`` are this browser's.
+    var likedSongsService: MusicService?
+    var likedSongsSubscription: AnyCancellable?
     /// Library state keyed by album ID, for providers that can save albums.
     @Published internal(set) var savedAlbumStates: [String: Bool] = [:]
     /// The playlist whose header should start editing its name when it shows

@@ -1,0 +1,163 @@
+import XCTest
+
+@testable import Spotiglass
+
+/// The heart beside the playing song (#982): it lives with the app, not with a window's browser,
+/// so it works with every main window closed, and a like made anywhere reaches every window.
+@MainActor
+final class LikedSongsHubTests: XCTestCase {
+    private let key = LikedSongsHub.Key(service: .spotify, id: "t1")
+
+    private func makeAPI(
+        saved: Bool = false,
+        save: (([String]) async throws -> Void)? = nil,
+        remove: (([String]) async throws -> Void)? = nil
+    ) -> MockBrowsingAPI {
+        MockBrowsingAPI(
+            playlistResults: [],
+            trackResults: [:],
+            saveTracksHandler: save,
+            removeSavedTracksHandler: remove,
+            savedTrackStatusesHandler: { ids in ids.map { _ in saved } }
+        )
+    }
+
+    private func makeHub(_ api: MockBrowsingAPI) -> LikedSongsHub {
+        LikedSongsHub { $0 == .spotify ? api : nil }
+    }
+
+    private func row(_ id: String) -> TrackRowViewModel {
+        TrackRowViewModel(
+            topTrack: MusicTrack(
+                id: id, name: "Song \(id)", artists: ["A"], albumArtworkURL: nil,
+                durationMilliseconds: 1000, isExplicit: false, isPlayable: true,
+                linkedFromID: nil, uri: "spotify:track:\(id)"),
+            listPosition: 1)
+    }
+
+    /// A window's browser as RootView makes it: sharing its likes through the hub.
+    private func makeWindow(_ api: MockBrowsingAPI, hub: LikedSongsHub) -> PlaylistBrowserViewModel {
+        let browser = PlaylistBrowserViewModel(api: api, cache: DisabledBrowsingCache())
+        browser.followLikedSongs(hub, service: .spotify)
+        return browser
+    }
+
+    /// Waits for the main actor to run what a change scheduled (a window takes it in on a task).
+    private func settle(until condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            await Task.yield()
+        }
+    }
+
+    func testOnlySongsCanBeLiked() {
+        XCTAssertNil(LikedSongsHub.Key(service: .spotify, uri: "spotify:episode:e1"))
+        XCTAssertNil(LikedSongsHub.Key(service: .spotify, uri: "spotify:local:a:b:c:1"))
+        XCTAssertNil(LikedSongsHub.Key(service: .spotify, uri: nil))
+        XCTAssertEqual(LikedSongsHub.Key(service: .appleMusic, uri: "applemusic:song:123")?.id, "123")
+    }
+
+    /// The pop-out with every main window closed: no browser exists, the heart still reads and
+    /// changes Liked Songs through the app's own provider.
+    func testTheHeartLikesTheSongWithNoWindowOpen() async {
+        let api = makeAPI(saved: false)
+        let hub = makeHub(api)
+
+        await hub.refresh(key)
+        XCTAssertEqual(hub.isLiked(key), false)
+
+        await hub.toggle(key)
+
+        XCTAssertEqual(api.saveTracksCalls, [["t1"]])
+        XCTAssertEqual(hub.isLiked(key), true)
+        XCTAssertNil(hub.failure)
+    }
+
+    /// The heart fills on the click, while the request is still on its way (#656).
+    func testTheHeartChangesBeforeTheRequestIsAnswered() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: false, save: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == true }
+
+        XCTAssertEqual(hub.isLiked(key), true, "filled before the save came back")
+        // A lookup now would answer from before the save: it must not empty the heart again.
+        await hub.refresh(key)
+        XCTAssertEqual(hub.isLiked(key), true)
+
+        gate.signal()
+        await liking.value
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
+    /// A failed like puts the heart back and says why, at the heart.
+    func testAFailedLikePutsTheHeartBackAndSaysWhy() async throws {
+        let api = makeAPI(saved: false, save: { _ in throw URLError(.notConnectedToInternet) })
+        let hub = makeHub(api)
+        await hub.refresh(key)
+
+        await hub.toggle(key)
+
+        XCTAssertEqual(hub.isLiked(key), false)
+        let failure = try XCTUnwrap(hub.failure)
+        XCTAssertEqual(failure.key, key)
+        XCTAssertEqual(failure.title, SpotiglassL10n.string("nowPlaying.like.failed.add"))
+        XCTAssertFalse(failure.message.isEmpty)
+    }
+
+    /// A like from the heart reaches every open window: their song menus offer Remove, and
+    /// their Liked Songs is read again.
+    func testALikeFromTheHeartReachesEveryWindow() async {
+        let api = makeAPI(saved: false)
+        let hub = makeHub(api)
+        let first = makeWindow(api, hub: hub)
+        let second = makeWindow(api, hub: hub)
+        let likedSongsBefore = (first.likedSongsMutationGeneration, second.likedSongsMutationGeneration)
+        await hub.refresh(key)
+
+        await hub.toggle(key)
+        await settle { first.savedTrackState(for: "t1") == true && second.savedTrackState(for: "t1") == true }
+
+        XCTAssertEqual(first.savedTrackState(for: "t1"), true)
+        XCTAssertEqual(second.savedTrackState(for: "t1"), true)
+        XCTAssertGreaterThan(first.likedSongsMutationGeneration, likedSongsBefore.0)
+        XCTAssertGreaterThan(second.likedSongsMutationGeneration, likedSongsBefore.1)
+
+        await hub.toggle(key)
+        await settle { first.savedTrackState(for: "t1") == false && second.savedTrackState(for: "t1") == false }
+        XCTAssertEqual(api.removeSavedTracksCalls, [["t1"]])
+        XCTAssertEqual(first.savedTrackState(for: "t1"), false)
+        XCTAssertEqual(second.savedTrackState(for: "t1"), false)
+    }
+
+    /// A like from one window's song menu fills the heart and reaches the other window.
+    func testALikeFromASongMenuReachesTheHeartAndTheOtherWindow() async {
+        let api = makeAPI(saved: false)
+        let hub = makeHub(api)
+        let first = makeWindow(api, hub: hub)
+        let second = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+        XCTAssertEqual(hub.isLiked(key), false)
+
+        await first.favoriteRows([row("t1")])
+        await settle { second.savedTrackState(for: "t1") == true }
+
+        XCTAssertEqual(api.saveTracksCalls, [["t1"]], "saved once, not again by the hub or the other window")
+        XCTAssertEqual(hub.isLiked(key), true)
+        XCTAssertEqual(second.savedTrackState(for: "t1"), true)
+    }
+
+    /// Another account's songs aren't this one's: its answers go with a sign-out or switch.
+    func testForgettingAServiceDropsItsAnswers() async {
+        let api = makeAPI(saved: true)
+        let hub = makeHub(api)
+        await hub.refresh(key)
+        XCTAssertEqual(hub.isLiked(key), true)
+
+        hub.forget(.spotify)
+
+        XCTAssertNil(hub.isLiked(key))
+    }
+}

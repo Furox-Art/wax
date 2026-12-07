@@ -24,6 +24,10 @@ struct SpotiglassApp: App {
     /// The views that show pins observe the store themselves.
     @State private var pinnedStore: PinnedItemsStore
     @StateObject private var equalizerEngine: AudioEqualizerEngine
+    /// Whether the playing song is in Liked Songs, for the hearts in the player bar and the pop-out,
+    /// shared by every window (#982). `@State`, not `@StateObject`: each like would otherwise run
+    /// this whole body again, menu bar included (#797).
+    @State private var likedSongsHub: LikedSongsHub
     /// The Spotify Web Playback SDK is account-scoped, so its model, commander
     /// and hidden web view live for the lifetime of the app rather than a
     /// particular WindowGroup scene.
@@ -109,6 +113,17 @@ struct SpotiglassApp: App {
         // works when the old token has run out (#861).
         authVM.knownSpotifyAccountID = { [weak services] in services?.lastPinnedUserID[.spotify] }
         _serviceStore = StateObject(wrappedValue: services)
+        let makeAppleMusicCatalog = Self.appleMusicCatalog
+        _likedSongsHub = State(
+            wrappedValue: LikedSongsHub { [weak authVM] service in
+                switch service {
+                case .spotify:
+                    guard let authVM else { return nil }
+                    return SpotifyAPIClient(tokenProvider: authVM, getResponseCache: .shared, scopeProvider: authVM)
+                case .appleMusic:
+                    return makeAppleMusicCatalog()
+                }
+            })
 
         let equalizer = AudioEqualizerEngine()
         // Screenshot mode never touches the audio driver, so a seeded EQ stays editable on screen.
@@ -166,6 +181,12 @@ struct SpotiglassApp: App {
             return
         }
         engine.apply(settings: equalizerSettings)
+    }
+
+    /// Where Apple Music's library is read and changed. Screenshot mode's is a stand-in (#805).
+    static var appleMusicCatalog: () -> any MusicBrowsingProvider {
+        ScreenshotAppleMusic.isActive
+            ? { ScreenshotAppleMusicLibrary() } : { AppleMusicBrowsingProvider(catalogMatches: .shared) }
     }
 
     /// Mirrors the sign-in mapping ``RootView`` uses to gate the palette, so menu
@@ -251,9 +272,9 @@ struct SpotiglassApp: App {
                 // Screenshot mode keeps them in memory: its captures go public, so they must
                 // never show (or add to) the searches of whoever runs it.
                 recentSearches: ScreenshotMode.isActive ? .inMemory() : .userDefaults(.standard),
-                appleMusicCatalog: ScreenshotAppleMusic.isActive
-                    ? { ScreenshotAppleMusicLibrary() } : { AppleMusicBrowsingProvider(catalogMatches: .shared) }
+                appleMusicCatalog: Self.appleMusicCatalog
             )
+            .environment(\.likedSongsHub, likedSongsHub)
             .environmentObject(authViewModel)
             .environmentObject(settingsStore)
             .pinnedItemsStore(pinnedStore)
@@ -340,6 +361,7 @@ struct SpotiglassApp: App {
         ) {
             LyricsPopOutRoot(playbackHosts: playbackHosts, serviceStore: serviceStore, keymapStore: keymapStore)
                 .environmentObject(settingsStore)
+                .environment(\.likedSongsHub, likedSongsHub)
                 .spotiglassLanguage(settingsStore)
         }
         .windowStyle(.hiddenTitleBar)

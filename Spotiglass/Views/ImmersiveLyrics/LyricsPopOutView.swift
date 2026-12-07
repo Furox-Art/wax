@@ -213,6 +213,7 @@ private struct LyricsPopOutPlayerView: View {
     var body: some View {
         LyricsPopOutChrome(
             track: track,
+            service: playbackViewModel.service,
             status: content.status,
             notice: playbackViewModel.refusedPlayPause,
             controls: AnyView(controls)
@@ -325,9 +326,12 @@ private struct LyricsPopOutPlayerView: View {
     }
 }
 
-/// Background, header and pin, shared by every state of the window.
+/// Background, header and heart, shared by every state of the window. Keep on Top is in the
+/// window's right-click menu (#982).
 private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
     let track: PlaybackNowPlaying?
+    /// Whose song plays, for the heart.
+    let service: MusicService?
     /// The player bar's two lines while no song is there to name them (connecting, an error).
     let status: (title: String, subtitle: String)?
     /// A refused play / pause (#437): its title replaces the artist line for a moment, as on the
@@ -339,6 +343,7 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
 
     init(
         track: PlaybackNowPlaying?,
+        service: MusicService?,
         status: (title: String, subtitle: String)?,
         notice: DisplayError?,
         controls: AnyView?,
@@ -346,6 +351,7 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
         @ViewBuilder stripLine: @escaping () -> StripLine
     ) {
         self.track = track
+        self.service = service
         self.status = status
         self.notice = notice
         self.controls = controls
@@ -405,6 +411,10 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
             LyricsPopOutWindowConfigurator(isPinned: isPinned)
                 .frame(width: 0, height: 0)
         }
+        // Right-click anywhere but on the lyrics, whose right-click holds their timing (#640).
+        .contextMenu {
+            Toggle(SpotiglassL10n.string("lyrics.popOut.pin"), isOn: $pin.isOn)
+        }
     }
 
     /// The hidden title bar still holds the window buttons: content starts below them.
@@ -437,33 +447,10 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
                 controls
             }
 
-            pinButton
+            if let service {
+                NowPlayingLikeButton(service: service, uri: track?.uri, onArtwork: true)
+            }
         }
-    }
-
-    private var pinButton: some View {
-        Button {
-            isPinned.toggle()
-        } label: {
-            Image(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.body.weight(.medium))
-                .foregroundStyle(
-                    isPinned ? AnyShapeStyle(SpotiglassAccentStyle()) : AnyShapeStyle(.white.opacity(0.6))
-                )
-                .frame(
-                    width: SpotiglassDesign.Layout.iconButtonSize,
-                    height: SpotiglassDesign.Layout.iconButtonSize
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(
-            isPinned
-                ? SpotiglassL10n.string("lyrics.popOut.unpin.help")
-                : SpotiglassL10n.string("lyrics.popOut.pin.help")
-        )
-        .accessibilityLabel(SpotiglassL10n.string("lyrics.popOut.pin"))
-        .accessibilityAddTraits(isPinned ? [.isToggle, .isSelected] : .isToggle)
     }
 }
 
@@ -472,7 +459,9 @@ extension LyricsPopOutChrome where StripLine == EmptyView {
         track: PlaybackNowPlaying?,
         @ViewBuilder content: @escaping (LyricsPopOutLayout) -> Body
     ) {
-        self.init(track: track, status: nil, notice: nil, controls: nil, content: content, stripLine: { EmptyView() })
+        self.init(
+            track: track, service: nil, status: nil, notice: nil, controls: nil, content: content,
+            stripLine: { EmptyView() })
     }
 }
 

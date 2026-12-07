@@ -344,6 +344,8 @@ struct RootView: View {
     private let appleMusicCatalog: () -> any MusicBrowsingProvider
     @Environment(\.openWaxSettings) private var openSettingsAction
     @Environment(\.openWindow) private var openWindowAction
+    /// The app-wide Liked Songs state the hearts show (#982). `nil` in previews and tests.
+    @Environment(\.likedSongsHub) private var likedSongsHub
 
     private var sceneHost: SpotiglassSceneHost {
         sceneHostOwner.host
@@ -616,6 +618,7 @@ struct RootView: View {
                     commandPaletteManager.isSignedIn = true
                 case .signedOut, .signingIn, .failed, .refreshing(.none):
                     sceneHost.discardBrowserViewModel(for: .spotify)
+                    likedSongsHub?.forget(.spotify)
                     serviceStore.lastPinnedUserID[.spotify] = nil
                     // Another service on screen keeps its browser, palette and pins.
                     guard serviceStore.active == .spotify else { return }
@@ -629,6 +632,7 @@ struct RootView: View {
                 // (``spotifyContent`` already made it afresh for the new account), and nothing of
                 // the old one stays (#629).
                 serviceStore.lastPinnedUserID[.spotify] = nil
+                likedSongsHub?.forget(.spotify)
                 guard serviceStore.active == .spotify else { return }
                 resetTransientStateForAuthLoss()
                 pinnedStore.clearForSignOut()
@@ -652,6 +656,7 @@ struct RootView: View {
                 if !serviceStore.isAdded(.appleMusic), serviceStore.pendingAddition != .appleMusic {
                     sceneHost.discardBrowserViewModel(for: .appleMusic)
                     appleMusicSession.forgetAccount()
+                    likedSongsHub?.forget(.appleMusic)
                 }
             }
             .onChange(of: serviceStore.pendingAddition) { old, new in
@@ -682,6 +687,16 @@ struct RootView: View {
             }
     }
 
+    /// A new browser shares its likes with the hearts and the other windows (#982).
+    private func sharingLikedSongs(_ browser: PlaylistBrowserViewModel, as service: MusicService)
+        -> PlaylistBrowserViewModel
+    {
+        if let likedSongsHub {
+            browser.followLikedSongs(likedSongsHub, service: service)
+        }
+        return browser
+    }
+
     @ViewBuilder
     private var content: some View {
         switch serviceStore.active {
@@ -698,7 +713,7 @@ struct RootView: View {
                 playbackHost: playbackHosts.appleMusic,
                 commandPaletteManager: commandPaletteManager,
                 viewModel: sceneHost.browserViewModel(for: .appleMusic) {
-                    AppleMusicBrowserRoot.makeViewModel(api: appleMusicCatalog())
+                    sharingLikedSongs(AppleMusicBrowserRoot.makeViewModel(api: appleMusicCatalog()), as: .appleMusic)
                 },
                 catalog: appleMusicCatalog,
                 isAdding: serviceStore.pendingAddition == .appleMusic,
@@ -741,7 +756,7 @@ struct RootView: View {
         case .signedIn, .refreshing(.some), .paused, .reconnecting:
             PlaylistBrowserView(
                 viewModel: sceneHost.browserViewModel(for: .spotify, account: viewModel.spotifyAccountSwitches) {
-                    .live(tokenProvider: viewModel)
+                    sharingLikedSongs(.live(tokenProvider: viewModel), as: .spotify)
                 },
                 playbackHost: playbackHosts.spotify,
                 catalogProvider: SpotifyAPIClient(tokenProvider: viewModel, getResponseCache: .shared),
