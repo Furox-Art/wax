@@ -249,6 +249,50 @@ final class PlaylistBrowserArtistSelectionCoverageTests: XCTestCase {
         XCTAssertFalse(recovered.canShowMoreLibrary)
     }
 
+    /// A press that only asked again for a saved album that failed before, and failed again
+    /// (#889): the banner says why nothing came, and the counted try is kept, so the button goes
+    /// once the album was tried too often.
+    func testShowMoreThatOnlyRetriedAndFailedShowsTheBannerAndCountsTheTry() async {
+        let api = apiWithOneAlbum { _, _, _ in [] }
+        let saved = PlaylistBrowsingTestFixtures.fallbackTrack(id: "saved-1", name: "Saved", artistId: "a1")
+        api.artistPageExtrasHandler = { _ in
+            MusicArtistPageExtras(
+                libraryTracks: [saved],
+                libraryMore: MusicArtistLibraryContinuation(
+                    albumsRead: 25, hasMoreAlbums: false, unreadAlbums: ["lib-22": 1]))
+        }
+        var reads: [MusicArtistLibraryContinuation] = []
+        api.moreArtistLibraryHandler = { _, after in
+            reads.append(after)
+            let attempts = (after.unreadAlbums["lib-22"] ?? 0) + 1
+            throw MusicArtistLibraryRetryFailure(
+                underlying: URLError(.timedOut),
+                next: attempts < 3
+                    ? MusicArtistLibraryContinuation(
+                        albumsRead: 25, hasMoreAlbums: false, unreadAlbums: ["lib-22": attempts])
+                    : nil)
+        }
+        let vm = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        await vm.selectArtist(id: "a1")
+
+        await vm.showMoreArtistLibrary()
+        guard case .staleCache(.artist(let retried), let banner) = vm.detailState, banner != nil else {
+            return XCTFail("a press that read nothing shows the banner, got \(vm.detailState)")
+        }
+        XCTAssertEqual(retried.libraryTracks.map(\.id), ["saved-1"])
+        XCTAssertEqual(retried.extras?.libraryMore?.unreadAlbums, ["lib-22": 2])
+        XCTAssertFalse(retried.isLoadingMoreLibrary)
+
+        await vm.showMoreArtistLibrary()
+        guard case .staleCache(.artist(let given), let lastBanner) = vm.detailState, lastBanner != nil else {
+            return XCTFail("the last try shows the banner too, got \(vm.detailState)")
+        }
+        XCTAssertEqual(reads.map(\.unreadAlbums), [["lib-22": 1], ["lib-22": 2]])
+        XCTAssertEqual(given.libraryTracks.map(\.id), ["saved-1"])
+        XCTAssertFalse(given.canShowMoreLibrary)
+        XCTAssertNil(vm.cachedArtistSnapshots["a1"]?.snapshot.extras?.libraryMore)
+    }
+
     /// Saved albums that so far hold only songs that are in a playlist (#690): nothing is listed
     /// yet, but the section shows its "Show more", the way to the albums after them.
     func testASectionWithNothingListedYetStillOffersShowMore() {
