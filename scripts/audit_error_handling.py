@@ -28,7 +28,8 @@ Rules (each finding prints as `path:line: [rule] message`):
                     from `ErrorReporting.report`, which logs it (#608).
                     Whatever its name, a text property in such a file also
                     fails when it is set in a `catch` or next to an error log,
-                    or computed from a value that is (#772).
+                    or computed from a value that is (#772). In a `switch`,
+                    an error log speaks only for its own `case` (#925).
 
 Sites that existed when the audit went in are listed in
 scripts/error-handling-baseline.json by file, rule and line text (not line
@@ -395,7 +396,9 @@ def member_level(code, offset):
 FAILURE_VALUE = re.compile(r'"|\b(?:LocalizedText|String)\s*\(|\bSpotiglassL10n\.|\berror\b|\blocalizedDescription\b')
 # The DisplayError the rule asks for, from `ErrorReporting.report` or a type's own
 # wrapper around it (`report(...)`, `reportFileError(...)`): holding it is the fix.
-REPORT_CALL = re.compile(r'\s*(?:try\s+)?(?:\w+\.)*report\w*\s*\(')
+# Only the names that return one; any other `report...(` (`reportURL(...)`, a future
+# `reportText(...) -> String`) is a value like any other (#925).
+REPORT_CALL = re.compile(r'\s*(?:try\s+)?(?:\w+\.)*(?:report|reportedError|reportFailure|report\w*Error)\s*\(')
 
 
 def is_report_call(value):
@@ -449,6 +452,27 @@ def own_statements(body):
     return ''.join(out)
 
 
+SWITCH_HEADER = re.compile(r'\bswitch\b')
+# A label starts its line; `if case .x = y` inside a case is a condition, not a label.
+CASE_LABEL = re.compile(r'^[ \t]*(?:@unknown\s+)?(?:case\b|default\s*:)', re.M)
+
+
+def switch_case(code, open_idx, close, offset):
+    """The span of the block `{` at `open_idx` that `offset` speaks for: the whole
+    block, or in a `switch` only the `case` holding `offset`, since its sibling
+    cases share the braces but not the path (#925)."""
+    lo, hi = open_idx + 1, close
+    start = max(code.rfind('{', 0, open_idx), code.rfind('}', 0, open_idx), code.rfind(';', 0, open_idx)) + 1
+    if not SWITCH_HEADER.search(code[start:open_idx]):
+        return lo, hi
+    for label in CASE_LABEL.finditer(own_statements(code[lo:hi])):
+        at = open_idx + 1 + label.start()
+        if at > offset:
+            return lo, at
+        lo = at
+    return lo, hi
+
+
 def failure_values(code, values):
     """Names that end up holding a failure: written in a catch, or in the same block
     as an error log, and whatever is then copied from them (`rows = unusable`).
@@ -472,8 +496,9 @@ def failure_values(code, values):
         if open_idx == -1 or any(b <= m.start() <= e for b, e in cancelled):
             continue
         close = matching(code, open_idx, '{', '}')
+        lo, hi = switch_case(code, open_idx, close, m.start())
         written += [(n, d, (open_idx, close)) for n, d, _ in
-                    written_values(own_statements(code[open_idx + 1:close]), values[open_idx + 1:close])]
+                    written_values(own_statements(code[lo:hi]), values[lo:hi])]
     held = {name for name, declared, _ in written if not declared}
     # Where each name holds a failure: anywhere (None) once assigned, else inside the
     # block that declared it.
