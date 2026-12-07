@@ -467,18 +467,20 @@ final class LyricsOverlayController: ObservableObject {
 
     /// The lyrics themselves and the page under them: they change in the frame that answers ⌥⌘L.
     let presentation = LyricsPresentationState()
-    /// The window's name and the player bar's Lyrics buttons follow in a frame of their own while
-    /// the lyrics fade (#674, #752).
+    /// The player bar's Lyrics buttons follow in a frame of their own while the lyrics fade (#674,
+    /// #752).
     let chromePresentation = LyricsPresentationState()
     /// Whether the page under the lyrics is off for the keyboard and VoiceOver. Switching that
     /// reaches every view of the page, about 15 ms: closing, it comes back in a frame of its own
     /// while the page fades in, so it is usable as it shows; opening, it goes once the fade has
     /// played (the lyrics cover the page meanwhile).
     let coverPresentation = LyricsPresentationState()
-    /// The toolbar's items (Close Lyrics and Pop Out for Refresh, Back and Disconnect, #438)
-    /// swap once the fade has played: the window's toolbar laying out its items again takes
-    /// about 20 ms, which made the fade skip a step (#752). They swap at once, as a Mac toolbar
-    /// does: an animation of their own would be cut short by the cover and the menus after them.
+    /// The toolbar's items (Close Lyrics and Pop Out for Refresh, Back and Disconnect, #438) and
+    /// the window's name swap once the fade has played: the window's toolbar laying out its items
+    /// again takes about 20 ms, which made the fade skip a step (#752). The name is in the
+    /// toolbar too: changing it, and whether it shows (Home shows none), laid the toolbar out
+    /// again during the fade (#933). They swap at once, as a Mac toolbar does: an animation of
+    /// their own would be cut short by the cover and the menus after them.
     let toolbarPresentation = LyricsPresentationState()
     /// What the menu bar reads (Show/Hide Lyrics, the items dimmed while they are open, #438)
     /// follows last, once the fade has played: the app's scenes and the menu bar rebuilding took

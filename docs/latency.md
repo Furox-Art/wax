@@ -168,7 +168,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
-| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 | 42 → 15-34 | #752‖, listed for #933 |
+| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 | 42 → 15-34 → 10-12 | #752‖, fixed in #933 |
 | `page.search` | ⌘F opens Search | 86 | 89 | #675 |
 | `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
 | `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
@@ -305,6 +305,16 @@ a load average of 7-80: `lyrics.toggle` medians 34.7-37.5 ms, `lyrics.toggle.fra
 13.6-21.1 ms, checked 15.4, 18.1, 24.7 and 27.6 ms. Three runs of the toolbar swapping at once, at a
 load average of 6-19: `lyrics.toggle` medians 31.1-37.1 ms, `lyrics.toggle.frames` medians
 14.4-16.0 ms, checked 15.5, 19.8 and 20.8 ms.
+What was left (#933) was the window's name. It still changed with the bar's Lyrics buttons during
+the fade, to Lyrics and back, and whether it shows at all (Home shows none). The name is part of the
+window's toolbar, so the toolbar laid out all its items again. A Time Profiler trace of the slow
+frames on closing, 11-18 ms each two or three frames in, put about a third of them there. The name
+now swaps with the toolbar's items once the fade has played. Three runs in a row of only
+`lyrics.toggle` on 2026-12-07 at a load average of 4-7: `lyrics.toggle.frames` medians 7.1, 8.2
+and 7.4 ms, checked 11.9, 12.4 and 9.8 ms (main the same evening at a load average of 9-12:
+median 16.6 ms, checked 20.9 ms); `lyrics.toggle` medians 34.9-38.2 ms. Closing has no
+frame over 7 ms left. The slowest try is the first open of a song, whose lyrics are laid out for
+the first time once they open (about 23 ms, once per song); the checked time drops it.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state
