@@ -198,7 +198,7 @@ test: audit-eq-permission audit-error-handling test-make-targets
 	# fails fast and names it. The slowest legitimate test takes about a
 	# second, so 120s is a ceiling no honest test can reach.
 	# The output goes through fail-on-late-test-requests.sh: a request to Spotify
-	# that comes back after the last test can only fail the run there (#912).
+	# or LRCLIB that comes back after the last test can only fail the run there (#912).
 	set -o pipefail; xcodebuild \
 		-project $(PROJECT) \
 		-scheme $(SCHEME) \

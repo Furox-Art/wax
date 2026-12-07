@@ -81,6 +81,9 @@ jobs:
         id: unit_tests
         run: |
           set -euo pipefail
+          # A request to Spotify or LRCLIB that comes back after the last test
+          # can't fail the run inside XCTest; the guard writes it to the output
+          # and fail-on-late-test-requests.sh fails the step on it (#912).
           xcodebuild \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
@@ -90,7 +93,7 @@ jobs:
             -enableCodeCoverage YES \
             -resultBundlePath "$GITHUB_WORKSPACE/build/ci-cov.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
-            test
+            test 2>&1 | ./scripts/fail-on-late-test-requests.sh
 
       - name: Upload test result bundle on failure
         if: failure() && steps.unit_tests.outcome == 'failure'

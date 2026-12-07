@@ -208,9 +208,9 @@ jobs:
           # the run fails fast and names the test. The slowest test in the suite
           # takes about a second, so 120s is far above any legitimate case.
           #
-          # A request to Spotify that comes back after the last test can't
-          # fail the run inside XCTest; the guard writes it to the output and
-          # fail-on-late-test-requests.sh fails the step on it (#912).
+          # A request to Spotify or LRCLIB that comes back after the last test
+          # can't fail the run inside XCTest; the guard writes it to the output
+          # and fail-on-late-test-requests.sh fails the step on it (#912).
           xcodebuild \
             -project "$PROJECT" \
             -scheme "$SCHEME" \

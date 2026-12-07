@@ -14,6 +14,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "fail-on-late-test-requests.sh"
 GUARD = REPO / "SpotiglassTests" / "Support" / "SpotifyNetworkGuard.swift"
+PIPE = "test 2>&1 | ./scripts/fail-on-late-test-requests.sh"
 
 LATE = (
     "error: Late test request after the last test: A test sent a real request to Spotify "
@@ -62,6 +63,38 @@ class LateTestRequestTests(unittest.TestCase):
     def test_a_line_that_only_quotes_the_marker_does_not_fail(self):
         result = run(["Test Case 'x' passed. note: " + LATE])
         self.assertEqual(result.returncode, 0)
+
+
+def makefile_test_recipe():
+    text = (REPO / "Makefile").read_text()
+    match = re.search(r"^test:.*\n((?:\t.*\n)+)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def workflow_step(workflow, name):
+    text = (REPO / ".github" / "workflows" / workflow).read_text()
+    match = re.search(
+        rf"^\s*- name: {re.escape(name)}\n(.*?)(?=^\s*- name: |\Z)", text, re.MULTILINE | re.DOTALL
+    )
+    return match.group(1) if match else None
+
+
+class EveryUnitTestRunIsCheckedTests(unittest.TestCase):
+    """Dropping the pipe from one of these would bring the gap back without any test failing."""
+
+    def test_make_test(self):
+        recipe = makefile_test_recipe()
+        self.assertIsNotNone(recipe)
+        self.assertIn("set -o pipefail;", recipe)
+        self.assertIn(PIPE, recipe)
+
+    def test_ci_unit_tests(self):
+        for workflow in ("ci.yml", "release-artifact.yml"):
+            with self.subTest(workflow=workflow):
+                step = workflow_step(workflow, "Run unit tests with coverage")
+                self.assertIsNotNone(step)
+                self.assertIn("set -euo pipefail", step)
+                self.assertIn(PIPE, step)
 
 
 if __name__ == "__main__":
