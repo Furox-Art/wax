@@ -105,6 +105,10 @@ protocol MusicBrowsingProvider {
     /// reads it again; with Sync Library off it says so (#661). Spotify reads its library from
     /// the server, so its default is `.empty`.
     func whyLibraryReadEmpty(_ part: MusicLibraryPart) async -> MusicLibraryEmptyRead
+    /// Whether Sync Library is on in Music, read on this Mac without a network call; `nil` when
+    /// it can't be read. The browser asks after an account change and on coming back to Wax, to
+    /// tell Sync Library turned off (#882). Spotify has no such setting, so its default is `nil`.
+    func syncsLibraryToThisMac() async -> Bool?
     func playlistTracks(playlistID: String, limit: Int, maxPages: Int) async throws -> [MusicPlaylistTrackItem]
     /// A playlist's tracks as the provider last read them, possibly out of date, to show while
     /// `playlistTracks` reads the current ones; `nil` when it has none (#442). The default has none.
@@ -323,6 +327,7 @@ extension MusicBrowsingProvider {
     func playlistTrackCounts(playlistIDs: [String]) async -> [String: Int] { [:] }
     var listsPlaylistsWithoutTrackCounts: Bool { false }
     func whyLibraryReadEmpty(_ part: MusicLibraryPart) async -> MusicLibraryEmptyRead { .empty }
+    func syncsLibraryToThisMac() async -> Bool? { nil }
 
     var supportedLibraryEdits: MusicLibraryEdits { [] }
     func deletePlaylist(playlistID: String) async throws {

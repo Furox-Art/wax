@@ -78,8 +78,10 @@ struct AppleMusicBrowserRoot: View {
         }
         .task {
             // Signing in or out of Music while this window is open (#654). Sync Library is part
-            // of the account's subscription, so its change comes here too (#661).
-            await session.followAccountChanges { await viewModel.readAgainIfSyncLibraryWasOff() }
+            // of the account's subscription, so turning it on or off comes here too (#661, #882).
+            // Sync Library is noted first, so turning it off later is told from it staying off.
+            await viewModel.readAgainIfSyncLibraryChanged()
+            await session.followAccountChanges { await viewModel.readAgainIfSyncLibraryChanged() }
         }
         .task(id: session.state == .signedOut) {
             await session.recheckWhileSignedOut()
@@ -89,7 +91,7 @@ struct AppleMusicBrowserRoot: View {
             // them up when the user comes back. A sign-in Apple confirmed moments ago isn't asked
             // for again (#666).
             Task { await session.refreshOnReturn() }
-            Task { await viewModel.readAgainIfSyncLibraryWasOff() }
+            Task { await viewModel.readAgainIfSyncLibraryChanged() }
         }
         .onReceive(
             NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)

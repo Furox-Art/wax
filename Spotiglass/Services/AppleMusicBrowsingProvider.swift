@@ -227,6 +227,11 @@ struct AppleMusicBrowsingProvider: MusicBrowsingProvider {
         return syncs ? .stillArriving : .syncLibraryOff
     }
 
+    func syncsLibraryToThisMac() async -> Bool? {
+        // try?: the check logs its own failure; unknown changes nothing on screen.
+        try? await source.syncsLibraryToThisMac()
+    }
+
     func playlistTrackCounts(playlistIDs: [String]) async -> [String: Int] {
         guard !playlistIDs.isEmpty else { return [:] }
         var counts: [String: Int] = [:]
