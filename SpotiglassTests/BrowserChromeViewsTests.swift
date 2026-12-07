@@ -540,6 +540,17 @@ final class BrowserWindowTitleTests: XCTestCase {
     /// Over the lyrics the bar shows their own title instead (drawn light, below), the window keeps
     /// the name "Lyrics", and closing them brings the page's title back in the light appearance.
     func testOpenLyricsReplaceTheDarkWindowTitleInTheLightAppearance() async throws {
+        try await assertOpenLyricsShowTheirOwnTitle(in: .aqua)
+    }
+
+    /// #934: the dark appearance shows the lyrics' own title over them the same way, and closing
+    /// them brings the page's title back as it was.
+    func testOpenLyricsShowTheirOwnTitleInTheDarkAppearance() async throws {
+        try await assertOpenLyricsShowTheirOwnTitle(in: .darkAqua)
+    }
+
+    private func assertOpenLyricsShowTheirOwnTitle(in appearanceName: NSAppearance.Name) async throws {
+        let dark = appearanceName == .darkAqua
         let api = MockBrowsingAPI(
             playlistResults: [.success([PlaylistBrowsingTestFixtures.playlist(id: "p1", name: "Focus")])],
             trackResults: ["p1": [.success([PlaylistBrowsingTestFixtures.track(id: "t1")])]]
@@ -555,7 +566,7 @@ final class BrowserWindowTitleTests: XCTestCase {
             ))
         let lyrics = LyricsOverlayController()
         let window = try hostBrowser(viewModel, lyrics: lyrics, playbackHost: playbackHost)
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = NSAppearance(named: appearanceName)
         let playback = playbackHost.playbackViewModel
         playback.handle(.ready(deviceID: "device-1"))
         playback.handle(
@@ -577,9 +588,9 @@ final class BrowserWindowTitleTests: XCTestCase {
         XCTAssertTrue(
             AppKitTestSupport.pumpRunLoop(until: {
                 guard let field = self.systemTitleField(in: window) else { return false }
-                return field.stringValue == "Focus" && !Self.isDark(field)
+                return field.stringValue == "Focus" && Self.isDark(field) == dark
             }),
-            "the page's title isn't in the bar in the light appearance"
+            "the page's title isn't in the bar in the \(appearanceName.rawValue) appearance"
         )
         let queueBefore = try XCTUnwrap(queueButtonFrame(in: window))
 
@@ -609,10 +620,11 @@ final class BrowserWindowTitleTests: XCTestCase {
         XCTAssertTrue(
             AppKitTestSupport.pumpRunLoop(until: {
                 guard let field = self.systemTitleField(in: window) else { return false }
-                return field.stringValue == "Focus" && !Self.isDark(field) && !Self.barShowsLyricsTitle(in: window)
+                return field.stringValue == "Focus" && Self.isDark(field) == dark
+                    && !Self.barShowsLyricsTitle(in: window)
                     && !lyrics.toolbarPresentation.isPresented
             }),
-            "closing the lyrics didn't bring the page's title back in the light appearance: "
+            "closing the lyrics didn't bring the page's title back in the \(appearanceName.rawValue) appearance: "
                 + "\(systemTitleField(in: window).map { "\($0.stringValue) dark \(Self.isDark($0))" } ?? "no title") "
                 + "lyrics title \(Self.barShowsLyricsTitle(in: window))"
         )
