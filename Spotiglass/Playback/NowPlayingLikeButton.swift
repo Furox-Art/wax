@@ -35,11 +35,14 @@ private struct NowPlayingLikeHeart: View {
     let shown: MusicTrack?
     let onArtwork: Bool
     @State private var confirmsRemoval = false
+    /// Which heart this is, so a failed click's note shows here and not at the same song's heart
+    /// in another window.
+    @State private var id = UUID()
 
     private var isLiked: Bool? { hub.isLiked(key) }
 
     private var failure: LikedSongsHub.Failure? {
-        hub.failure?.key == key ? hub.failure : nil
+        hub.failure.flatMap { $0.key == key && ($0.source == nil || $0.source == id) ? $0 : nil }
     }
 
     private var showsFailure: Binding<Bool> {
@@ -93,7 +96,7 @@ private struct NowPlayingLikeHeart: View {
             isPresented: $confirmsRemoval
         ) {
             Button(SpotiglassL10n.string("libraryRemoval.confirm.remove"), role: .destructive) {
-                Task { await hub.toggle(key, shown: shown) }
+                Task { await hub.toggle(key, shown: shown, from: id) }
             }
             Button(SpotiglassL10n.string("playlist.detail.newPlaylist.cancel"), role: .cancel) {}
         } message: {
@@ -114,6 +117,6 @@ private struct NowPlayingLikeHeart: View {
             confirmsRemoval = true
             return
         }
-        Task { await hub.toggle(key, shown: shown) }
+        Task { await hub.toggle(key, shown: shown, from: id) }
     }
 }

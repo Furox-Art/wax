@@ -98,11 +98,13 @@ final class LikedSongsHubTests: XCTestCase {
         let hub = makeHub(api)
         await hub.refresh(key)
 
-        await hub.toggle(key)
+        let clicked = UUID()
+        await hub.toggle(key, from: clicked)
 
         XCTAssertEqual(hub.isLiked(key), false)
         let failure = try XCTUnwrap(hub.failure)
         XCTAssertEqual(failure.key, key)
+        XCTAssertEqual(failure.source, clicked, "the note shows at the heart that was clicked")
         XCTAssertEqual(failure.title, SpotiglassL10n.string("nowPlaying.like.failed.add"))
         XCTAssertFalse(failure.message.isEmpty)
     }

@@ -40,6 +40,9 @@ final class LikedSongsHub: ObservableObject {
     struct Failure: Equatable, Identifiable {
         let id = UUID()
         let key: Key
+        /// The heart that was clicked: only it shows the note, not the same song's heart in
+        /// another window.
+        let source: UUID?
         let title: String
         let message: String
     }
@@ -114,7 +117,7 @@ final class LikedSongsHub: ObservableObject {
 
     /// Likes or unlikes the song. The heart changes at once (#656); the request follows, and a
     /// failed one puts the heart back and says why.
-    func toggle(_ key: Key, shown: MusicTrack? = nil) async {
+    func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
         guard let provider = provider(for: key.service), let wasLiked = isLiked(key) else { return }
         let isSaved = !wasLiked
         states[key] = isSaved
@@ -145,6 +148,7 @@ final class LikedSongsHub: ObservableObject {
                 showing: ErrorMessage(message: reason))
             failure = Failure(
                 key: key,
+                source: source,
                 title: SpotiglassL10n.string(isSaved ? "nowPlaying.like.failed.add" : "nowPlaying.like.failed.remove"),
                 message: reason
             )
