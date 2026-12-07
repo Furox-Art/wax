@@ -2,6 +2,14 @@ import Foundation
 
 @MainActor
 extension PlaybackSessionViewModel {
+    /// The songs around the current one, as a state report of Wax's own player lists them.
+    /// Set before that report's position, so Autoplay has the list when it sees the position.
+    func takeReportedNeighbours(next: [PlaybackNowPlaying], previous: [PlaybackNowPlaying]) {
+        sdkNextTracks = next
+        sdkPreviousTracks = previous
+        sdkReportedNextTracks.send(next)
+    }
+
     func handle(_ envelope: MusicPlaybackEventEnvelope) {
         guard ownsPlaybackHostGeneration(envelope.hostGeneration) else {
             SpotiglassLog.info(
@@ -181,8 +189,7 @@ extension PlaybackSessionViewModel {
             if failedSeekOwnershipKey == seekOwnershipKey {
                 return
             }
-            sdkNextTracks = nextTracks
-            sdkPreviousTracks = previousTracks
+            takeReportedNeighbours(next: nextTracks, previous: previousTracks)
             let effectiveNowPlaying = applyPendingSeekSuppression(to: nowPlaying)
             if effectiveNowPlaying != nil, !isRemotePlaybackActive {
                 hasTransferredPlaybackToCurrentDevice = true

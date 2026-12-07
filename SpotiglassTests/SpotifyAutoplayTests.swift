@@ -196,6 +196,165 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
     }
 
+    /// The album's last song, queued again in the app, plays as my repeat; then I queue it once
+    /// more from my phone while Wax plays (#930). The app never heard of that add, but Wax's
+    /// player lists it next when the copy before it starts, so with a current queue answer
+    /// nothing goes in before the album's copy.
+    func testACopyIQueueFromMyPhoneWhileWaxPlaysCountsAsAhead() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.next()
+        h.queue.queueByHand([last])
+        try await h.next()
+        XCTAssertEqual(h.queue.current?.uri, "spotify:track:album-2", "the copy from my phone plays")
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: nothing goes in before it")
+
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
+    }
+
+    /// The same, with Spotify's answers lagging right after each copy starts: the read still
+    /// lists the copy that just started. Nothing goes in before the album's copy, and once that
+    /// copy is the last song a lagging read doesn't stop Autoplay (#930).
+    func testALaggingAnswerAfterACopyFromMyPhoneStartsStillAddsOnTheLastSong() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.next()
+        h.queue.queueByHand([last])
+        h.queue.staleReads = 1
+        try await h.next()
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: a lagging read adds nothing")
+
+        h.queue.staleReads = 1
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
+    }
+
+    /// While my repeat of the album's last song plays, I queue a live edition of it in the app
+    /// (#930). The app only knows the link I added, but Wax's player lists the edition by title
+    /// and artist, so it counts as a copy and nothing goes in before the album's copy.
+    func testAnotherEditionIQueueInWaxCountsAsAhead() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        let live = MusicTrack(
+            id: "album-2-live", name: "album-2 (Live)", artists: ["Seed Artist"], albumArtworkURL: nil,
+            durationMilliseconds: 240_000, isExplicit: false, isPlayable: true, linkedFromID: nil,
+            uri: "spotify:track:album-2-live")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.next()
+        try await h.queueByHand(live)
+        try await h.next()
+        XCTAssertEqual(h.queue.current?.uri, "spotify:track:album-2-live", "the live edition plays")
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: nothing goes in before it")
+
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before the album's copy")
+    }
+
+    /// My phone plays and Wax follows it (#930). I queue the album's last song again in Wax, and
+    /// while that repeat plays I queue it once more on my phone, then a live edition in Wax.
+    /// Wax reads the queue near the end of each copy, so the copies count when the next one
+    /// starts: nothing goes in before the album's copy, also with lagging answers, and one song
+    /// goes in after it.
+    func testCopiesQueuedWhileMyPhonePlaysCountWhenTheNextOneStarts() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        let live = MusicTrack(
+            id: "album-2-live", name: "album-2 (Live)", artists: ["Seed Artist"], albumArtworkURL: nil,
+            durationMilliseconds: 200_000, isExplicit: false, isPlayable: true, linkedFromID: nil,
+            uri: "spotify:track:album-2-live")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.nextOnMyPhone()
+        h.queue.queueByHand([last])
+        try await h.nextOnMyPhone(lagging: true)
+        XCTAssertEqual(h.queue.current?.uri, "spotify:track:album-2", "the copy from my phone plays")
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: nothing goes in before it")
+
+        try await h.queueByHand(live)
+        try await h.nextOnMyPhone()
+        XCTAssertEqual(h.queue.current?.uri, "spotify:track:album-2-live", "the live edition plays")
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: nothing goes in before it")
+
+        try await h.nextOnMyPhone(lagging: true)
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before the album's copy")
+    }
+
+    /// I queue the copy on my phone in the last seconds of my repeat, after Wax's player last
+    /// reported, so the list it reports when that copy starts is the same as before (#930).
+    /// The report still counts: nothing goes in before the album's copy.
+    func testACopyFromMyPhoneCountsWhenNoReportCameBetween() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+
+        try await h.next()
+        h.clock.now = h.clock.now.advanced(by: .seconds(200))
+        try await h.notePlaying(at: last.durationMilliseconds - 5000)
+        h.queue.queueByHand([last])
+        h.queue.advance()
+        try await h.notePlaying()
+        XCTAssertEqual(h.queue.appended, [], "the album's copy is still ahead: nothing goes in before it")
+
+        try await h.next()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before any of my repeats")
+    }
+
+    /// My phone plays, and the read near the end of my repeat is slow: Spotify answers it after
+    /// the album's copy started, before Wax read that it started (#930). That answer lists the
+    /// copy no longer, and Autoplay still adds a song after the album's copy.
+    func testASlowReadNearTheEndStillAddsAfterTheLastCopy() async throws {
+        let h = makeHarness()
+        let last = Self.track("album-2", artist: "Seed Artist")
+        h.queue.play([Self.track("album-1", artist: "Seed Artist"), last])
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        try await h.queueByHand(last)
+        try await h.nextOnMyPhone()
+
+        h.clock.now = h.clock.now.advanced(by: .seconds(200))
+        h.queue.holdsNextRead = true
+        await h.readOnMyPhone(at: last.durationMilliseconds - 10000)
+        let recount = try XCTUnwrap(h.autoplay.recount, "the queue is read near the end of my repeat")
+        h.queue.advance()
+        h.queue.answerHeldRead()
+        await recount.value
+        try await h.notePlayingOnMyPhone()
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's copy is the last song: one song goes in after it")
+        XCTAssertEqual(h.queue.addsAheadOfOtherSongs, 0, "nothing played before the album's copy")
+    }
+
     /// Spotify's player may not report anything while a song just plays. The copy I queued
     /// starting a song's length after the last report is still the song starting again, so a
     /// song goes in after my repeat.
@@ -410,6 +569,8 @@ final class SpotifyAutoplayTests: XCTestCase {
         let session: PlaybackSessionViewModel
         /// The app's queue, which tells Autoplay what I add.
         let queuePanel: QueueViewModel
+        /// Spotify's Web API, which answers the session's reads while my phone plays.
+        let api: MockPlaybackAPI
 
         /// I add a song to the queue in the app; Spotify puts it after my other queued songs.
         func queueByHand(_ track: MusicTrack) async throws {
@@ -425,8 +586,39 @@ final class SpotifyAutoplayTests: XCTestCase {
                     name: track.name, artists: track.artists, albumName: nil, albumID: nil, albumArtURL: nil,
                     durationMilliseconds: track.durationMilliseconds, positionMilliseconds: position, uri: track.uri)
             }
-            session.handle(.stateChanged(song, isPaused: false, nextTracks: []))
+            // Like the Web Playback SDK, the report lists what plays next: up to two songs.
+            session.handle(.stateChanged(song, isPaused: false, nextTracks: Array(queue.nextTracks.prefix(2))))
             await autoplay.settle()
+        }
+
+        /// My phone plays: Wax reads where it is from Spotify's Web API, as its transport
+        /// polling does, and hears no report from its own player.
+        func notePlayingOnMyPhone(at position: Int = 0) async throws {
+            await readOnMyPhone(at: position)
+            await autoplay.settle()
+        }
+
+        /// Wax reads where my phone is, without waiting for what Autoplay does about it.
+        func readOnMyPhone(at position: Int) async {
+            let phone = MusicPlaybackDevice(
+                deviceID: "phone", isActive: true, isRestricted: false, name: "Phone", type: "smartphone")
+            api.snapshotResponses = [
+                MusicPlaybackSnapshot(
+                    transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: phone,
+                    isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: position)
+            ]
+            await session.syncTransportFromSpotify()
+        }
+
+        /// A song plays on my phone: Wax reads it 10 s before its end, then the next one
+        /// starting. `lagging`: the queue read right after the change still answers with the
+        /// queue from before it.
+        func nextOnMyPhone(lagging: Bool = false) async throws {
+            clock.now = clock.now.advanced(by: .seconds(200))
+            if let current = queue.current { try await notePlayingOnMyPhone(at: current.durationMilliseconds - 10000) }
+            queue.advance()
+            if lagging { queue.staleReads = 1 }
+            try await notePlayingOnMyPhone()
         }
 
         /// The song plays to its end a few minutes later and the next one starts.
@@ -453,7 +645,8 @@ final class SpotifyAutoplayTests: XCTestCase {
             now: { clock.now },
             songCommandSent: { nil }
         )
-        let provider = SpotifyPlaybackProvider(playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander())
+        let api = MockPlaybackAPI()
+        let provider = SpotifyPlaybackProvider(playbackAPI: api, webCommander: MockWebPlaybackCommander())
         let session = PlaybackSessionViewModel(provider: provider, clock: ManualPlaybackClock())
         session.handle(.ready(deviceID: "device-1"))
         autoplay.follow(session, provider: provider)
@@ -462,7 +655,8 @@ final class SpotifyAutoplayTests: XCTestCase {
         // within milliseconds, not a song later.
         let queuePanel = QueueViewModel(
             provider: provider, playbackSession: session, enqueueSuccessCooldown: .zero, autoplay: autoplay)
-        return Harness(queue: queue, autoplay: autoplay, clock: clock, session: session, queuePanel: queuePanel)
+        return Harness(
+            queue: queue, autoplay: autoplay, clock: clock, session: session, queuePanel: queuePanel, api: api)
     }
 
     static func summary(_ id: String, snapshot: String) -> MusicPlaylistSummary {
@@ -529,13 +723,38 @@ final class SpotifyLikeQueue: QueueAutoplayPlayer {
         }
     }
 
+    /// Set, the next read waits for ``answerHeldRead()`` and answers with the queue then, as a
+    /// slow read Spotify answers after the next song started.
+    var holdsNextRead = false
+    private var heldRead: CheckedContinuation<Void, Never>?
+
+    func answerHeldRead() {
+        holdsNextRead = false
+        heldRead?.resume()
+        heldRead = nil
+    }
+
     func autoplayUpcoming() async throws -> QueueAutoplayUpcoming {
+        if holdsNextRead {
+            holdsNextRead = false
+            await withCheckedContinuation { heldRead = $0 }
+        }
         if staleReads > 0 {
             staleReads -= 1
             return QueueAutoplayUpcoming(
                 items: previousRead, origin: .server(playing: previousCurrent.map { .track($0) }))
         }
         return QueueAutoplayUpcoming(items: aheadNow, origin: .server(playing: current.map { .track($0) }))
+    }
+
+    /// What plays next, as Spotify's own player lists it.
+    var nextTracks: [PlaybackNowPlaying] {
+        aheadNow.compactMap { item in
+            guard case .track(let track) = item else { return nil }
+            return PlaybackNowPlaying(
+                name: track.name, artists: track.artists, albumName: nil, albumID: nil, albumArtURL: nil,
+                durationMilliseconds: track.durationMilliseconds, positionMilliseconds: 0, uri: track.uri)
+        }
     }
 
     private var aheadNow: [MusicPlaybackItem] {
