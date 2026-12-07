@@ -180,6 +180,35 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(hub.isLiked(key), true)
     }
 
+    /// The same with an answer already there: the album save clears it while the lookup is out,
+    /// and the heart asks again instead of staying blank and disabled.
+    func testAnAlbumSavedDuringALookupOfAKnownSongIsAskedAgain() async {
+        let gate = AsyncSignal()
+        let answers = LookupAnswers([(false, false), (false, true)])
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            savedTrackStatusesHandler: { ids in
+                let answer = answers.next()
+                if answer.waits { await gate.wait() }
+                return ids.map { _ in answer.isSaved }
+            })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+        XCTAssertEqual(hub.isLiked(key), false)
+
+        let lookup = Task { await hub.refresh(key) }
+        await settle { api.savedTrackStatusesCalls.count == 2 }
+        window.shareLikedSongsEdit(ids: [], isSaved: nil)
+        XCTAssertNil(hub.isLiked(key))
+        await hub.refresh(key)  // the heart's ask for that edit: the lookup is still out
+        gate.signal()
+        await lookup.value
+
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, 3)
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
     /// Like, then unlike before the like came back: the unlike goes out only after the like, so
     /// the last write is the last click, and the last change the windows hear says "not liked",
     /// as the heart does.
@@ -207,6 +236,33 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(window.savedTrackState(for: "t1"), false)
     }
 
+    /// Like, then unlike before the like came back, and both fail: the heart goes back to what
+    /// the library has (not liked), not to what the second click started from.
+    func testTwoQuickClicksThatBothFailGoBackToTheLibrary() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(
+            saved: false,
+            save: { _ in
+                await gate.wait()
+                throw URLError(.notConnectedToInternet)
+            },
+            remove: { _ in throw URLError(.notConnectedToInternet) })
+        let hub = makeHub(api)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { api.saveTracksCalls.count == 1 }
+        let unliking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == false }
+        gate.signal()
+        await liking.value
+        await unliking.value
+
+        XCTAssertEqual(api.removeSavedTracksCalls, [["t1"]])
+        XCTAssertEqual(hub.isLiked(key), false)
+        XCTAssertNotNil(hub.failure)
+    }
+
     /// A Spotify like of another song from a menu leaves the playing song's heart as it is: it
     /// doesn't go blank and disabled while it asks again.
     func testALikeOfAnotherSongKeepsTheHeart() async {
@@ -215,9 +271,14 @@ final class LikedSongsHubTests: XCTestCase {
         let window = makeWindow(api, hub: hub)
         await hub.refresh(key)
 
+        let lookups = api.savedTrackStatusesCalls.count
+        let generation = hub.generation
+
         await window.favoriteRows([row("t2")])
 
         XCTAssertEqual(hub.isLiked(key), true)
+        XCTAssertEqual(hub.generation, generation, "the hearts don't ask again")
+        XCTAssertEqual(api.savedTrackStatusesCalls.count, lookups)
     }
 
     /// An album saved in a window while the heart's own click is still out: the heart keeps what
@@ -265,7 +326,7 @@ final class LikedSongsHubTests: XCTestCase {
     /// answers also with every main window closed: the app itself tells the hub.
     func testTheAppsAccountChangesReachTheHubWithNoWindowOpen() async {
         let api = makeAPI(saved: true)
-        let hub = makeHub(api)
+        let hub = LikedSongsHub { _ in api }
         let session = CurrentValueSubject<Bool, Never>(true)
         let switches = CurrentValueSubject<Int, Never>(0)
         let appleMusic = CurrentValueSubject<Bool, Never>(true)
@@ -278,6 +339,12 @@ final class LikedSongsHubTests: XCTestCase {
         await hub.refresh(key)
         session.send(false)
         XCTAssertNil(hub.isLiked(key), "signed out")
+
+        let appleMusicKey = LikedSongsHub.Key(service: .appleMusic, id: "1440")
+        await hub.refresh(appleMusicKey)
+        XCTAssertEqual(hub.isLiked(appleMusicKey), true)
+        appleMusic.send(false)
+        XCTAssertNil(hub.isLiked(appleMusicKey), "Apple Music removed")
     }
 
     /// Another account's songs aren't this one's: its answers go with a sign-out or switch.
@@ -293,15 +360,19 @@ final class LikedSongsHubTests: XCTestCase {
     }
 }
 
-/// The first lookup answers "not liked" and waits to be let go; the ones after answer "liked" at once.
+/// Lookup answers in order: each says whether the song is liked and whether it waits to be let
+/// go. After the list, "liked" at once.
 private final class LookupAnswers: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
+    private var answers: [(isSaved: Bool, waits: Bool)]
+
+    init(_ answers: [(isSaved: Bool, waits: Bool)] = [(false, true)]) {
+        self.answers = answers
+    }
 
     func next() -> (isSaved: Bool, waits: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        count += 1
-        return count == 1 ? (false, true) : (true, false)
+        return answers.isEmpty ? (true, false) : answers.removeFirst()
     }
 }

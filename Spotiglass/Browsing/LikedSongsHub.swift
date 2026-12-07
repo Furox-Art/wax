@@ -64,6 +64,9 @@ final class LikedSongsHub: ObservableObject {
     private var editsInFlight: [Key: Int] = [:]
     /// Each song's latest request, which the next click's waits for.
     private var writes: [Key: Task<Void, Never>] = [:]
+    /// What the library has for a song with clicks on their way: what the heart showed before
+    /// them, then each one that went through. A failed click goes back to it.
+    private var confirmed: [Key: Bool] = [:]
     /// Per service, how many times its account left or changed (``forget(_:)``).
     private var accounts: [MusicService: Int] = [:]
     private var accountObservations: [AnyCancellable] = []
@@ -101,22 +104,24 @@ final class LikedSongsHub: ObservableObject {
         guard editsInFlight[key] == nil, !lookupsInFlight.contains(key) else { return }
         lookupsInFlight.insert(key)
         defer { lookupsInFlight.remove(key) }
-        // An edit elsewhere that may touch this song (an album saved, the song under another ID)
-        // while the lookup is out makes its answer stale, and the hearts' own ask for that edit
-        // found this one on its way: ask again. Bounded, so a burst of edits can't keep it going.
+        // An edit elsewhere that may touch this song (an album saved, the song under another ID,
+        // the account changing) while the lookup is out makes its answer stale, and the hearts'
+        // own ask for that edit found this one on its way: ask again. A click, or a change that
+        // says what this song is now, set the heart meanwhile: that stays. Bounded, so a burst of
+        // edits can't keep it going.
         for _ in 0..<3 {
             guard let provider = provider(for: key.service) else { return }
             let editsBefore = edits[key, default: 0]
             let generationBefore = generation
             // try?: an unanswered lookup leaves the heart as it was; the next song or edit asks again.
             guard let statuses = try? await provider.savedTrackStatuses(ids: [key.id]),
-                let isSaved = statuses.first,
-                edits[key, default: 0] == editsBefore
+                let isSaved = statuses.first
             else { return }
-            if generation == generationBefore {
+            if edits[key, default: 0] == editsBefore, generation == generationBefore {
                 states[key] = isSaved
                 return
             }
+            if states[key] != nil { return }
         }
     }
 
@@ -124,6 +129,9 @@ final class LikedSongsHub: ObservableObject {
     /// failed one puts the heart back and says why.
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
         guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
+        // With nothing on its way, what the heart shows is what the library has: a failure of
+        // this click, or of the last of several, goes back to that.
+        if editsInFlight[key] == nil { confirmed[key] = wasLiked }
         let isSaved = !wasLiked
         states[key] = isSaved
         edits[key, default: 0] &+= 1
@@ -173,13 +181,15 @@ final class LikedSongsHub: ObservableObject {
                 try await provider.removeSavedTracks(ids: [key.id])
             }
             guard accounts[key.service, default: 0] == click.account else { return }
+            confirmed[key] = click.isSaved
             changes.send(LikedSongsChange(service: key.service, ids: [key.id], isSaved: click.isSaved, origin: nil))
         } catch {
             // A later click already set what the heart shows; this one's failure doesn't undo it.
             guard accounts[key.service, default: 0] == click.account, edits[key, default: 0] == click.edit else {
                 return
             }
-            states[key] = click.wasLiked
+            // What the library has after every click before this one, which may have failed too.
+            states[key] = confirmed[key] ?? click.wasLiked
             let operation: PlaylistMutationOperation = click.isSaved ? .addToLikedSongs : .removeFromLikedSongs
             let reason = PlaylistBrowserViewModel.describeFailure(error, operation: operation, service: key.service)
             _ = ErrorReporting.report(
@@ -211,6 +221,7 @@ final class LikedSongsHub: ObservableObject {
         for id in change.ids {
             let key = Key(service: change.service, id: id)
             states[key] = change.isSaved
+            confirmed[key] = change.isSaved
             edits[key, default: 0] &+= 1
         }
         // Other songs this change may have touched ask again: every one of the service's when it
@@ -218,20 +229,24 @@ final class LikedSongsHub: ObservableObject {
         // its provider now answers for differently. A Spotify like of one song leaves the others
         // as they are, and a song whose click is still on its way keeps what the click set.
         let provider = providers[change.service]
+        var cleared = change.ids.isEmpty
         for (key, cached) in states
         where key.service == change.service && !changed.contains(key.id) && editsInFlight[key] == nil {
             let known = provider?.knownSavedTrackStatus(id: key.id)
             guard change.ids.isEmpty || (known != nil && known != cached) else { continue }
             states[key] = nil
             edits[key, default: 0] &+= 1
+            cleared = true
         }
-        generation &+= 1
+        // Only then do the hearts ask again: a Spotify like of one song costs the others nothing.
+        if cleared { generation &+= 1 }
     }
 
     /// The account left or changed: its answers go with it, and a request it still has out
     /// changes nothing when it comes back.
     func forget(_ service: MusicService) {
         accounts[service, default: 0] &+= 1
+        for key in confirmed.keys where key.service == service { confirmed[key] = nil }
         for key in states.keys where key.service == service {
             states[key] = nil
             edits[key, default: 0] &+= 1
