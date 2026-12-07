@@ -173,6 +173,47 @@ final class QueueRemovalTests: XCTestCase {
         XCTAssertNil(h.queue.lastError, "an undo the start ended does nothing, quietly")
     }
 
+    /// A start replaced by a newer one that only returns after the newer one finished (#944):
+    /// the songs removed from the newer queue meanwhile can still be put back.
+    func testAStartReturningLateKeepsTheNewerQueuesUndo() async throws {
+        let h = try await playing(songs)
+        h.player.holdAfterQueueSet = true
+        let replaced = Task {
+            try await h.provider.play(.items(uris: ["applemusic:song:early"], startURI: nil), deviceID: deviceID)
+        }
+        await waitUntil("the first start holding", changes: h.player.changes) { !h.player.waitingLookups.isEmpty }
+        h.player.holdAfterQueueSet = false
+        let album = (1...5).map { "applemusic:song:album-\($0)" }
+        try await h.provider.play(.items(uris: album, startURI: nil), deviceID: deviceID)
+        h.player.advance(by: 1)
+        await h.queue.requestQueueRefresh(trigger: .event, allowsHiddenPanel: false)
+        let receiptResult = await h.queue.removeItems(withIDs: ids(h, [album[2]]))
+        let receipt = try XCTUnwrap(receiptResult)
+
+        h.player.releaseLookups()
+        try await replaced.value
+        await h.queue.undoRemoval(receipt)
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(album.dropFirst()), "the removed song is back")
+        XCTAssertNil(h.queue.lastError)
+    }
+
+    /// Removals undone since don't push an older one out of Undo (#944): the player still holds it.
+    func testAnOlderRemovalStaysUndoableAfterManyUndoneOnes() async throws {
+        let h = try await playing(songs)
+        let olderResult = await h.queue.removeItems(withIDs: ids(h, [songs[2]]))
+        let older = try XCTUnwrap(olderResult)
+        for _ in 0..<12 {
+            let receiptResult = await h.queue.removeItems(withIDs: ids(h, [songs[4]]))
+            await h.queue.undoRemoval(try XCTUnwrap(receiptResult))
+        }
+
+        await h.queue.undoRemoval(older)
+
+        XCTAssertEqual(h.player.upcomingURIs, Array(songs.dropFirst()))
+        XCTAssertNil(h.queue.lastError)
+    }
+
     /// A start that fails leaves the queue as it was (#944): the removal's Undo still puts the songs back.
     func testUndoAfterAFailedStartStillPutsTheSongsBack() async throws {
         let h = try await playing(songs)

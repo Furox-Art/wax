@@ -117,8 +117,12 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
     private var session: UInt64 = 0
     /// The removals made in the queue the player holds now, for Undo (#944). A start that sets
     /// a new queue empties it: an Undo of a removal from the queue it replaced does nothing
-    /// instead of putting those songs into the new one. As many as the player keeps for Undo.
+    /// instead of putting those songs into the new one. As many as the player keeps for Undo,
+    /// and an undone one leaves it, like the player's.
     private var undoableRemovals: [UUID] = []
+    /// The newest play that has set its queue. A replaced play that only returns after a newer
+    /// one finished set the queue before it, so it leaves the newer queue's removals alone.
+    private var newestFinishedPlay: UInt64 = 0
     /// The generation of the play still running, if the latest play hasn't finished yet.
     private var runningPlayGeneration: UInt64?
     /// Queue reads waiting for the latest play. A newer play takes them over, so a read never
@@ -195,7 +199,10 @@ final class AppleMusicPlaybackProvider: MusicPlaybackProvider {
             // hidden, and one that outlived a sign-out doesn't count.
             if let self, self.session == session { self.isSessionEnded = false }
             // The removals so far were from the queue this play replaced (#944).
-            self?.undoableRemovals = []
+            if let self, generation > self.newestFinishedPlay {
+                self.newestFinishedPlay = generation
+                self.undoableRemovals = []
+            }
         }
         runningPlayGeneration = generation
         latestPlay = Task { [weak self] in
@@ -474,7 +481,11 @@ extension AppleMusicPlaybackProvider: MusicQueueEditing {
         let session = session
         try await edit { [weak self, player] in
             // Made in a queue a start has replaced since (#944): its songs don't belong in this one.
-            guard let self, self.undoableRemovals.contains(receipt.id) else { throw CancellationError() }
+            guard let self, let index = self.undoableRemovals.firstIndex(of: receipt.id) else {
+                throw CancellationError()
+            }
+            // The player lets go of it too, whether all its songs go back or not.
+            self.undoableRemovals.remove(at: index)
             try await player.restoreUpcoming(
                 receipt,
                 isCurrent: { [weak self] in
