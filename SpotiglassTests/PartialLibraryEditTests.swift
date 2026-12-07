@@ -1022,6 +1022,20 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(pending.takeAlbumAwaitingSongs(catalogID: "3")?.removedSince, [])
     }
 
+    /// A song removed between two album saves stays out of the first album's songs, not the
+    /// second's, whichever album's songs are read first (#923).
+    func testARemovalBetweenTwoAlbumSavesOnlyCountsForTheFirstAlbum() {
+        let pending = AppleMusicPendingLibraryEdits()
+        pending.recordRemovedSong(["before"])
+        pending.recordAlbumAwaitingSongs(catalogID: "1", requestedAt: Date())
+        pending.recordRemovedSong(["between"])
+        pending.recordAlbumAwaitingSongs(catalogID: "2", requestedAt: Date())
+        pending.recordRemovedSong(["after"])
+
+        XCTAssertEqual(pending.takeAlbumAwaitingSongs(catalogID: "2")?.removedSince, [["after"]])
+        XCTAssertEqual(pending.takeAlbumAwaitingSongs(catalogID: "1")?.removedSince, [["between"], ["after"]])
+    }
+
     /// I remove the album again before its songs could be read: they don't show up afterwards.
     func testASavedAlbumRemovedBeforeItsSongsWereReadDoesNotBringThemBack() async throws {
         let (editor, lookup, _) = appleMusicEditor()
