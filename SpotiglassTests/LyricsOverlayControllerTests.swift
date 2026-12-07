@@ -799,7 +799,9 @@ final class LyricsOverlayControllerTests: XCTestCase {
         func isCentred() -> Bool {
             abs(scrollView.contentView.bounds.midY - currentLineMidY) < ReopenProbeLyrics.lineHeight / 2
         }
-        XCTAssertTrue(isCentred(), "the lyrics didn't open on the current line: \(scrollView.contentView.bounds)")
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: isCentred),
+            "the lyrics didn't open on the current line: \(scrollView.contentView.bounds)")
 
         // Scrolled to the top, far from the current line, then closed.
         scrollView.contentView.scroll(to: .zero)
@@ -811,9 +813,8 @@ final class LyricsOverlayControllerTests: XCTestCase {
         XCTAssertFalse(isCentred(), "closing alone scrolled the lyrics")
 
         showing.isShowing = true
-        AppKitTestSupport.settle()
         XCTAssertTrue(
-            isCentred(),
+            AppKitTestSupport.pumpRunLoop(until: isCentred),
             "opened again, the lyrics are where they were scrolled before closing: \(scrollView.contentView.bounds)")
     }
 
