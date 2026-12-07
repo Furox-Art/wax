@@ -195,8 +195,10 @@ enum SpotiglassDesign {
         static let lyricsPopOutMediumHeight: CGFloat = 148
         static let lyricsPopOutLyricsHeight: CGFloat = 432
         /// Its header (cover, title, artist) and its controls (progress bar, buttons), measured from
-        /// the top and the bottom edge: a swipe there resizes it even with the lyrics showing.
-        static let lyricsPopOutHeaderHeight: CGFloat = 76
+        /// the top and the bottom edge: a swipe there resizes it even with the lyrics showing. The
+        /// header runs down to where the lyrics start: the top inset, the cover and the spacing.
+        static let lyricsPopOutHeaderHeight: CGFloat =
+            SpotiglassDesign.spacingM + lyricsPopOutArtworkSize + SpotiglassDesign.spacingS
         static let lyricsPopOutControlsHeight: CGFloat = 88
         static let lyricsPopOutCornerRadius: CGFloat = 24
         static let lyricsPopOutSlimArtworkSize: CGFloat = 44

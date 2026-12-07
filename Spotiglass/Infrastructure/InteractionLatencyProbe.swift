@@ -2434,14 +2434,11 @@ final class InteractionLatencyProbe {
             if !scene.lyricsOverlayController.isPresented { press(.l, [.command, .option]) }
             window = self.window
         case .popOut, .strip:
-            if popOutWindow == nil {
-                scene.commandPaletteManager.execute(commandID: CommandPaletteCommandID.popOutLyrics)
-                await waitUntil { $0.popOutWindow != nil }
+            // Once the window has the size, not just the glass: a shrinking window trims itself a
+            // moment after the glass, and a press placed before that landed off the lyrics.
+            guard await showPopOut(place == .strip ? .slim : .lyrics), let popOut = popOutWindow else {
+                return false
             }
-            guard let popOut = popOutWindow else { return false }
-            let sizes = LyricsPopOutSizeStore.shared
-            popOutSizeBeforeSteps = popOutSizeBeforeSteps ?? sizes.size
-            sizes.size = place == .strip ? .slim : .lyrics
             window = popOut
         }
         // The lyrics come from LRCLIB, as in a normal run (docs/screenshots.md).

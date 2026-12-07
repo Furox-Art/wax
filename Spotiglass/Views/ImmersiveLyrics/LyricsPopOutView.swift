@@ -465,7 +465,6 @@ private struct LyricsPopOutChrome<Body: View, StripLine: View>: View {
         LyricsPopOutSize.lyrics.windowSize.height
             - SpotiglassDesign.Layout.lyricsPopOutHeaderHeight
             - SpotiglassDesign.Layout.lyricsPopOutControlsHeight
-            - SpotiglassDesign.spacingS
     }
 
     private func header(size: LyricsPopOutSize) -> some View {
