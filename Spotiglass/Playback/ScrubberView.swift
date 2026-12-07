@@ -183,8 +183,8 @@ private struct ScrubberTimeLabel: View {
 
 /// A horizontal scrubber for the now-playing bar.
 ///
-/// - Always shows a circular thumb at the current position.
-/// - Track expands from 4pt to 6pt on hover.
+/// - Shows a circular thumb at the current position under the pointer and while dragging.
+/// - Track expands from 6pt to 8pt on hover (#976: thicker than the 4pt it was).
 /// - Click to seek immediately, click-and-drag to scrub.
 /// - During drag, `onDragUpdate` exposes the in-progress fraction for timestamp labels.
 struct ScrubberView: View {
@@ -197,8 +197,8 @@ struct ScrubberView: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
-    private let restingHeight: CGFloat = 4
-    private let hoverHeight: CGFloat = 6
+    private let restingHeight: CGFloat = 6
+    private let hoverHeight: CGFloat = 8
     private let thumbDiameter: CGFloat = 12
 
     @State private var isHovering: Bool = false
@@ -242,6 +242,7 @@ struct ScrubberView: View {
                 progress: progress,
                 dragFraction: liveDragFraction,
                 thumbDiameter: thumbDiameter,
+                showsThumb: isHovering || isDragging,
                 colors: ScrubberTrackDrawing.Colors(
                     track: SpotiglassDesign.scrubberTrackColor(
                         colorScheme: colorScheme,
@@ -326,6 +327,8 @@ struct ScrubberTrackDrawing: View, Animatable {
     var progress: ScrubberProgress
     var dragFraction: Double?
     var thumbDiameter: CGFloat
+    /// The thumb shows under the pointer and while dragging; at rest the bar is a plain line.
+    var showsThumb = true
     var colors: Colors
 
     var animatableData: CGFloat {
@@ -351,6 +354,7 @@ struct ScrubberTrackDrawing: View, Animatable {
                 progress: progress,
                 dragFraction: dragFraction,
                 thumbDiameter: thumbDiameter,
+                showsThumb: showsThumb,
                 overhang: overhang,
                 colors: colors
             )
@@ -381,6 +385,7 @@ class ScrubberTrackCanvasView: NSView {
         var progress: ScrubberProgress
         var dragFraction: Double?
         var thumbDiameter: CGFloat
+        var showsThumb = true
         /// How far the view reaches past each end of the track.
         var overhang: CGFloat
         var colors: ScrubberTrackDrawing.Colors
@@ -524,6 +529,7 @@ class ScrubberTrackCanvasView: NSView {
         context.setFillColor(NSColor(drawing.colors.played).cgColor)
         context.fillPath()
 
+        guard drawing.showsThumb else { return }
         let thumbDiameter = drawing.thumbDiameter
         let thumb = CGRect(
             x: max(0, filledWidth - thumbDiameter / 2),

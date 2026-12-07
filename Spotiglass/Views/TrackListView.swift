@@ -159,6 +159,8 @@ struct TrackListView<Row: View>: View {
             }
         }
         .listStyle(.inset)
+        // On the window's glass (#976).
+        .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, TrackListRow.listRowHeight)
         .background(TrackListTableFocus.Probe(focus: tableFocus))
         // VoiceOver's show-menu on a song row opens the table's menu for it (#729): the row has no

@@ -60,6 +60,22 @@ enum PlaybackTransportLayoutPolicy {
     static let nowPlayingSummaryMinimumWidth: CGFloat =
         nowPlayingArtworkSize + SpotiglassDesign.spacingS + nowPlayingSummaryTitleMinimumWidth
 
+    /// The narrowest the bar gets with its padding and margins: the controls, and the song and the
+    /// right side at their floors (the right side: Lyrics, the device menu and the compact volume).
+    /// A column narrower than this can't hold the bar beside the sidebar (#976).
+    /// The tests hold the real bar to it (`testPlayerBarFitsTheWidthItFloatsBesideTheSidebarAt`).
+    static let floatingBarMinimumWidth: CGFloat = {
+        let button = SpotiglassDesign.Layout.iconButtonSize
+        let controls = 5 * button + 4 * SpotiglassDesign.spacingS
+        // The device menu is a little wider than its icon: the system's menu button adds its own
+        // padding around the label.
+        let deviceMenu = button + SpotiglassDesign.spacingS
+        let trailing = 2 * button + deviceMenu + SpotiglassDesign.spacingXS + SpotiglassDesign.spacingM
+        let side = max(nowPlayingSummaryMinimumWidth, trailing)
+        let bar = controls + 2 * (SpotiglassDesign.spacingM + side)
+        return bar + 2 * (SpotiglassDesign.spacingS + SpotiglassDesign.spacingM)
+    }()
+
     /// The volume slider's width range.
     static let volumeSliderWidths: (minimum: CGFloat, ideal: CGFloat, maximum: CGFloat) = (100, 120, 140)
 }
@@ -651,6 +667,8 @@ struct PlaybackControlsView: View {
     var otherService: MusicService?
     /// The playback log, where the bar says how long a press took to show (#645).
     var trace: PlaybackTrace
+    /// The heart beside Next (#976). Without it (previews, tests) its place stays empty.
+    let likeModel: NowPlayingLikeModel?
 
     init(
         viewModel: PlaybackSessionViewModel,
@@ -658,6 +676,7 @@ struct PlaybackControlsView: View {
         openArtist: @escaping (ArtistTapTarget) -> Void,
         lyricsPresentation: LyricsPresentationState? = nil,
         otherService: MusicService? = nil,
+        likeModel: NowPlayingLikeModel? = nil,
         trace: PlaybackTrace = .shared
     ) {
         _viewModel = ObservedObject(wrappedValue: viewModel)
@@ -666,6 +685,7 @@ struct PlaybackControlsView: View {
         self.openArtist = openArtist
         self.lyricsPresentation = lyricsPresentation
         self.otherService = otherService
+        self.likeModel = likeModel
         self.trace = trace
     }
     var body: some View {
@@ -675,10 +695,11 @@ struct PlaybackControlsView: View {
             // it doesn't show (#422, #674), and CI's runner has caught renders a Mac doesn't.
             let _ = ViewBodyTally.counts != nil ? Self._printChanges() : ()
         #endif
-        GlassPanel {
+        // A piece of glass floating over the window (#976).
+        WaxFloatingGlass {
             adaptiveTransportLayout
-                .padding(.horizontal, SpotiglassDesign.spacingM)
-                .padding(.vertical, SpotiglassDesign.spacingS)
+                .padding(.horizontal, SpotiglassDesign.spacingS)
+                .padding(.vertical, SpotiglassDesign.spacingXS)
         }
         .padding(.horizontal, SpotiglassDesign.spacingM)
         .padding(.bottom, SpotiglassDesign.spacingM)
@@ -691,7 +712,7 @@ struct PlaybackControlsView: View {
     private var adaptiveTransportLayout: some View {
         PlaybackTransportArrangementLayout(
             spacing: SpotiglassDesign.spacingM,
-            rowSpacing: SpotiglassDesign.spacingS
+            rowSpacing: SpotiglassDesign.spacingXXS
         ) {
             nowPlayingSummary
                 .frame(
@@ -708,7 +729,7 @@ struct PlaybackControlsView: View {
 
             controlsCluster
                 .layoutValue(key: PlaybackTransportArrangementLayout.PartKey.self, value: .controls)
-            connectDeviceMenuGroup
+            trailingButtons
                 .layoutValue(key: PlaybackTransportArrangementLayout.PartKey.self, value: .device)
             // A player without its own volume (Apple Music) follows the Mac's volume.
             if viewModel.supportsPlayerVolume {
@@ -935,17 +956,40 @@ struct PlaybackControlsView: View {
         }
     }
 
-    private var controlsCluster: some View {
-        HStack(spacing: SpotiglassDesign.spacingS) {
-            // Lyrics mirrors Repeat, so play/pause is the middle of the cluster and
-            // the bar centres it on the window (#496). Its slot keeps the room
-            // while no song has lyrics to show, so play/pause never moves.
+    /// Lyrics and the device menu, at the bar's right end ahead of the volume (#976).
+    private var trailingButtons: some View {
+        HStack(spacing: SpotiglassDesign.spacingXS) {
+            // The slot keeps its room while no song has lyrics to show, so nothing moves.
             ZStack {
                 if showsLyricsButton {
                     lyricsButton
                 }
             }
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
+            connectDeviceMenuGroup
+        }
+    }
+
+    private var controlsCluster: some View {
+        HStack(spacing: SpotiglassDesign.spacingS) {
+            // Repeat mirrors Like, so play/pause is the middle of the cluster and the bar centres
+            // it on the window (#496, #976).
+            PlaybackTransportButton(
+                accessibilityLabel: repeatAccessibilityLabel,
+                accessibilityHint: SpotiglassL10n.string("playback.controls.repeat.hint"),
+                size: SpotiglassDesign.Layout.iconButtonFrame,
+                isEnabled: viewModel.isTransportMutationReady,
+                action: { Task { await viewModel.cycleRepeat() } }
+            ) {
+                Image(systemName: repeatButtonIcon)
+                    .foregroundStyle(
+                        repeatButtonUsesAccent
+                            ? AnyShapeStyle(SpotiglassAccentStyle())
+                            : AnyShapeStyle(.tertiary)
+                    )
+            }
+            .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
+            .help(PlaybackTransportTooltips.repeatTooltip(currentMode: viewModel.repeatMode))
 
             PlaybackTransportButton(
                 accessibilityLabel: SpotiglassL10n.string("playback.controls.previous"),
@@ -957,6 +1001,7 @@ struct PlaybackControlsView: View {
                 action: { Task { await viewModel.previous() } }
             ) {
                 Image(systemName: "backward.fill")
+                    .font(.title3)
                     // Nothing loaded, nothing to skip from (#500): off, and it looks off like Play.
                     .opacity(canSkip ? 1 : 0.45)
             }
@@ -980,6 +1025,7 @@ struct PlaybackControlsView: View {
                             .controlSize(.small)
                     } else {
                         Image(systemName: playPauseIcon)
+                            .font(.title2)
                             .contentTransition(.symbolEffect(.replace))
                             .animation(.smooth(duration: 0.18), value: playPauseIcon)
                             // Apple Music's Play is off while nothing is loaded (#396): it must look off.
@@ -1014,27 +1060,23 @@ struct PlaybackControlsView: View {
                 action: { Task { await viewModel.next() } }
             ) {
                 Image(systemName: "forward.fill")
+                    .font(.title3)
                     .opacity(canSkip ? 1 : 0.45)
             }
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
             .help(SpotiglassL10n.string("tooltip.playback.next"))
 
-            PlaybackTransportButton(
-                accessibilityLabel: repeatAccessibilityLabel,
-                accessibilityHint: SpotiglassL10n.string("playback.controls.repeat.hint"),
-                size: SpotiglassDesign.Layout.iconButtonFrame,
-                isEnabled: viewModel.isTransportMutationReady,
-                action: { Task { await viewModel.cycleRepeat() } }
-            ) {
-                Image(systemName: repeatButtonIcon)
-                    .foregroundStyle(
-                        repeatButtonUsesAccent
-                            ? AnyShapeStyle(SpotiglassAccentStyle())
-                            : AnyShapeStyle(.secondary)
-                    )
+            // The slot keeps its room while the song can't be liked (or the other service plays),
+            // so play/pause never moves.
+            ZStack {
+                if let likeModel, otherService == nil {
+                    NowPlayingLikeButton(model: likeModel)
+                }
             }
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
-            .help(PlaybackTransportTooltips.repeatTooltip(currentMode: viewModel.repeatMode))
+            .onChange(of: otherService == nil ? nowPlaying?.uri : nil, initial: true) {
+                likeModel?.follow(otherService == nil ? nowPlaying : nil)
+            }
         }
         .controlSize(.regular)
     }
@@ -1516,6 +1558,38 @@ struct PlaybackControlsView: View {
         default:
             nil
         }
+    }
+}
+
+/// The heart beside Next: likes the song playing, or unlikes it (#976). Observes the like state
+/// itself, so an answer coming in redraws the heart and not the bar.
+struct NowPlayingLikeButton: View {
+    @ObservedObject var model: NowPlayingLikeModel
+    @Environment(\.appearsActive) private var appearsActive
+
+    /// The filled heart in the accent color, grey in a background window: the accent drained of
+    /// its color there is near white, and a white heart vanished on the light glass.
+    private var likedStyle: AnyShapeStyle {
+        appearsActive ? AnyShapeStyle(SpotiglassAccentStyle()) : AnyShapeStyle(.secondary)
+    }
+
+    var body: some View {
+        let liked = model.isLiked == true
+        PlaybackTransportButton(
+            accessibilityLabel: SpotiglassL10n.string(liked ? "playback.controls.unlike" : "playback.controls.like"),
+            accessibilityHint: SpotiglassL10n.string("playback.controls.like.hint"),
+            size: SpotiglassDesign.Layout.iconButtonFrame,
+            isEnabled: model.canLike,
+            action: { model.toggle() }
+        ) {
+            Image(systemName: liked ? "heart.fill" : "heart")
+                .foregroundStyle(liked ? likedStyle : AnyShapeStyle(.primary))
+                .contentTransition(.symbolEffect(.replace))
+                .opacity(model.canLike ? 1 : 0.45)
+        }
+        .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
+        .accessibilityAddTraits(liked ? .isSelected : [])
+        .help(SpotiglassL10n.string(liked ? "playback.controls.unlike" : "playback.controls.like"))
     }
 }
 

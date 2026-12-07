@@ -109,6 +109,12 @@ final class LayoutGridTests: XCTestCase {
         ("detailColumnMinWidth", SpotiglassDesign.detailColumnMinWidth),
         ("queuePanelMinWidth", SpotiglassDesign.queuePanelMinWidth),
         ("queuePanelMaxWidth", SpotiglassDesign.queuePanelMaxWidth),
+        ("WaxLook.sidebarTileSize", WaxLook.sidebarTileSize),
+        ("WaxLook.pageTileSize", WaxLook.pageTileSize),
+        ("WaxLook.cardCornerRadius", WaxLook.cardCornerRadius),
+        ("WaxLook.capHeight", WaxLook.capHeight),
+        ("WaxLook.floatingGlassCornerRadius", WaxLook.floatingGlassCornerRadius),
+        ("floatingBarMinimumWidth", PlaybackTransportLayoutPolicy.floatingBarMinimumWidth),
     ]
 
     func testSharedLayoutValuesSitOnTheGrid() {
@@ -557,7 +563,8 @@ final class SidebarRowLayoutTests: XCTestCase {
         stalePin.isStale = true
         // The row's height is a floor, so a row whose content outgrows it measures taller here.
         let rows: [(String, CGFloat)] = [
-            ("Search", height(of: SidebarDestinationRow(titleKey: "browser.search", systemImage: "magnifyingglass"))),
+            ("Search", height(of: SearchSidebarRow())),
+            ("Search with its shortcut", height(of: SearchSidebarRow(keymapStore: CommandPaletteKeymapStore()))),
             ("Home", height(of: LibraryHomeSidebarRow())),
             ("pin", height(of: PinnedRowView(item: pin, onUnpin: {}))),
             ("unavailable pin", height(of: PinnedRowView(item: stalePin, onUnpin: {}))),

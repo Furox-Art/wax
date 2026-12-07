@@ -25,6 +25,7 @@ extension PlaylistBrowserView {
             abs(width - browserWidthSampler.playlistSidebarWidth) >= 0.5
         else { return }
         browserWidthSampler.playlistSidebarWidth = width
+        browserWidthSampler.playerBarPlacement.update(sidebarWidth: width)
     }
 
     /// Once the throttle has passed, commits the newest width a skipped frame measured, so the

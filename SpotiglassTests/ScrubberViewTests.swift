@@ -215,44 +215,51 @@ final class ScrubberViewTests: XCTestCase {
 
     /// At the end of a track the thumb hangs half its width past the end of the
     /// bar, as it always did. Drawn in a canvas exactly as wide as the bar, its
-    /// right half was clipped away.
+    /// right half was clipped away. Since #976 it shows under the pointer and while
+    /// dragging; at rest the bar is a plain line with no thumb at all.
     func testThumbAtTheEndOfTheTrackIsDrawnWhole() throws {
         let barWidth: CGFloat = 200
         let margin: CGFloat = 20
-        let view = ScrubberView(
-            progress: ScrubberProgress(
-                anchor: PlaybackProgressAnchor(
-                    positionMilliseconds: 180_000,
-                    anchorDate: Date(),
-                    durationMilliseconds: 180_000,
-                    isAdvancing: false
+        func brightnessPastTheEnd(showsThumb: Bool, by offset: CGFloat) throws -> CGFloat {
+            let view = ScrubberTrackDrawing(
+                trackHeight: 8,
+                progress: ScrubberProgress(
+                    anchor: PlaybackProgressAnchor(
+                        positionMilliseconds: 180_000,
+                        anchorDate: Date(),
+                        durationMilliseconds: 180_000,
+                        isAdvancing: false
+                    ),
+                    durationMilliseconds: 180_000
                 ),
-                durationMilliseconds: 180_000
-            ),
-            onSeek: { _ in },
-            onDragUpdate: { _ in }
-        )
-        .frame(width: barWidth)
-        .padding(margin)
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
-        let host = NSHostingView(rootView: view)
-        host.frame = NSRect(origin: .zero, size: host.fittingSize)
-        host.layoutSubtreeIfNeeded()
-        AppKitTestSupport.settle()
+                dragFraction: nil,
+                thumbDiameter: 12,
+                showsThumb: showsThumb,
+                colors: ScrubberTrackDrawing.Colors(
+                    track: .gray, played: .blue, thumbFill: .white, thumbBorder: .black.opacity(0.14))
+            )
+            .frame(width: barWidth, height: 20)
+            .padding(margin)
+            .background(Color.black)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            AppKitTestSupport.settle()
 
-        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
-        func brightness(atX x: CGFloat) -> CGFloat {
-            let color = bitmap.colorAt(x: Int(x * scale), y: Int(host.bounds.midY * scale))?
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+            let color = bitmap.colorAt(x: Int((margin + barWidth + offset) * scale), y: Int(host.bounds.midY * scale))?
                 .usingColorSpace(.sRGB)
             return color?.brightnessComponent ?? 0
         }
         // 3 pt past the end of the bar, inside the thumb's right half.
-        XCTAssertGreaterThan(brightness(atX: margin + barWidth + 3), 0.5, "the thumb's right half is missing")
+        XCTAssertGreaterThan(
+            try brightnessPastTheEnd(showsThumb: true, by: 3), 0.5, "the thumb's right half is missing")
         // Well past the thumb, only the background.
-        XCTAssertLessThan(brightness(atX: margin + barWidth + 12), 0.2)
+        XCTAssertLessThan(try brightnessPastTheEnd(showsThumb: true, by: 12), 0.2)
+        // At rest there is no thumb.
+        XCTAssertLessThan(try brightnessPastTheEnd(showsThumb: false, by: 3), 0.2)
     }
 
     /// The times either side of the bar sit on the bar's centre line, like

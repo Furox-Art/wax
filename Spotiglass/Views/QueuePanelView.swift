@@ -185,6 +185,7 @@ struct QueuePanelView: View {
             upNextSection
         }
         .listStyle(.inset)
+        .scrollContentBackground(.hidden)
         .focused($isListFocused)
         .onChange(of: selectedItemIDs) {
             if !selectedItemIDs.isEmpty { isListFocused = true }

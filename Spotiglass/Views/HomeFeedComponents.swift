@@ -10,17 +10,19 @@ struct HomeSectionHeader: View {
         case pageTitle
         case section
 
+        /// The page title sits next to its icon in the header style, the sections under it are
+        /// small grey labels (#976).
         var textStyle: Font.TextStyle {
             switch self {
             case .pageTitle:
-                .largeTitle
+                .title3
             case .section:
-                .title2
+                .callout
             }
         }
 
         var font: Font {
-            .system(textStyle).weight(.bold)
+            .system(textStyle).weight(.semibold)
         }
     }
 
@@ -35,6 +37,7 @@ struct HomeSectionHeader: View {
     var body: some View {
         Text(title)
             .font(style.font)
+            .foregroundStyle(style == .section ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
     }
@@ -42,8 +45,8 @@ struct HomeSectionHeader: View {
 
 // MARK: - Quick-access tile
 
-/// Wide horizontal tile in the home quick-access grid. Small leading artwork
-/// (or a Liked Songs gradient) with a bold title.
+/// Wide horizontal tile in the home quick-access grid: a card on the window's glass with the
+/// cover flush at its leading edge and the title beside it (#976).
 struct HomeQuickAccessTile: View {
     let card: HomeMediaCard
     let browserViewModel: PlaylistBrowserViewModel
@@ -56,7 +59,7 @@ struct HomeQuickAccessTile: View {
             HStack(spacing: 0) {
                 artwork
                 Text(card.title)
-                    .font(.callout.weight(.semibold))
+                    .font(.body.weight(.medium))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, SpotiglassDesign.spacingS)
@@ -64,8 +67,8 @@ struct HomeQuickAccessTile: View {
             }
             .frame(height: SpotiglassDesign.Layout.quickAccessTileHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .spotiglassSurface(corner: .s, fill: .background.secondary)
-            .contentShape(RoundedRectangle(cornerRadius: SpotiglassDesign.cornerS, style: .continuous))
+            .waxCard()
+            .contentShape(RoundedRectangle(cornerRadius: WaxLook.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .hoverPressable(hoverScale: 1.015, pressScale: 0.985)
@@ -81,9 +84,10 @@ struct HomeQuickAccessTile: View {
             // Was the only Liked Songs tile in the app painted from fixed sRGB
             // values, so it ignored light mode, the accent color and increased
             // contrast while the sidebar and header versions honored all three.
-            LikedSongsArtwork(size: SpotiglassDesign.Layout.quickAccessTileHeight, isEmphasized: true)
+            // Square: the card's corners round it.
+            LikedSongsArtwork(size: SpotiglassDesign.Layout.quickAccessTileHeight, isEmphasized: true, cornerRadius: 0)
         default:
-            ArtworkView(url: card.artworkURL, size: SpotiglassDesign.Layout.quickAccessTileHeight)
+            ArtworkView(url: card.artworkURL, size: SpotiglassDesign.Layout.quickAccessTileHeight, cornerRadius: 0)
         }
     }
 }

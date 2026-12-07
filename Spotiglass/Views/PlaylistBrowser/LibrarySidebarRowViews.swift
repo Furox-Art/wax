@@ -79,29 +79,68 @@ struct SidebarRowStatus: View {
     }
 }
 
-/// A sidebar destination without artwork of its own (Search, Home), drawn as a symbol tile so it
-/// lines up with the covers below it.
-struct SidebarDestinationRow: View {
+/// A sidebar destination without artwork of its own (Search, Home): a glossy icon tile in the
+/// cover's column, so its title lines up with the covers below it (#444, #976).
+struct SidebarDestinationRow<Accessory: View>: View {
     let titleKey: String
     let systemImage: String
+    let tileColor: WaxLook.TileColor
+    @ViewBuilder let accessory: () -> Accessory
+
+    init(
+        titleKey: String,
+        systemImage: String,
+        tileColor: WaxLook.TileColor,
+        @ViewBuilder accessory: @escaping () -> Accessory = { EmptyView() }
+    ) {
+        self.titleKey = titleKey
+        self.systemImage = systemImage
+        self.tileColor = tileColor
+        self.accessory = accessory
+    }
 
     var body: some View {
         SidebarRow {
-            SymbolArtwork(
-                systemImage: systemImage,
-                size: SpotiglassDesign.Layout.sidebarRowArtworkSize,
-                cornerRadius: SpotiglassDesign.cornerXS
-            )
+            WaxIconTile(systemImage: systemImage, color: tileColor, size: WaxLook.sidebarTileSize)
         } title: {
             L10nText(titleKey)
+        } accessory: {
+            accessory()
         }
         .accessibilityElement(children: .combine)
     }
 }
 
+/// Search, with the shortcut that searches from anywhere beside it: the command palette's, as
+/// the keymap has it, so a rebind moves it (#976).
+struct SearchSidebarRow: View {
+    var keymapStore: CommandPaletteKeymapStore?
+
+    var body: some View {
+        SidebarDestinationRow(titleKey: "browser.search", systemImage: "magnifyingglass", tileColor: .gray) {
+            if let keymapStore {
+                SidebarShortcutCap(keymapStore: keymapStore, commandID: CommandPaletteCommandID.openPalette)
+            }
+        }
+    }
+}
+
+/// The cap reads the keymap on its own, so a rebind redraws it and not the sidebar.
+private struct SidebarShortcutCap: View {
+    @ObservedObject var keymapStore: CommandPaletteKeymapStore
+    let commandID: String
+
+    var body: some View {
+        if let shortcut = keymapStore.primaryShortcut(for: commandID) {
+            WaxShortcutCap(shortcut: shortcut)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct LibraryHomeSidebarRow: View {
     var body: some View {
-        SidebarDestinationRow(titleKey: "browser.home", systemImage: "house")
+        SidebarDestinationRow(titleKey: "browser.home", systemImage: "house.fill", tileColor: .blue)
     }
 }
 

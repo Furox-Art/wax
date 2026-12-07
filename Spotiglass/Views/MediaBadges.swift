@@ -54,46 +54,6 @@ struct PinnedBadge: View {
     }
 }
 
-/// A symbol on the same tile as a missing cover, for sidebar rows and destinations that have no
-/// artwork of their own (Search, Home, Liked Songs), so they line up with the covers around them.
-struct SymbolArtwork: View {
-    let systemImage: String
-    let size: CGFloat
-    /// Draws the symbol in the accent color (Liked Songs while it is the current destination).
-    var isEmphasized: Bool = false
-    var cornerRadius: CGFloat = SpotiglassDesign.cornerS
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// Keeps the glyph proportional to the tile instead of hard-coding a size
-    /// per call site.
-    private var glyphSize: CGFloat { max(SpotiglassDesign.spacingS, size * 0.42) }
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.secondary.opacity(0.16))
-            .frame(width: size, height: size)
-            .overlay {
-                Image(systemName: systemImage)
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(
-                        isEmphasized
-                            ? AnyShapeStyle(SpotiglassAccentStyle())
-                            : AnyShapeStyle(.secondary)
-                    )
-                    .symbolRenderingMode(.monochrome)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        SpotiglassDesign.artworkBorderColor(colorScheme: colorScheme),
-                        lineWidth: 1
-                    )
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 /// Placeholder artwork for Liked Songs, which has no cover image of its own.
 ///
 /// Previously drawn four different ways. Three surfaces used a secondary fill
@@ -109,11 +69,16 @@ struct LikedSongsArtwork: View {
     var cornerRadius: CGFloat = SpotiglassDesign.cornerS
 
     var body: some View {
-        SymbolArtwork(
+        // A glossy tile in the accent color with a white heart, the same everywhere (#976).
+        WaxIconTile(
             systemImage: isEmphasized ? "heart.fill" : "heart",
+            color: .accent,
             size: size,
-            isEmphasized: isEmphasized,
-            cornerRadius: cornerRadius
+            cornerRadius: cornerRadius,
+            glyphShare: Self.glyphShare
         )
     }
+
+    /// The heart is a cover's emblem rather than an icon's symbol, so it leaves more room.
+    static let glyphShare: CGFloat = 0.42
 }

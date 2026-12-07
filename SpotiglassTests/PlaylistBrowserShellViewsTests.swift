@@ -598,6 +598,16 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
     /// short window must still scroll their last row up clear of it. The bar's safe area didn't
     /// reach the split view's columns, so the last rows stayed under the bar.
     func testTheLastRowsScrollClearOfThePlayerBar() async throws {
+        try await assertTheLastRowsScrollClearOfThePlayerBar(windowWidth: 1_100)
+    }
+
+    /// #976: in a window too narrow for the bar beside the sidebar, the bar runs under the sidebar
+    /// too, and the sidebar's last row has to scroll clear of it there.
+    func testTheLastRowsScrollClearOfThePlayerBarInANarrowWindow() async throws {
+        try await assertTheLastRowsScrollClearOfThePlayerBar(windowWidth: 760)
+    }
+
+    private func assertTheLastRowsScrollClearOfThePlayerBar(windowWidth: CGFloat) async throws {
         let playlists = (1...10).map { PlaylistBrowsingTestFixtures.playlist(id: "p\($0)", name: "Playlist \($0)") }
         let tracks = (1...80).map { PlaylistBrowsingTestFixtures.track(id: "t\($0)") }
         let api = MockBrowsingAPI(
@@ -625,7 +635,7 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
         .pinnedItemsStore(store)
         .environmentObject(settings)
         .environmentObject(LyricsOverlayController())
-        let size = CGSize(width: 1_100, height: SpotiglassApp.windowMinHeight)
+        let size = CGSize(width: windowWidth, height: SpotiglassApp.windowMinHeight)
         let controller = ViewTestHost.host(view, size: size, measuresLayout: true)
         let playback = playbackHost.playbackViewModel
         playback.handle(.ready(deviceID: "device-1"))
@@ -668,10 +678,12 @@ final class PlaylistBrowserShellViewsTests: XCTestCase {
                 root.layoutSubtreeIfNeeded()
             }
             let lastRow = list.convert(list.rect(ofRow: list.numberOfRows - 1), to: nil)
-            XCTAssertGreaterThanOrEqual(
-                lastRow.minY, barFrame.maxY,
-                "the \(name)'s last row stays under the player bar: row \(lastRow), bar controls \(barFrame), "
-                    + "insets \(scrollView.contentInsets), clip \(clip.bounds), document \(list.frame)"
+            // Above the bar, or beside it: in a wide window the bar floats beside the sidebar (#976).
+            XCTAssertTrue(
+                lastRow.minY >= barFrame.maxY || lastRow.maxX <= barFrame.minX,
+                "the \(name)'s last row stays under the player bar at \(windowWidth): row \(lastRow), "
+                    + "bar controls \(barFrame), insets \(scrollView.contentInsets), clip \(clip.bounds), "
+                    + "document \(list.frame)"
             )
         }
     }
