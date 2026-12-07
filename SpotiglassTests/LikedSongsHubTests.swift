@@ -264,6 +264,8 @@ final class LikedSongsHubTests: XCTestCase {
             savedTrackStatusesHandler: { ids in
                 let answer = answers.next()
                 if answer.waits { await gate.wait() }
+                // As a real request does: one whose task was cancelled ends without an answer.
+                try Task.checkCancellation()
                 return ids.map { _ in answer.isSaved }
             })
         let hub = makeHub(api)

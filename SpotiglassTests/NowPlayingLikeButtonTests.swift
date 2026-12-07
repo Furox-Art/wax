@@ -66,6 +66,7 @@ final class NowPlayingLikeButtonTests: XCTestCase {
                 && self.heart(in: window)?.isEnabled == true
         })
         XCTAssertTrue(ready, "the heart showed what the lookup said")
+        XCTAssertEqual(heart(in: window)?.toolTip, label(isLiked: false), "hovering says what a click does")
 
         try XCTUnwrap(heart(in: window)).performClick(nil)
         let liked = await AppKitTestSupport.settle(until: {

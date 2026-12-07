@@ -74,8 +74,8 @@ private struct NowPlayingLikeHeart: View {
         let label = NowPlayingLikeButton.accessibilityLabel(isLiked: isLiked)
         PlaybackTransportButton(
             accessibilityLabel: label,
-            // The label already says what a click does: no hint that repeats it.
-            accessibilityHint: "",
+            // Also the native button's tooltip on hover.
+            accessibilityHint: label,
             size: SpotiglassDesign.Layout.iconButtonFrame,
             // Until the first answer is in, a click wouldn't know which way to go.
             isEnabled: isLiked != nil,
