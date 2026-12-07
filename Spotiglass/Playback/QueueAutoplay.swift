@@ -96,15 +96,13 @@ struct QueueAutoplayUpcoming: Equatable {
     /// by the copies: a current one lists one fewer, a lagging one still lists the copy that
     /// started.
     func withoutPlaying(_ playingKeys: Set<String>, copiesBeforeRestart: Int? = nil) -> QueueAutoplayUpcoming {
-        guard case .server(let answerPlaying) = origin,
+        guard case .server = origin,
             case .track(let first) = items.first,
             !QueueAutoplayIdentity.keys(first).isDisjoint(with: playingKeys)
         else { return self }
         if let copiesBeforeRestart {
             guard leadingCopies(of: playingKeys) >= copiesBeforeRestart else { return self }
-        } else if case .track(let playing) = answerPlaying,
-            !QueueAutoplayIdentity.keys(playing).isDisjoint(with: playingKeys)
-        {
+        } else if says(playingKeys) {
             return self
         }
         return QueueAutoplayUpcoming(items: Array(items.dropFirst()), origin: origin)
@@ -116,6 +114,12 @@ struct QueueAutoplayUpcoming: Equatable {
             guard case .track(let track) = item else { return false }
             return !QueueAutoplayIdentity.keys(track).isDisjoint(with: playingKeys)
         }.count
+    }
+
+    /// Whether this answer already says the song playing plays, so it is from this play of it.
+    func says(_ playingKeys: Set<String>) -> Bool {
+        guard case .server(.track(let playing)) = origin else { return false }
+        return !QueueAutoplayIdentity.keys(playing).isDisjoint(with: playingKeys)
     }
 }
 
@@ -306,6 +310,7 @@ final class QueueAutoplay: ObservableObject {
     var player: (any QueueAutoplayPlayer)?
     private var sessionChanges: AnyCancellable?
     private var progressChanges: AnyCancellable?
+    private var playerNextChanges: AnyCancellable?
     private let flag: StoredFlag
     /// Songs kept queued after the current one while Autoplay is on.
     let fillTarget: Int
@@ -349,6 +354,27 @@ final class QueueAutoplay: ObservableObject {
     /// The song just started again from one of those copies, with this many ahead before: the
     /// next read tells by them whether it lags.
     private var copiesBeforeRestart: Int?
+    /// What plays next as Wax's own player listed it in the report that brought the latest
+    /// position (Spotify's Web Playback SDK `next_tracks`), or `nil` when that position came
+    /// from elsewhere (a read of another device) or the list didn't change. From the report of
+    /// the song starting again, it already has copies queued from another app and other
+    /// editions, which the last queue read may not (#930).
+    private var nextFromPlayer: [PlaybackNowPlaying]?
+    /// Whether Wax's own player plays and reports what plays next with every state.
+    private var ownPlayerListsNext: @MainActor () -> Bool = { false }
+    /// Whether the last queue read came from a server, whose answers can lag a song change.
+    private var queueReadCanLag = false
+    /// A read of the queue near the end of a song with a copy of it next, while another device
+    /// plays: copies queued meanwhile from another app, or other editions, then count when the
+    /// copy starts (#930).
+    private(set) var recount: Task<Void, Never>?
+    /// Each song and each start of it again gets a new number, so a recount from an earlier
+    /// one is dropped.
+    private var playNumber: UInt64 = 0
+    private var recountedThisPlay = false
+    /// How close to its end a song with a copy next has the queue read again (#930). A song
+    /// shorter than twice this isn't, so the read can't be one right after it started.
+    static let recountWindow = 20000
     /// A song that goes back by more than this to within ``restartWindow`` of its start started
     /// again.
     static let restartWindow = 3000
@@ -461,6 +487,11 @@ final class QueueAutoplay: ObservableObject {
             .sink { [weak self] state in self?.connectionChanged(state) }
         progressChanges = session.progress.$anchor
             .sink { [weak self] anchor in self?.positionReported(anchor) }
+        // Wax's own player lists what plays next in each state it reports, before the position
+        // of that same report; a player that is read (another device, Apple Music) doesn't.
+        playerNextChanges = session.$sdkNextTracks.dropFirst()
+            .sink { [weak self] next in self?.nextFromPlayer = next }
+        ownPlayerListsNext = { [weak session] in session.map { !$0.isPlayerStateRead } ?? false }
     }
 
     private func connectionChanged(_ state: PlaybackConnectionState) {
@@ -505,6 +536,7 @@ final class QueueAutoplay: ObservableObject {
         currentKeys = keys
         copiesOfCurrentAhead = 0
         copiesBeforeRestart = nil
+        newPlay()
         let enriched = seed.uri.flatMap { knownTracks[$0] }.map { QueueAutoplaySeed(track: $0) } ?? seed
         let command = songCommandSent()
         if status == .heldAfterJumps, command == .newQueue {
@@ -553,13 +585,49 @@ final class QueueAutoplay: ObservableObject {
     /// song starts from the top too, but the session reports that song first, and it clears
     /// the copy ahead.
     func positionReported(_ anchor: PlaybackProgressAnchor?) {
-        defer { lastPosition = anchor }
+        defer {
+            lastPosition = anchor
+            nextFromPlayer = nil
+        }
         guard let anchor, let lastPosition else { return }
         let expected = lastPosition.interpolatedPositionMs(at: anchor.anchorDate)
         if anchor.positionMilliseconds < Self.restartWindow,
             expected - anchor.positionMilliseconds > Self.restartWindow
         {
             songStartedAgain()
+        } else if anchor.durationMilliseconds - anchor.positionMilliseconds <= Self.recountWindow,
+            anchor.positionMilliseconds >= Self.recountWindow
+        {
+            nearTheEnd()
+        }
+    }
+
+    private func newPlay() {
+        playNumber &+= 1
+        recountedThisPlay = false
+        recount?.cancel()
+        recount = nil
+    }
+
+    /// The song playing is near its end with a copy of it next. Wax's own player reports what
+    /// plays next when the copy starts; another device doesn't, so the queue is read once now
+    /// (#930).
+    private func nearTheEnd() {
+        guard copiesOfCurrentAhead > 0, queueReadCanLag, !recountedThisPlay, !ownPlayerListsNext(), isEnabled,
+            let player
+        else { return }
+        recountedThisPlay = true
+        let play = playNumber
+        let keys = currentKeys
+        recount = Task { @MainActor [weak self] in
+            // try?: a failed recount leaves the last read's count, as before it.
+            let answer = try? await player.autoplayUpcoming()
+            guard let self, self.playNumber == play, !Task.isCancelled else { return }
+            self.recount = nil
+            // Only an answer that says this song plays: one from before it started would count
+            // the copy that is playing now.
+            guard let answer, answer.says(keys) else { return }
+            self.copiesOfCurrentAhead = answer.leadingCopies(of: keys)
         }
     }
 
@@ -567,18 +635,34 @@ final class QueueAutoplay: ObservableObject {
     /// is playing now and is no longer ahead, so Autoplay looks again (#777).
     private func songStartedAgain() {
         guard copiesOfCurrentAhead > 0 else { return }
-        copiesBeforeRestart = copiesOfCurrentAhead
+        newPlay()
+        copiesBeforeRestart = copiesBeforeStartingAgain()
         copiesOfCurrentAhead = 0
         guard isEnabled, status != .heldAfterJumps else { return }
         owed += 1
         kick()
     }
 
+    /// How many copies of the song were ahead before it started again. Wax's own player lists
+    /// what plays next in the same report as the copy starting, so that is the copies ahead
+    /// now and one more before. Its list is short: when every song on it is a copy, more may
+    /// follow, so it is at least one more than those. Without it, the last queue read's count.
+    private func copiesBeforeStartingAgain() -> Int {
+        guard let next = nextFromPlayer else { return copiesOfCurrentAhead }
+        let copiesNow = next.prefix { song in
+            !QueueAutoplayIdentity.keys(uri: song.uri, title: song.name, artists: song.artists)
+                .isDisjoint(with: currentKeys)
+        }.count
+        guard copiesNow < next.count else { return max(copiesOfCurrentAhead, copiesNow + 1) }
+        return copiesNow + 1
+    }
+
     /// The listener queued a song in the app. A copy of the song playing counts as ahead at
     /// once: the queue is read again only when another song starts, and the copy before it
     /// starting must leave this one ahead (#777). While a look is running, its read may already
-    /// list the copy, so it looks again instead of counting it twice. Adds from other apps, and
-    /// another edition of the song, are #930.
+    /// list the copy, so it looks again instead of counting it twice. Copies queued from other
+    /// apps, and other editions, count from the player's own list or a read near the song's
+    /// end (#930).
     func listenerQueued(uri: String) {
         guard !currentKeys.isDisjoint(with: QueueAutoplayIdentity.keys(uri: uri, title: "", artists: [])) else {
             return
@@ -614,6 +698,7 @@ final class QueueAutoplay: ObservableObject {
         lastPosition = nil
         copiesOfCurrentAhead = 0
         copiesBeforeRestart = nil
+        newPlay()
         knownTracks = [:]
         owed = 0
         lastAddAt = nil
@@ -659,6 +744,7 @@ final class QueueAutoplay: ObservableObject {
                 let queued = try await player.autoplayUpcoming().withoutPlaying(
                     currentKeys, copiesBeforeRestart: restartedFrom)
                 copiesOfCurrentAhead = queued.leadingCopies(of: currentKeys)
+                if case .server = queued.origin { queueReadCanLag = true } else { queueReadCanLag = false }
                 upcoming = queued.tracks
                 itemsAhead = queued.items.count
             } catch {

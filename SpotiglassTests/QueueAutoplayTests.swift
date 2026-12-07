@@ -865,6 +865,7 @@ final class QueueAutoplayTests: XCTestCase {
 extension QueueAutoplay {
     /// Waits until Autoplay has nothing left to do.
     func settle() async {
+        await recount?.value
         while let worker {
             await worker.value
             if self.worker == worker { break }
