@@ -55,7 +55,8 @@ extension QueueViewModel {
             try await editing.restoreToQueue(receipt)
             lastError = nil
         } catch is CancellationError {
-            // The session ended meanwhile: there is no queue to put them back into.
+            // The session ended meanwhile, or a start replaced the queue they were taken out of
+            // (#944): there is no queue to put them back into.
         } catch {
             lastError = Self.displayError(for: error, service: provider.service)
                 .map { report(error, while: "putting removed songs back in the queue", showing: $0) }
