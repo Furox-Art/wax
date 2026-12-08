@@ -210,7 +210,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `settings.shortcut` | Press a new shortcut in Settings' Keyboard page (the field shows it) | 94-96 → 21-29 | 102 → 36 | fixed in #815 |
 | `lyrics.holdLine` | Holding the lyrics, drag one line further (the next line is held) | 42-44 | 45-47 | |
 | `lyrics.holdRelease` | Let go of the held lyrics (the hold ends, the timing is saved) | 41-43 | 42-45 | |
-| `popOut.toggle.click` | Click Play/Pause in the pop-out (in front, as after a first click on it) | 36-38 | 39-43 | #977 |
+| `popOut.toggle.click` | Click Play/Pause in the pop-out (in front, as after a first click on it) | 35-43 | 36-47 | #977 |
 | `popOut.resize` | A two-finger swipe grows or shrinks the pop-out, until the glass starts to move | 25-33 | 29-35 | #977 |
 | `popOut.resize.frames` | The slowest frame of that resize: the frame where the window itself changes size misses one refresh (held to 16.7 ms) | 9-19 | 19-28 | #977, listed for #993 |
 | `popOut.holdLine` | The same drag in the pop-out | 40-43 | 44-52 | #879 |
