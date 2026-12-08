@@ -506,10 +506,10 @@ final class AppleMusicLibraryEditorTests: XCTestCase {
             AppleMusicSongReference(itemID: "i.lib1", catalogID: "1440", cloudLibraryID: "i.lib1", isInLibrary: true))
         registry.remember(AppleMusicSongReference(itemID: "2000", isInLibrary: false))
 
-        XCTAssertEqual(registry.matchKeys(of: "1440"), ["1440", "i.lib1"])
-        XCTAssertEqual(registry.matchKeys(of: "i.lib1"), ["1440", "i.lib1"])
-        XCTAssertEqual(registry.matchKeys(of: "2000"), ["2000"])
-        XCTAssertEqual(registry.matchKeys(of: "3000"), ["3000"], "a song it has never listed is only itself")
+        XCTAssertEqual(
+            registry.matchKeys(of: ["1440", "i.lib1", "2000", "3000"]),
+            ["1440": ["i.lib1"], "i.lib1": ["1440"], "2000": []],
+            "a song it has never listed has no entry")
     }
 
     // MARK: - Helpers

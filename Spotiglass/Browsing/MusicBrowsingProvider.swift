@@ -206,10 +206,10 @@ protocol MusicBrowsingProvider {
     /// Whether a track is saved, when the provider knows it without a request (an Apple Music
     /// song listed from the library is in the library). `nil` asks `savedTrackStatuses`.
     func knownSavedTrackStatus(id: String) -> Bool?
-    /// The other IDs this provider knows the same song by (Apple Music lists one song under its
+    /// The other IDs this provider knows each song by (Apple Music lists one song under its
     /// catalog ID and its library ID), so a like under one and a like under another are one
-    /// song's (#989). Empty when it knows of none.
-    func otherSavedTrackIDs(id: String) -> Set<String>
+    /// song's (#989). A song it knows no other ID for is left out.
+    func otherSavedTrackIDs(ids: [String]) -> [String: Set<String>]
     /// The optional edits this provider supports; the browser hides the others.
     var supportedLibraryEdits: MusicLibraryEdits { get }
     func deletePlaylist(playlistID: String) async throws
@@ -305,7 +305,7 @@ extension MusicBrowsingProvider {
         return created
     }
     func knownSavedTrackStatus(id: String) -> Bool? { nil }
-    func otherSavedTrackIDs(id: String) -> Set<String> { [] }
+    func otherSavedTrackIDs(ids: [String]) -> [String: Set<String>] { [:] }
     func saveTracks(ids: [String]) async throws {
         throw MusicBrowsingError(unsupportedOperation: "Library save")
     }

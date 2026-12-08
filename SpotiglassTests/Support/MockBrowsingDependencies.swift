@@ -165,8 +165,8 @@ final class MockBrowsingAPI: MusicBrowsingProvider {
         set { locked { $0.otherSavedTrackIDs = newValue } }
     }
 
-    func otherSavedTrackIDs(id: String) -> Set<String> {
-        locked { $0.otherSavedTrackIDs[id] ?? [] }
+    func otherSavedTrackIDs(ids: [String]) -> [String: Set<String>] {
+        locked { state in state.otherSavedTrackIDs.filter { ids.contains($0.key) } }
     }
     var onPlaylistTracksInvocation: ((String) -> Void)? {
         get { locked { $0.onPlaylistTracksInvocation } }

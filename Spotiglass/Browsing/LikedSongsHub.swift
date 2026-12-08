@@ -146,7 +146,7 @@ final class LikedSongsHub: ObservableObject {
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
         guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
         let isSaved = !wasLiked
-        let song = song(key)
+        let song = songs([key])
         let account = accounts[key.service, default: 0]
         let started = begin(song, isSaved: isSaved)
         failure = nil
@@ -162,12 +162,17 @@ final class LikedSongsHub: ObservableObject {
         }
     }
 
-    /// `key` and the same song under every other ID its service knows it by (Apple Music lists
-    /// one song under its catalog ID and its library ID): an edit of one is an edit of each, for
-    /// its turn and for what the hearts show (#989).
-    private func song(_ key: Key) -> [Key] {
-        let others = provider(for: key.service)?.otherSavedTrackIDs(id: key.id) ?? []
-        return [key] + others.sorted().map { Key(service: key.service, id: $0) }
+    /// `keys` (one service's) and the same songs under every other ID the service knows them by
+    /// (Apple Music lists one song under its catalog ID and its library ID): an edit of one is an
+    /// edit of each, for its turn and for what the hearts show (#989).
+    private func songs(_ keys: [Key]) -> [Key] {
+        guard let service = keys.first?.service else { return [] }
+        let others = provider(for: service)?.otherSavedTrackIDs(ids: keys.map(\.id)) ?? [:]
+        var seen: Set<Key> = []
+        return keys.flatMap { key in
+            [key] + (others[key.id] ?? []).sorted().map { Key(service: service, id: $0) }
+        }
+        .filter { seen.insert($0).inserted }
     }
 
     /// The hearts show a like or unlike at once, before its request goes out. Returns ``edits``
@@ -216,8 +221,7 @@ final class LikedSongsHub: ObservableObject {
         guard let service = keys.first?.service, account == accounts[service, default: 0] else {
             return await request()
         }
-        var seen: Set<Key> = []
-        let songs = keys.flatMap(song).filter { seen.insert($0).inserted }
+        let songs = songs(keys)
         let started = begin(songs, isSaved: isSaved)
         return await inOrder(songs) { [weak self] in
             let result = await request()
