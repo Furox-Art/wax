@@ -72,13 +72,13 @@ extension AppleMusicBrowsingProvider {
             guard let listed = editor.pending.lastListedPlaylistIDs(named: name) else {
                 SpotiglassLog.error(
                     .browsing,
-                    "New playlist not created: the library's playlists could not be read — \(error.localizedDescription)"
+                    "New playlist not created: the library's playlists could not be read — \(SpotiglassLog.describe(error))"
                 )
                 throw error
             }
             SpotiglassLog.error(
                 .browsing,
-                "Library playlists read failed before a create; using the last read's \(listed.count) with that name — \(error.localizedDescription)"
+                "Library playlists read failed before a create; using the last read's \(listed.count) with that name — \(SpotiglassLog.describe(error))"
             )
             return listed
         }

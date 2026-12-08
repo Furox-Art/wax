@@ -215,7 +215,7 @@ struct MusicLibraryPartialEditError: Error {
                 guard completed > 0 else { throw error }
                 SpotiglassLog.error(
                     .api,
-                    "Library edit stopped at \(step): \(completed) of \(total) items done — \(error.localizedDescription)"
+                    "Library edit stopped at \(step): \(completed) of \(total) items done — \(SpotiglassLog.describe(error))"
                 )
                 throw MusicLibraryPartialEditError(step: step, completed: completed, total: total, underlying: error)
             }

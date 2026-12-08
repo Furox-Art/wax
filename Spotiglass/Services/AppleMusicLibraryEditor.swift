@@ -255,7 +255,7 @@ struct AppleMusicLibraryEditor: Sendable {
             } catch {
                 SpotiglassLog.error(
                     .browsing,
-                    "Saved \(catalogIDs.count) songs but their catalog lookup failed; showing the rows as listed — \(error.localizedDescription)"
+                    "Saved \(catalogIDs.count) songs but their catalog lookup failed; showing the rows as listed — \(SpotiglassLog.describe(error))"
                 )
                 tracks = []
             }

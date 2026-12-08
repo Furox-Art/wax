@@ -817,7 +817,7 @@ final class SpotiglassSettingsStore: ObservableObject {
             SpotiglassLog.info(.settings, "Migrated settings.json from ~/.config/spotiglass to Application Support.")
         } catch {
             SpotiglassLog.error(
-                .settings, "Settings migration from legacy location failed: \(error.localizedDescription)")
+                .settings, "Settings migration from legacy location failed: \(SpotiglassLog.describe(error))")
         }
     }
 

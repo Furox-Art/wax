@@ -333,7 +333,52 @@ class RulesFailOnNewCode(Fixture):
         code, out = self.audit()
         self.assertEqual(code, 1, out)
         self.assertIn('SpotiglassSettingsStore.swift:6: [localized-text]', out)
-        self.assertNotIn('SpotiglassSettingsStore.swift:4:', out)
+        self.assertNotIn('SpotiglassSettingsStore.swift:4: [localized-text]', out)
+        # In the log it is still the error written raw (#974).
+        self.assertIn('SpotiglassSettingsStore.swift:4: [raw-error-log]', out)
+
+    def test_raw_error_in_a_log_line(self):
+        # Real sites from #974: each wrote the error as it prints, so a MusicKit or Spotify
+        # request print with its token went into spotiglass.log.
+        self.write('Spotiglass/Services/AppleMusicPinAliases.swift', '''\
+            func lookUp() async {
+                do {
+                    try await search()
+                } catch {
+                    SpotiglassLog.error(SpotiglassLog.pinning, "Album identity search failed: \\(error.localizedDescription)")
+                    SpotiglassLog.error(.playback, "sound watch for \\(command) stopped: \\(error)")
+                    SpotiglassLog.error(.api, "Spotify request failed: \\(String(describing: error))")
+                }
+                do {
+                    try await transfer()
+                } catch let transferError where retryable(transferError) {
+                    SpotiglassLog.error(
+                        .playback, "transferPlayback PUT failed play=\\(play) error=\\(transferError)")
+                } catch let refusal {
+                    SpotiglassLog.error(.playback, "refused (\\(refusal as NSError))")
+                }
+            }
+            ''')
+        code, out = self.audit()
+        self.assertEqual(code, 1, out)
+        for line in (5, 6, 7, 13, 15):
+            self.assertIn('AppleMusicPinAliases.swift:%d: [raw-error-log]' % line, out)
+
+    def test_error_through_describe_in_a_log_line_passes(self):
+        self.write('Spotiglass/Services/AppleMusicPinAliases.swift', '''\
+            func lookUp() async {
+                do {
+                    try await search()
+                } catch let failure {
+                    SpotiglassLog.error(
+                        SpotiglassLog.pinning,
+                        "Album identity search failed (\\(errorCount) so far): \\(SpotiglassLog.describe(failure))")
+                    SpotiglassLog.info(.api, "Lyrics failed (\\(Self.logKind(of: failure)))")
+                    SpotiglassLog.error(.playback, "\\(failureText) (OSStatus \\(status))")
+                }
+            }
+            ''')
+        self.assertClean()
 
     def test_reporting_the_error_is_handling_it(self):
         # The browser's load used to set `.error(displayError(for:))` and log nothing (#608).
@@ -771,7 +816,7 @@ class RulesFailOnNewCode(Fixture):
                         let title = "Read failed"
                         retryCount += 1
                         retryDelay += 0.5
-                        SpotiglassLog.error(.api, "\\(title): \\(error)")
+                        SpotiglassLog.error(.api, "\\(title): \\(SpotiglassLog.describe(error))")
                         self.error = ErrorReporting.report(error, while: "loading", in: .browsing)
                     }
                 }

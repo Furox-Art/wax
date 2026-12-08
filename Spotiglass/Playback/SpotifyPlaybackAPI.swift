@@ -355,7 +355,9 @@ struct SpotifyPlaybackAPI: SpotifyPlaybackControlling {
     private func loggedGETFailure(path: String, data: Data, response: HTTPURLResponse) -> Error {
         let error = mapPlaybackError(statusCode: response.statusCode, data: data, response: response)
         SpotiglassLog.error(
-            .api, "Spotify GET \(path) -> status=\(response.statusCode) (\(error)); passed to the player")
+            .api,
+            "Spotify GET \(path) -> status=\(response.statusCode) (\(SpotiglassLog.describe(error))); passed to the player"
+        )
         return error
     }
 

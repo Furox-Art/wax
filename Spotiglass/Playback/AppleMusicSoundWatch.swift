@@ -108,7 +108,7 @@ final class AppleMusicSoundWatch {
                 // A newer command, or the player stopped.
                 return
             } catch {
-                SpotiglassLog.error(.playback, "sound watch for \(command) stopped: \(error)")
+                SpotiglassLog.error(.playback, "sound watch for \(command) stopped: \(SpotiglassLog.describe(error))")
                 return
             }
             guard !Task.isCancelled else { return }

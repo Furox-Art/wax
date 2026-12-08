@@ -446,6 +446,104 @@ final class SpotiglassLogTests: XCTestCase {
 }
 
 /// Reads the app's log file for tests that check a failure reached it.
+/// Log lines outside the play commands that wrote a failed request's error as it prints (#974):
+/// MusicKit's and Spotify's request errors can carry the request with its tokens and cookies.
+@MainActor
+final class RawErrorLogLineTests: XCTestCase {
+    /// A MusicKit request error, as its text reads: the request with its headers.
+    private struct MusicKitRequestFailure: LocalizedError, CustomStringConvertible {
+        let userToken: String
+        let developerToken: String
+        var errorDescription: String? { description }
+        var description: String {
+            #"request failed: GET https://api.music.apple.com/v1/me/library/songs ["Music-User-Token": "\#(userToken)", "Authorization": "Bearer \#(developerToken)", "Accept": "application/json"]"#
+        }
+    }
+
+    /// The pin lookup's "Pin identity lookup failed" line wrote the error raw; a MusicKit request
+    /// error prints the request with its headers.
+    func testAFailedPinLookupIsLoggedWithoutTheTokens() async throws {
+        let userToken = "AmUserTok974\(UUID().uuidString.prefix(8))"
+        let developerToken = "devTok974\(UUID().uuidString.prefix(8))"
+        let failure = MusicKitRequestFailure(userToken: userToken, developerToken: developerToken)
+        let aliases = AppleMusicPinAliases(
+            registry: AppleMusicPinAliasRegistry(),
+            lookUp: { _, _ in throw failure },
+            albums: { _ in [] },
+            searchAlbums: { _ in AppleMusicAlbumSearch(catalog: [], library: []) },
+            songReferences: AppleMusicSongReferenceRegistry()
+        )
+        let pin = PinnedItem(
+            id: PinnedItem.id(forKind: .track, spotifyID: "i.974\(UUID().uuidString.prefix(6))"), kind: .track,
+            title: "Song", subtitle: "Artist", artworkURL: nil, spotifyURI: nil, isStale: false)
+        let before = try SpotiglassLogReader.lines(containing: "Pin identity lookup failed")
+
+        _ = await aliases.lookUpAliases(of: [pin], userID: AppleMusicBrowsingProvider.libraryUserID)
+
+        let line = try XCTUnwrap(
+            SpotiglassLogReader.lines(containing: "Pin identity lookup failed").first { !before.contains($0) },
+            "the failed lookup is logged")
+        XCTAssertTrue(line.contains("api.music.apple.com"), line)
+        XCTAssertTrue(line.contains("Accept"), line)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: userToken).isEmpty, line)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: developerToken).isEmpty, line)
+    }
+
+    /// Spotify's "Spotify request failed" line printed the whole error with `String(describing:)`,
+    /// and the "Spotify API failure" lines wrote the response's headers as they came, cookies too.
+    func testFailedSpotifyRequestsAreLoggedWithoutTheTokens() async throws {
+        let accessToken = "spTok974\(UUID().uuidString.prefix(8))"
+        let cookie = "spDc974\(UUID().uuidString.prefix(8))"
+        let transportFailure = NSError(
+            domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost,
+            userInfo: [
+                NSLocalizedDescriptionKey: "The network connection was lost.",
+                NSDebugDescriptionErrorKey:
+                    #"request GET https://api.spotify.com/v1/me/playlists ["Authorization": "Bearer \#(accessToken)"]"#,
+            ])
+        let reads = SpotifyAPIClient(
+            tokenProvider: StaticSpotifyAccessTokenProvider(token: "token"),
+            httpClient: FailingHTTPClient(error: transportFailure))
+        let writes = SpotifyAPIClient(
+            tokenProvider: StaticSpotifyAccessTokenProvider(token: "token"),
+            httpClient: QueueHTTPClient([
+                .json(
+                    #"{"error":{"status":400,"message":"Invalid base62 id"}}"#, statusCode: 400,
+                    headers: ["Set-Cookie": "sp_dc=\(cookie); Path=/"])
+            ]))
+        let refusedRead = SpotifyAPIClient(
+            tokenProvider: StaticSpotifyAccessTokenProvider(token: "token"),
+            httpClient: QueueHTTPClient([
+                .json(
+                    #"{"error":{"status":403,"message":"Forbidden"}}"#, statusCode: 403,
+                    headers: ["Set-Cookie": "sp_dc=\(cookie); Path=/"])
+            ]))
+        let readsBefore = try SpotiglassLogReader.lines(containing: "Spotify request failed")
+        let writesBefore = try SpotiglassLogReader.lines(containing: "Spotify API failure: POST")
+
+        _ = try? await reads.currentUserPlaylists()  // try?: the failure is what the log is checked for
+        _ = try? await refusedRead.currentUserPlaylists()  // try?: as above
+        _ = try? await writes.addTracksToPlaylist(playlistID: "p974", uris: ["spotify:track:t974"])  // try?: as above
+
+        let readLine = try XCTUnwrap(
+            SpotiglassLogReader.lines(containing: "Spotify request failed").first { !readsBefore.contains($0) },
+            "the failed read is logged")
+        let writeLine = try XCTUnwrap(
+            SpotiglassLogReader.lines(containing: "Spotify API failure: POST").first { !writesBefore.contains($0) },
+            "the failed write is logged")
+        XCTAssertTrue(readLine.contains("api.spotify.com/v1/me/playlists"), readLine)
+        XCTAssertTrue(writeLine.contains("p974"), writeLine)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: accessToken).isEmpty, readLine)
+        XCTAssertTrue(try SpotiglassLogReader.lines(containing: cookie).isEmpty, writeLine)
+    }
+}
+
+private final class FailingHTTPClient: HTTPClient {
+    let error: Error
+    init(error: Error) { self.error = error }
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw error }
+}
+
 enum SpotiglassLogReader {
     static func lines(containing marker: String) throws -> [String] {
         SpotiglassLog.flush()

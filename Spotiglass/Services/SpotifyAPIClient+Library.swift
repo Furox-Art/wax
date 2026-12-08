@@ -342,7 +342,7 @@ extension SpotifyAPIClient {
             let target = request?.url?.absoluteString ?? path
             SpotiglassLog.error(
                 .api,
-                "Spotify API failure: \(method) \(target) — \(error.localizedDescription)\(errorDiagnosticSuffix(error))"
+                "Spotify API failure: \(method) \(target) — \(SpotiglassLog.describe(error))"
             )
             throw error
         }
@@ -382,7 +382,7 @@ extension SpotifyAPIClient {
             )
             SpotiglassLog.error(
                 .api,
-                "Spotify API failure: \(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? "<missing URL>")\n\(details)"
+                "Spotify API failure: \(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? "<missing URL>") HTTP \(response.statusCode), headers and body: \(SpotiglassLog.personal(details))"
             )
         }
         if response.statusCode == 401 && !didRetryAuth {
@@ -427,7 +427,9 @@ extension SpotifyAPIClient {
         let headerDump = headers.map { key, value in
             "\(String(describing: key)): \(String(describing: value))"
         }.sorted().joined(separator: "\n")
-        return """
+        // Redacted like the read path's dump (#974): Spotify's cookies stay out of the log.
+        return SpotiglassLog.redactSecrets(
+            """
             \(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? "<missing URL>")
             HTTP \(statusCode)
 
@@ -436,12 +438,7 @@ extension SpotifyAPIClient {
 
             Response body:
             \(body)
-            """
-    }
-
-    private func errorDiagnosticSuffix(_ error: Error) -> String {
-        guard let details = (error as? SpotifyAPIError)?.diagnosticDetails else { return "" }
-        return "\n\(details)"
+            """)
     }
 }
 

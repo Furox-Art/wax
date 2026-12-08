@@ -190,7 +190,7 @@ final class SpotifyAutoplaySource: QueueAutoplaySource {
                 throw CancellationError()
             } catch {
                 // One failed search costs that artist's search songs this time, not the look.
-                SpotiglassLog.error(.playback, "Spotify Autoplay search failed: \(String(describing: error))")
+                SpotiglassLog.error(.playback, "Spotify Autoplay search failed: \(SpotiglassLog.describe(error))")
             }
         }
     }

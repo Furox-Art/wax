@@ -1575,8 +1575,8 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
             userInfo: [NSDebugDescriptionErrorKey: "Prepare queue failed with unexpected start item"]
         )
         XCTAssertEqual(
-            Starts.describeRefusal(refusal),
-            "MPMusicPlayerControllerErrorDomain 6: Prepare queue failed with unexpected start item"
+            SpotiglassLog.describe(refusal),
+            "MPMusicPlayerControllerErrorDomain 6 debug=Prepare queue failed with unexpected start item"
         )
     }
 

@@ -255,7 +255,7 @@ final class EqualizerHALPluginController: @unchecked Sendable, EqualizerSampleRa
         } catch {
             SpotiglassLog.error(
                 .playback,
-                "Could not restore the pre-EQ output: \(error.localizedDescription)"
+                "Could not restore the pre-EQ output: \(SpotiglassLog.describe(error))"
             )
         }
         guard let virtualDeviceID = lookupSpotiglassEQDeviceID(),
@@ -275,7 +275,7 @@ final class EqualizerHALPluginController: @unchecked Sendable, EqualizerSampleRa
             } catch {
                 SpotiglassLog.error(
                     .playback,
-                    "Could not move the output off the EQ device: \(error.localizedDescription)"
+                    "Could not move the output off the EQ device: \(SpotiglassLog.describe(error))"
                 )
             }
         }
@@ -336,7 +336,7 @@ final class EqualizerHALPluginController: @unchecked Sendable, EqualizerSampleRa
             // active; enable() will replace a stale backup on its next run.
             SpotiglassLog.error(
                 .playback,
-                "Could not clear the pre-EQ output backup: \(error.localizedDescription)"
+                "Could not clear the pre-EQ output backup: \(SpotiglassLog.describe(error))"
             )
         }
         // Forget the forwarding target so the next enable() captures a fresh

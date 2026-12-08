@@ -172,7 +172,9 @@ extension PlaybackSessionViewModel {
                 throw CancellationError()
             }
             SpotiglassLog.error(
-                .playback, "transferPlayback PUT failed deviceID=\(deviceID) play=\(play) error=\(transferError)")
+                .playback,
+                "transferPlayback PUT failed deviceID=\(deviceID) play=\(play) error=\(SpotiglassLog.describe(transferError))"
+            )
             if case .rateLimited(let retryAfter) = MusicPlaybackError.from(transferError)?.reason {
                 let cooldown = retryAfter ?? Self.durationSeconds(transferDefaultCooldown)
                 transferRetryCooldownUntil = clock.now.advanced(by: .seconds(cooldown))

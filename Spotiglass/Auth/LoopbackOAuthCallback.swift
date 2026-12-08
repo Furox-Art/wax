@@ -244,7 +244,8 @@ final class ActiveLoopbackOAuthListener {
                     // deadline, so a stray request can't end the sign-in (#594).
                     SpotiglassLog.info(
                         .auth,
-                        "Turned away a request on the sign-in port (\(error)); still waiting for Spotify's redirect")
+                        "Turned away a request on the sign-in port (\(SpotiglassLog.describe(error))); still waiting for Spotify's redirect"
+                    )
                     self.writeResponse(to: client, status: "400 Bad Request", body: responseCopy.invalidRequest)
                     continue
                 } catch {
