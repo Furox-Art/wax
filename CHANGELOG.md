@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.200] - 2026-12-08
+
+### Fixed
+
+- When Wax was playing a song and I moved playback to my phone in Spotify while Wax was in the background, Wax didn't notice. Autoplay didn't follow to my phone, so the queue could run out with nothing added. Wax now finds my phone within a few seconds of the hand-over, even while it is in the background, and Autoplay continues there. ([#1011](https://github.com/isaaclins/wax/issues/1011), [#1021](https://github.com/isaaclins/wax/pull/1021))
+
 ## [0.8.199] - 2026-12-08
 
 ### Fixed
