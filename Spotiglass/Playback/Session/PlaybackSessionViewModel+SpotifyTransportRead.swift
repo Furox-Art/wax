@@ -10,8 +10,11 @@ extension PlaybackSessionViewModel {
     ) async {
         let generation = generation ?? playbackHostGeneration
         guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
+        // A scheduled read that hasn't started yet will see everything changed before this call.
+        // One already in flight may not: then queue a read behind it and wait for that (#1013).
         if let scheduledTask = transportSyncSchedulerTask,
-            transportSyncSchedulerGeneration == generation
+            transportSyncSchedulerGeneration == generation,
+            !transportSyncInFlight
         {
             await scheduledTask.value
             return
@@ -35,9 +38,14 @@ extension PlaybackSessionViewModel {
         if transportSyncInFlight {
             if transportSyncGeneration == generation {
                 transportSyncQueued = true
+                // The read in flight may predate what this caller just changed (a repeat or
+                // shuffle write): return only once the queued read has run, so state read
+                // after this call is current (#1013).
+                await withCheckedContinuation { transportSyncWaiters.append($0) }
             }
             return
         }
+        defer { resumeTransportSyncWaiters() }
 
         repeat {
             guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
@@ -138,6 +146,13 @@ extension PlaybackSessionViewModel {
                 generation: generation
             )
         }
+    }
+
+    /// Lets every caller that found a read in flight and queued another one return.
+    func resumeTransportSyncWaiters() {
+        let waiters = transportSyncWaiters
+        transportSyncWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
     }
 
     /// Publishes the read player item while the playing player's state is only

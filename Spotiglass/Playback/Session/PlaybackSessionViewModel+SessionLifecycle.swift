@@ -33,6 +33,7 @@ extension PlaybackSessionViewModel {
         transportSyncInFlight = false
         transportSyncGeneration = nil
         transportSyncQueued = false
+        resumeTransportSyncWaiters()
         transportSyncDeferredWhileControlCommandInFlight = false
         transportSyncDeferredGeneration = nil
         connectDevicesRefreshTask?.cancel()

@@ -600,6 +600,39 @@ final class QueuePanelTests: XCTestCase {
         XCTAssertFalse(api.actions.contains("fetchQueue"))
     }
 
+    /// #1013: a read already in flight when repeat-one is set was taken before it. A sync asked
+    /// for after the change must not return until the read queued behind it has applied it.
+    func testSyncTransportWaitsForTheReadQueuedBehindAnInFlightRead() async throws {
+        let api = QueueTestPlaybackAPI()
+        let hold = MockCallHold()
+        api.fetchPlayerSnapshotHold = hold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        playback.handle(.ready(deviceID: "device-1"))
+
+        let staleRead = Task { await playback.syncTransportFromSpotify() }
+        await hold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        // The task runs on the main actor without suspending until the sync either returns or
+        // waits, so `started` resumes the test only after one of the two happened.
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        hold.release()
+
+        let repeatModeWhenSyncReturned = await syncAfterChange.value
+        await staleRead.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The sync returned while only the read from before the change had run.")
+        XCTAssertEqual(api.actions.filter { $0 == "fetchPlayerSnapshot" }.count, 2)
+    }
+
     func testQueueViewModelSkipsFetchWhenPanelHidden() async {
         let api = QueueTestPlaybackAPI()
         let playback = PlaybackSessionViewModel(
@@ -1564,6 +1597,7 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
         var setRepeatError: Error?
         var fetchQueueHold: MockCallHold?
         var addToQueueHold: MockCallHold?
+        var fetchPlayerSnapshotHold: MockCallHold?
         var addToQueueErrors: [Error?] = []
         var concurrentFetchDetected = false
         var setShuffleAttempts = 0
@@ -1605,6 +1639,12 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
     var fetchQueueHold: MockCallHold? {
         get { locked { $0.fetchQueueHold } }
         set { locked { $0.fetchQueueHold = newValue } }
+    }
+    /// Holds `fetchPlayerSnapshot` after it took the reported transport, so the held read
+    /// returns the state from before anything the test changes meanwhile.
+    var fetchPlayerSnapshotHold: MockCallHold? {
+        get { locked { $0.fetchPlayerSnapshotHold } }
+        set { locked { $0.fetchPlayerSnapshotHold = newValue } }
     }
     /// Holds `addToQueue` after it is recorded.
     var addToQueueHold: MockCallHold? {
@@ -1686,8 +1726,12 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
     }
 
     func fetchPlayerSnapshot() async throws -> MusicPlaybackSnapshot? {
-        appendAction("fetchPlayerSnapshot")
-        return MusicPlaybackSnapshot(transport: locked { $0.reportedTransport }, activeDevice: nil, isPlaying: true)
+        let (transport, hold) = locked { state in
+            state.actions.append("fetchPlayerSnapshot")
+            return (state.reportedTransport, state.fetchPlayerSnapshotHold)
+        }
+        await hold?.pass()
+        return MusicPlaybackSnapshot(transport: transport, activeDevice: nil, isPlaying: true)
     }
 
     func fetchAvailableDevices() async throws -> [MusicPlaybackDevice] {
