@@ -124,6 +124,41 @@ final class CommandPaletteRenderScopeTests: XCTestCase {
         XCTAssertTrue(Self.settle(fieldHasFocus), "the field should have focus after esc and ⌘K in one turn")
     }
 
+    /// Esc's frame only hides the panel (#949). Handing focus back to the page inside it laid out
+    /// the palette's field resigning and the page's control taking focus in that same frame: esc
+    /// took 42-45 ms (checked 50-53) on a Mac mini at a load of 6-9. Focus goes back right after
+    /// the frame, before the next key, and a ⌘K in the same turn keeps it in the palette.
+    func testEscHandsFocusBackAfterItsFrame() {
+        let palette = CommandPaletteViewModel()
+        var remembered = 0
+        var restored: [Int] = []
+        palette.rememberFocus = {
+            remembered += 1
+            let opening = remembered
+            return { restored.append(opening) }
+        }
+
+        palette.show()
+        palette.hide()
+        XCTAssertEqual(restored, [], "focus moved inside esc's frame")
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { !restored.isEmpty }), "focus never went back")
+        XCTAssertEqual(restored, [1])
+
+        // Esc and ⌘K queued together: the palette is open again before focus would have gone back.
+        palette.show()
+        palette.hide()
+        palette.show()
+        AppKitTestSupport.settle()
+        XCTAssertEqual(restored, [1], "focus left the palette that is open again")
+
+        // Its next close goes back to what had focus before the first of them, not to the
+        // palette's own field.
+        palette.hide()
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { restored.count == 2 }), "focus never went back")
+        XCTAssertEqual(restored, [1, 2])
+        XCTAssertEqual(remembered, 2, "the reopening remembered the palette's own field as the place to go back to")
+    }
+
     /// Runs the main run loop until `done` holds: focus moves a frame or two after the palette's
     /// state changes, and its fade runs on the animation's clock.
     private static func settle(_ done: () -> Bool) -> Bool {
