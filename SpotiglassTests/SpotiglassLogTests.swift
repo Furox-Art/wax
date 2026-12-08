@@ -445,7 +445,6 @@ final class SpotiglassLogTests: XCTestCase {
     }
 }
 
-/// Reads the app's log file for tests that check a failure reached it.
 /// Log lines outside the play commands that wrote a failed request's error as it prints (#974):
 /// MusicKit's and Spotify's request errors can carry the request with its tokens and cookies.
 @MainActor
@@ -509,7 +508,7 @@ final class RawErrorLogLineTests: XCTestCase {
             httpClient: QueueHTTPClient([
                 .json(
                     #"{"error":{"status":400,"message":"Invalid base62 id"}}"#, statusCode: 400,
-                    headers: ["Set-Cookie": "sp_dc=\(cookie); Path=/"])
+                    headers: ["Set-Cookie": "sp_t=t974; Path=/, sp_dc=\(cookie); Path=/"])
             ]))
         let refusedRead = SpotifyAPIClient(
             tokenProvider: StaticSpotifyAccessTokenProvider(token: "token"),
@@ -544,6 +543,7 @@ private final class FailingHTTPClient: HTTPClient {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw error }
 }
 
+/// Reads the app's log file for tests that check a failure reached it.
 enum SpotiglassLogReader {
     static func lines(containing marker: String) throws -> [String] {
         SpotiglassLog.flush()

@@ -104,6 +104,14 @@ final class FullLogTests: XCTestCase {
             XCTAssertFalse(text.contains(secret), "\(secret) is in \(text)")
         }
         XCTAssertTrue(text.contains("state=abc"), text)
+        // Every cookie in a header, also the ones after a `;` or a joined `, Set-Cookie` (#974).
+        let cookies = SpotiglassLog.redactSecrets(
+            "Cookie: sp_dc=dcOne; sp_key=keyOne\nSet-Cookie: sp_t=tTwo; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT, sp_dc=dcTwo; Path=/\nAccept: */*"
+        )
+        for secret in ["dcOne", "keyOne", "tTwo", "dcTwo"] {
+            XCTAssertFalse(cookies.contains(secret), "\(secret) is in \(cookies)")
+        }
+        XCTAssertTrue(cookies.contains("Accept: */*"), cookies)
         // An error's code is no secret.
         let error = SpotiglassLog.redactSecrets(#"Error Domain=NSURLErrorDomain Code=-1001 "The request timed out.""#)
         XCTAssertTrue(error.contains("Code=-1001"), error)
