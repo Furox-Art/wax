@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.197] - 2026-12-08
+
+### Fixed
+
+- Cancelling a Spotify reconnect, or signing out, could sign you out of Spotify if a background token refresh started at that same moment. Spotify had already issued a new token, but the app sent the old one. The app waits for the newest token before refreshing, so a refresh that starts right after a cancel uses the current sign-in. ([#992](https://github.com/isaaclins/wax/issues/992), [#1010](https://github.com/isaaclins/wax/pull/1010))
+
 ## [0.8.196] - 2026-12-08
 
 ### Fixed
