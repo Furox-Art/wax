@@ -157,6 +157,9 @@ extension PlaybackSessionViewModel {
                 SpotiglassLog.info(.playback, "Ignoring SDK state_changed while remote device is active")
                 return
             }
+            if nowPlaying == nil {
+                readWherePlaybackWentInBackground()
+            }
             let suppressed = shouldSuppressStaleStateChange(nowPlaying: nowPlaying, isPlaying: !isPaused)
             SpotiglassLog.info(
                 .playback,
@@ -300,6 +303,16 @@ extension PlaybackSessionViewModel {
             }
             scheduleTransportSync()
         }
+    }
+
+    /// Wax's own player reports a stop without a song when playback moves to another device, and
+    /// it says nothing about where it went. With the app in front the reads find that device
+    /// anyway; in the background only a read here does, so whatever follows that device from
+    /// the background (Autoplay) gets its reads started (#1011). Nothing follows it: no read.
+    private func readWherePlaybackWentInBackground() {
+        guard !isAppActive, hasTransferredPlaybackToCurrentDevice, followsOtherDeviceInBackground() else { return }
+        SpotiglassLog.info(.playback, "Wax's player stopped in the background; reading where playback went")
+        scheduleTransportSync()
     }
 
     private func syncPlaybackVolumeToWebPlayer(
