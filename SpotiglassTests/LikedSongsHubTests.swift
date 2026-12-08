@@ -335,6 +335,119 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(window.savedTrackState(for: "t1"), false)
     }
 
+    /// The heart likes the song, and a song menu unlikes it before the like came back (#989): the
+    /// unlike goes out after the like, and the heart, both windows' song menus and the library
+    /// all end on "not liked", the last thing done.
+    func testAHeartClickThenASongMenuUnlikeGoOutInTheOrderMade() async {
+        let gate = AsyncSignal()
+        let writes = WriteLog()
+        let api = makeAPI(
+            saved: false,
+            save: { _ in
+                writes.append("save")
+                await gate.wait()
+            },
+            remove: { _ in writes.append("remove") })
+        let hub = makeHub(api)
+        let menuWindow = makeWindow(api, hub: hub)
+        let otherWindow = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { writes.entries == ["save"] }
+        let unliking = Task { await menuWindow.unfavoriteRows([row("t1")], confirmed: true) }
+        await settle { hub.isLiked(key) == false }
+        XCTAssertEqual(hub.isLiked(key), false, "the heart shows the menu's unlike at once")
+        XCTAssertEqual(writes.entries, ["save"], "the menu's unlike waits for the heart's like")
+
+        gate.signal()
+        await liking.value
+        await unliking.value
+        await settle { otherWindow.savedTrackState(for: "t1") == false }
+
+        XCTAssertEqual(writes.entries, ["save", "remove"])
+        XCTAssertEqual(hub.isLiked(key), false)
+        XCTAssertEqual(menuWindow.savedTrackState(for: "t1"), false)
+        XCTAssertEqual(otherWindow.savedTrackState(for: "t1"), false)
+    }
+
+    /// The other way round: a song menu likes the song, and the heart, already filled by it,
+    /// unlikes it before the like came back. The heart's unlike goes out after the like, and
+    /// everything ends on "not liked".
+    func testASongMenuLikeThenAHeartClickGoOutInTheOrderMade() async {
+        let gate = AsyncSignal()
+        let writes = WriteLog()
+        let api = makeAPI(
+            saved: false,
+            save: { _ in
+                writes.append("save")
+                await gate.wait()
+            },
+            remove: { _ in writes.append("remove") })
+        let hub = makeHub(api)
+        let menuWindow = makeWindow(api, hub: hub)
+        let otherWindow = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await menuWindow.favoriteRows([row("t1")]) }
+        await settle { writes.entries == ["save"] }
+        XCTAssertEqual(hub.isLiked(key), true, "the heart shows the menu's like at once")
+        let unliking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == false }
+        XCTAssertEqual(writes.entries, ["save"], "the heart's unlike waits for the menu's like")
+
+        gate.signal()
+        await liking.value
+        await unliking.value
+        await settle {
+            menuWindow.savedTrackState(for: "t1") == false && otherWindow.savedTrackState(for: "t1") == false
+        }
+
+        XCTAssertEqual(writes.entries, ["save", "remove"])
+        XCTAssertEqual(hub.isLiked(key), false)
+        XCTAssertEqual(menuWindow.savedTrackState(for: "t1"), false)
+        XCTAssertEqual(otherWindow.savedTrackState(for: "t1"), false)
+    }
+
+    /// A song menu's like that fails puts the heart, which showed it at once, back.
+    func testAFailedSongMenuLikePutsTheHeartBack() async {
+        let api = makeAPI(saved: false, save: { _ in throw URLError(.notConnectedToInternet) })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        await window.favoriteRows([row("t1")])
+
+        XCTAssertEqual(hub.isLiked(key), false)
+        XCTAssertNil(hub.failure, "the menu says why, not the heart")
+    }
+
+    /// A song menu likes the song and the heart unlikes it before the like came back; the like
+    /// fails. The heart's unlike still goes out and is the last word.
+    func testAFailedSongMenuLikeKeepsTheLaterHeartClick() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(
+            saved: false,
+            save: { _ in
+                await gate.wait()
+                throw URLError(.notConnectedToInternet)
+            })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await window.favoriteRows([row("t1")]) }
+        await settle { api.saveTracksCalls.count == 1 }
+        let unliking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == false }
+        gate.signal()
+        await liking.value
+        await unliking.value
+
+        XCTAssertEqual(api.removeSavedTracksCalls, [["t1"]])
+        XCTAssertEqual(hub.isLiked(key), false)
+    }
+
     /// Like, then unlike before the like came back, and both fail: the heart goes back to what
     /// the library has (not liked), not to what the second click started from.
     func testTwoQuickClicksThatBothFailGoBackToTheLibrary() async {
@@ -473,5 +586,23 @@ private final class LookupAnswers: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return answers.isEmpty ? (true, false) : answers.removeFirst()
+    }
+}
+
+/// The order a test's likes and unlikes reached the service.
+private final class WriteLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+
+    var entries: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return log
+    }
+
+    func append(_ entry: String) {
+        lock.lock()
+        log.append(entry)
+        lock.unlock()
     }
 }

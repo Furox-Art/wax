@@ -65,7 +65,8 @@ final class LikedSongsHub: ObservableObject {
     /// doesn't cut the lookup short: the new ask waits for the same one.
     private var lookups: [Key: Task<Void, Never>] = [:]
     private var editsInFlight: [Key: Int] = [:]
-    /// Each song's latest request, which the next click's waits for.
+    /// Each song's latest like or unlike, from a heart or a song menu (``inOrder(_:_:)``), which
+    /// the next one waits for.
     private var writes: [Key: Task<Void, Never>] = [:]
     /// What the library has for a song with clicks on their way: what the heart showed before
     /// them, then each one that went through. A failed click goes back to it.
@@ -144,27 +145,85 @@ final class LikedSongsHub: ObservableObject {
     /// failed one puts the heart back and says why.
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
         guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
-        // With nothing on its way, what the heart shows is what the library has: a failure of
-        // this click, or of the last of several, goes back to that.
-        if editsInFlight[key] == nil { confirmed[key] = wasLiked }
         let isSaved = !wasLiked
-        states[key] = isSaved
-        edits[key, default: 0] &+= 1
-        editsInFlight[key, default: 0] += 1
+        begin(key, isSaved: isSaved)
         failure = nil
         let click = Click(
             key: key, isSaved: isSaved, shown: shown, source: source,
             edit: edits[key, default: 0], account: accounts[key.service, default: 0])
-        // One song's requests go out one after another, in click order: the last click is the
-        // last write, and the last change every window hears.
-        let previous = writes[key]
-        let write = Task { [weak self] in
-            await previous?.value
+        // One song's requests go out one after another, in click order, with the song menus'
+        // (#989): the last click is the last write, and the last change every window hears.
+        await inOrder([key]) { [weak self] in
             await self?.send(click)
+            self?.finish(key)
         }
-        writes[key] = write
-        await write.value
-        if writes[key] == write { writes[key] = nil }
+    }
+
+    /// The heart shows a like or unlike at once, before its request goes out.
+    private func begin(_ key: Key, isSaved: Bool) {
+        // With nothing on its way, what the heart shows is what the library has: a failure of
+        // this edit, or of the last of several, goes back to that.
+        if editsInFlight[key] == nil { confirmed[key] = isLiked(key) }
+        states[key] = isSaved
+        edits[key, default: 0] &+= 1
+        editsInFlight[key, default: 0] += 1
+    }
+
+    /// A song menu's like or unlike of `keys` (#989): the hearts show it at once, as they do a
+    /// click, and its request goes out in turn with the hearts' clicks for the same songs
+    /// (``inOrder(_:_:)``). `request` sends it and says what it did (``record(_:account:)``);
+    /// when it fails, the hearts go back to what the library has. A menu of an account that has
+    /// since left isn't shown here: its change is no one's now.
+    func edit(
+        _ keys: [Key], isSaved: Bool, account: Int,
+        _ request: @escaping @MainActor () async -> Result<Void, any Error>
+    ) async -> Result<Void, any Error> {
+        var unique: [Key] = []
+        for key in keys where !unique.contains(key) { unique.append(key) }
+        guard let service = unique.first?.service, account == accounts[service, default: 0] else {
+            return await request()
+        }
+        var started: [Key: Int] = [:]
+        for key in unique {
+            begin(key, isSaved: isSaved)
+            started[key] = edits[key, default: 0]
+        }
+        return await inOrder(unique) { [weak self] in
+            let result = await request()
+            guard let self else { return result }
+            let failed = if case .failure = result { true } else { false }
+            for key in unique {
+                // A later edit of the song set the heart already; its own request answers for it.
+                if failed, edits[key, default: 0] == started[key] { states[key] = confirmed[key] }
+                finish(key)
+            }
+            return result
+        }
+    }
+
+    /// Runs `edit`, a like or unlike of `keys` from a heart or a song menu, after every one of
+    /// them already on its way, and before any made after it (#989): the requests reach the
+    /// service in the order they were made. `edit` says what it did (``record(_:account:)``)
+    /// before it returns, so the windows hear the changes in that order too.
+    func inOrder<T: Sendable>(_ keys: [Key], _ edit: @escaping @MainActor () async -> T) async -> T {
+        var previous: [Task<Void, Never>] = []
+        for key in Set(keys) {
+            if let write = writes[key], !previous.contains(write) { previous.append(write) }
+        }
+        let work = Task { @MainActor in
+            for write in previous { await write.value }
+            return await edit()
+        }
+        let write = Task { _ = await work.value }
+        for key in keys { writes[key] = write }
+        let result = await work.value
+        for key in keys where writes[key] == write { writes[key] = nil }
+        return result
+    }
+
+    /// A click's request is answered: before the next edit of the song goes out, so a song
+    /// menu's change after it finds no click of this one left on its way.
+    private func finish(_ key: Key) {
         editsInFlight[key, default: 1] -= 1
         if editsInFlight[key] == 0 { editsInFlight[key] = nil }
         // Nothing left to show (the account changed while the request was out, or a failed click
@@ -247,8 +306,13 @@ final class LikedSongsHub: ObservableObject {
         var cleared = change.ids.isEmpty || change.isSaved == nil
         for id in change.ids {
             let key = Key(service: change.service, id: id)
-            states[key] = change.isSaved
             confirmed[key] = change.isSaved
+            // An edit still on its way here is this one, from a song menu (``edit(_:isSaved:account:_:)``
+            // settles the heart once it returns), or one made after it (``inOrder(_:_:)`` ran the
+            // ones before it first) that goes out after it: the heart keeps what that edit set,
+            // and should it fail, goes back to this.
+            guard editsInFlight[key] == nil else { continue }
+            states[key] = change.isSaved
             edits[key, default: 0] &+= 1
         }
         // Other songs this change may have touched ask again: every one of the service's when it

@@ -472,13 +472,11 @@ extension PlaylistBrowserViewModel {
         }
         guard await ensureEditAllowed(.addToLikedSongs) else { return }
         let marks = markOpenAlbumRows(Set(ids), inLibrary: true)
+        let shown = rows.compactMap(\.shownTrack)
         do {
-            try await api.saveTracks(ids: ids, shown: rows.compactMap(\.shownTrack))
-            dropSavedTrackStatesTheProviderNowAnswers()
-            for id in ids {
-                setSavedTrackStateFromEdit(id, true)
+            try await editLikedSongsInOrder(ids, isSaved: true, marks: marks) { [api] in
+                try await api.saveTracks(ids: ids, shown: shown)
             }
-            shareLikedSongsEdit(ids: ids, isSaved: true)
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
             invalidateLikedSongsCache()
@@ -491,9 +489,8 @@ extension PlaylistBrowserViewModel {
                     )))
         } catch let partial as MusicLibraryPartialEditError {
             logPartialEdit(partial, playlistID: SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID)
-            await showPartialLikedSongsEdit(partial, ids: ids, isSaved: true, marks: marks)
+            await showPartialLikedSongsEdit(partial, isSaved: true)
         } catch {
-            undoOpenAlbumMarks(marks)
             trackMutationToast = Self.failureToast(error, operation: .addToLikedSongs)
         }
     }
@@ -513,12 +510,9 @@ extension PlaylistBrowserViewModel {
         guard await ensureEditAllowed(.removeFromLikedSongs) else { return }
         let marks = markOpenAlbumRows(Set(ids), inLibrary: false)
         do {
-            try await api.removeSavedTracks(ids: ids)
-            dropSavedTrackStatesTheProviderNowAnswers()
-            for id in ids {
-                setSavedTrackStateFromEdit(id, false)
+            try await editLikedSongsInOrder(ids, isSaved: false, marks: marks) { [api] in
+                try await api.removeSavedTracks(ids: ids)
             }
-            shareLikedSongsEdit(ids: ids, isSaved: false)
             // Albums whose songs these are may have changed too; they load again when shown.
             savedAlbumStates = [:]
             invalidateLikedSongsCache()
@@ -533,9 +527,8 @@ extension PlaylistBrowserViewModel {
         } catch let partial as MusicLibraryPartialEditError {
             logPartialEdit(partial, playlistID: SpotiglassSidebarLibrary.likedSongsVirtualPlaylistID)
             recountPlaylistTracksAfterLibraryRemoval()
-            await showPartialLikedSongsEdit(partial, ids: ids, isSaved: false, marks: marks)
+            await showPartialLikedSongsEdit(partial, isSaved: false)
         } catch {
-            undoOpenAlbumMarks(marks)
             trackMutationToast = Self.failureToast(error, operation: .removeFromLikedSongs)
         }
     }
@@ -595,13 +588,50 @@ extension PlaylistBrowserViewModel {
         )
     }
 
-    /// A like or unlike that stopped part way: the songs sent before the failure changed, the
-    /// rest are asked again, and Liked Songs reloads (#596). Batches go in the order of `ids`
-    /// with repeats left out, so the first `completed` of those are the ones that changed.
-    /// The album page's marks moved before the request; the songs that didn't go through get theirs back.
-    private func showPartialLikedSongsEdit(
+    /// Sends a song menu's like or unlike of `ids` in turn with the hearts' clicks for the same
+    /// songs, which show it at once (#989), and writes what it did, here and for the rest of the
+    /// app, before the next of them goes out: a heart click made while this one is on its way is the last word, in the
+    /// library, at the heart and in every window's song menus. A failure puts back the album
+    /// page's `marks` before then too, on the songs that didn't go through.
+    private func editLikedSongsInOrder(
+        _ ids: [String], isSaved: Bool, marks: OpenAlbumMarks?,
+        _ request: @escaping @MainActor () async throws -> Void
+    ) async throws {
+        let edit: @MainActor () async -> Result<Void, any Error> = { [weak self] in
+            do {
+                try await request()
+                self?.recordLikedSongsEdit(ids, isSaved: isSaved)
+                return .success(())
+            } catch let partial as MusicLibraryPartialEditError {
+                self?.recordPartialLikedSongsEdit(partial, ids: ids, isSaved: isSaved, marks: marks)
+                return .failure(partial)
+            } catch {
+                self?.undoOpenAlbumMarks(marks)
+                return .failure(error)
+            }
+        }
+        if let likedSongsHub, let likedSongsService, let likedSongsAccount {
+            let keys = ids.map { LikedSongsHub.Key(service: likedSongsService, id: $0) }
+            try await likedSongsHub.edit(keys, isSaved: isSaved, account: likedSongsAccount, edit).get()
+        } else {
+            try await edit().get()
+        }
+    }
+
+    private func recordLikedSongsEdit(_ ids: [String], isSaved: Bool) {
+        dropSavedTrackStatesTheProviderNowAnswers()
+        for id in ids {
+            setSavedTrackStateFromEdit(id, isSaved)
+        }
+        shareLikedSongsEdit(ids: ids, isSaved: isSaved)
+    }
+
+    /// The songs sent before the failure changed, the rest are asked again. Batches go in the
+    /// order of `ids` with repeats left out, so the first `completed` of those are the ones that
+    /// changed. The album page's marks, moved before the request, go back on the rest.
+    private func recordPartialLikedSongsEdit(
         _ partial: MusicLibraryPartialEditError, ids: [String], isSaved: Bool, marks: OpenAlbumMarks?
-    ) async {
+    ) {
         var seen: Set<String> = []
         let unique = ids.filter { seen.insert($0).inserted }
         dropSavedTrackStatesTheProviderNowAnswers()
@@ -618,6 +648,11 @@ extension PlaylistBrowserViewModel {
         if unique.count > partial.completed {
             shareLikedSongsEdit(ids: Array(unique.dropFirst(partial.completed)), isSaved: nil)
         }
+    }
+
+    /// A like or unlike that stopped part way (``recordPartialLikedSongsEdit(_:ids:isSaved:marks:)``
+    /// wrote which songs changed): Liked Songs reloads (#596) and says how far it got.
+    private func showPartialLikedSongsEdit(_ partial: MusicLibraryPartialEditError, isSaved: Bool) async {
         savedAlbumStates = [:]
         invalidateLikedSongsCache()
         await refreshLikedSongsDetailAfterMutation()
