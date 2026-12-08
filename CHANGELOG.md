@@ -2,6 +2,16 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.189] - 2026-12-08
+
+### Fixed
+
+- Pin (⌥⌘P) and Add to Queue (⌥⌘E) were slow when pressed right after clicking a song, taking about 45 ms where they normally take about 30, and sometimes over 60 ms. The menu bar is now prepared in the background shortly after a song is selected, so both shortcuts respond as fast as usual. ([#997](https://github.com/isaaclins/wax/issues/997), [#1002](https://github.com/isaaclins/wax/pull/1002))
+
+### Behind the scenes
+
+- The latency probe did not time Pin or Add to Queue right after a click, so this slowdown was not being measured. The latency probe now times both shortcuts right after a song is clicked, and docs/latency.md lists the results. ([#997](https://github.com/isaaclins/wax/issues/997), [#1002](https://github.com/isaaclins/wax/pull/1002))
+
 ## [0.8.188] - 2026-12-08
 
 ### Fixed
