@@ -600,6 +600,120 @@ final class QueuePanelTests: XCTestCase {
         XCTAssertFalse(api.actions.contains("fetchQueue"))
     }
 
+    /// #1013: a read already in flight when repeat-one is set was taken before it. A sync asked
+    /// for after the change must not return until the read queued behind it has applied it.
+    func testSyncTransportWaitsForTheReadQueuedBehindAnInFlightRead() async throws {
+        let api = QueueTestPlaybackAPI()
+        let hold = MockCallHold()
+        api.fetchPlayerSnapshotHold = hold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        playback.handle(.ready(deviceID: "device-1"))
+
+        let staleRead = Task { await playback.syncTransportFromSpotify() }
+        await hold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        // The task runs on the main actor without suspending until the sync either returns or
+        // waits, so `started` resumes the test only after one of the two happened.
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        hold.release()
+
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
+        await staleRead.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The sync returned while only the read from before the change had run.")
+        XCTAssertEqual(api.actions.filter { $0 == "fetchPlayerSnapshot" }.count, 2)
+    }
+
+    /// #1013: a read from before a session reset that ends while the new session has a read in
+    /// flight must not let the new session's waiting sync return before its own queued read ran.
+    func testAReadFromBeforeAResetDoesNotReleaseTheNewSessionsWaitingSync() async throws {
+        let api = QueueTestPlaybackAPI()
+        let oldSessionHold = MockCallHold()
+        api.fetchPlayerSnapshotHold = oldSessionHold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        // A caller's own read (a poll, the app becoming active), which a reset doesn't cancel:
+        // it runs on and ends in the new session.
+        let oldSessionRead = Task { await playback.syncTransportFromSpotify() }
+        await oldSessionHold.entered.wait()
+
+        let newSessionHold = MockCallHold()
+        api.fetchPlayerSnapshotHold = newSessionHold
+        playback.beginPlaybackHostLifecycle()
+        let newSessionRead = Task { await playback.syncTransportFromSpotify() }
+        await newSessionHold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        oldSessionHold.release()
+        await oldSessionRead.value
+        newSessionHold.release()
+
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
+        await newSessionRead.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The old session's read let the sync return before the new session's queued read ran.")
+    }
+
+    /// #1013: polling restarts in the middle of its own read (the app goes to the background) and
+    /// cancels it. A sync waiting for the read queued behind it must not return before that read
+    /// has run in a new run.
+    func testCancellingTheReadingTaskStillRunsTheReadQueuedBehindIt() async throws {
+        let api = QueueTestPlaybackAPI()
+        let hold = MockCallHold()
+        api.fetchPlayerSnapshotHold = hold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        let reading = Task { await playback.syncTransportFromSpotify() }
+        await hold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        reading.cancel()
+
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
+        await reading.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The cancelled read let the sync return without the read queued behind it.")
+        XCTAssertEqual(api.actions.filter { $0 == "fetchPlayerSnapshot" }.count, 2)
+    }
+
+    /// The repeat mode at the moment `sync` returned. A sync that never returns fails the test
+    /// with a message instead of hanging until the per-test limit.
+    private func repeatMode(
+        whenReturns sync: Task<MusicRepeatMode, Never>, of playback: PlaybackSessionViewModel
+    ) async -> MusicRepeatMode? {
+        var repeatMode: MusicRepeatMode?
+        let giveUp = { playback.resumeTransportSyncWaiters() }
+        let returned = await finishes("the sync never returned", elseRelease: giveUp) {
+            repeatMode = await sync.value
+        }
+        return returned ? repeatMode : nil
+    }
+
     func testQueueViewModelSkipsFetchWhenPanelHidden() async {
         let api = QueueTestPlaybackAPI()
         let playback = PlaybackSessionViewModel(
@@ -1564,6 +1678,7 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
         var setRepeatError: Error?
         var fetchQueueHold: MockCallHold?
         var addToQueueHold: MockCallHold?
+        var fetchPlayerSnapshotHold: MockCallHold?
         var addToQueueErrors: [Error?] = []
         var concurrentFetchDetected = false
         var setShuffleAttempts = 0
@@ -1605,6 +1720,12 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
     var fetchQueueHold: MockCallHold? {
         get { locked { $0.fetchQueueHold } }
         set { locked { $0.fetchQueueHold = newValue } }
+    }
+    /// Holds `fetchPlayerSnapshot` after it took the reported transport, so the held read
+    /// returns the state from before anything the test changes meanwhile.
+    var fetchPlayerSnapshotHold: MockCallHold? {
+        get { locked { $0.fetchPlayerSnapshotHold } }
+        set { locked { $0.fetchPlayerSnapshotHold = newValue } }
     }
     /// Holds `addToQueue` after it is recorded.
     var addToQueueHold: MockCallHold? {
@@ -1686,8 +1807,12 @@ private final class QueueTestPlaybackAPI: SpotifyPlaybackControlling {
     }
 
     func fetchPlayerSnapshot() async throws -> MusicPlaybackSnapshot? {
-        appendAction("fetchPlayerSnapshot")
-        return MusicPlaybackSnapshot(transport: locked { $0.reportedTransport }, activeDevice: nil, isPlaying: true)
+        let (transport, hold) = locked { state in
+            state.actions.append("fetchPlayerSnapshot")
+            return (state.reportedTransport, state.fetchPlayerSnapshotHold)
+        }
+        await hold?.pass()
+        return MusicPlaybackSnapshot(transport: transport, activeDevice: nil, isPlaying: true)
     }
 
     func fetchAvailableDevices() async throws -> [MusicPlaybackDevice] {

@@ -60,7 +60,7 @@ final class PlaybackSessionPlayAndDedupeTests: XCTestCase {
         )
     }
 
-    func testReadyAndConcurrentSyncCallersShareOneInitialTransportFetch() async {
+    func testSyncCallersDuringTheInitialReadShareOneFollowUpRead() async {
         let playbackAPI = MockPlaybackAPI()
         let initialFetch = MockCallHold()
         playbackAPI.fetchPlayerSnapshotHold = initialFetch
@@ -79,10 +79,12 @@ final class PlaybackSessionPlayAndDedupeTests: XCTestCase {
         await secondSync.value
         await initialSync?.value
 
+        // The initial read started before either caller, so it can't show what they changed
+        // just before calling (#1013): both share one read queued behind it, never one each.
         XCTAssertEqual(
             playbackAPI.actions.filter { $0 == "fetchPlayerSnapshot" }.count,
-            1,
-            "Ready and concurrent sync callers must share one initial transport read."
+            2,
+            "Concurrent sync callers that arrive during the initial read must share one follow-up read."
         )
     }
 

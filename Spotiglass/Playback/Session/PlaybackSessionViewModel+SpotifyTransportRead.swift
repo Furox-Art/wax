@@ -10,8 +10,11 @@ extension PlaybackSessionViewModel {
     ) async {
         let generation = generation ?? playbackHostGeneration
         guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
+        // A scheduled read that hasn't started yet will see everything changed before this call.
+        // One already in flight may not: then queue a read behind it and wait for that (#1013).
         if let scheduledTask = transportSyncSchedulerTask,
-            transportSyncSchedulerGeneration == generation
+            transportSyncSchedulerGeneration == generation,
+            !transportSyncInFlight
         {
             await scheduledTask.value
             return
@@ -35,8 +38,18 @@ extension PlaybackSessionViewModel {
         if transportSyncInFlight {
             if transportSyncGeneration == generation {
                 transportSyncQueued = true
+                // The read in flight may predate what this caller just changed (a repeat or
+                // shuffle write): return only once the queued read has run, so state read
+                // after this call is current (#1013).
+                await withCheckedContinuation { transportSyncWaiters.append((generation, $0)) }
             }
             return
+        }
+        defer {
+            finishTransportSyncRun(
+                minimumShuffleMutationVersion: minimumShuffleMutationVersion,
+                generation: generation
+            )
         }
 
         repeat {
@@ -130,14 +143,41 @@ extension PlaybackSessionViewModel {
                 // Transient polling failures should not surface as playback errors.
             }
         } while transportSyncQueued && ownsPlaybackHostGeneration(generation) && !Task.isCancelled
+    }
 
-        guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
-        if transportSyncQueued {
-            scheduleTransportSync(
+    /// Ends a run of reads. A read asked for during the run that didn't happen (the task reading
+    /// was cancelled, e.g. polling restarted, or the run stopped on an error) goes to a new run,
+    /// and whoever waits for it keeps waiting until that run has read (#1013). Otherwise the
+    /// run's waiters may return: every read they asked for has run.
+    private func finishTransportSyncRun(
+        minimumShuffleMutationVersion: UInt64?,
+        generation: PlaybackHostGeneration
+    ) {
+        guard ownsPlaybackHostGeneration(generation), transportSyncQueued else {
+            resumeTransportSyncWaiters(in: generation)
+            return
+        }
+        // The new run starts from a task of its own: this one may be the cancelled one.
+        Task { @MainActor [weak self] in
+            self?.scheduleTransportSync(
                 minimumShuffleMutationVersion: minimumShuffleMutationVersion,
                 generation: generation
             )
         }
+    }
+
+    /// Lets the callers that found a read in flight and queued another one return: those of
+    /// `generation`, or all of them when it is nil (the session's reads were reset). A read from
+    /// an older generation that ends after a reset doesn't let the new one's callers go before
+    /// their read has run.
+    func resumeTransportSyncWaiters(in generation: PlaybackHostGeneration? = nil) {
+        var resumed: [CheckedContinuation<Void, Never>] = []
+        transportSyncWaiters.removeAll { waiter in
+            guard generation == nil || waiter.generation == generation else { return false }
+            resumed.append(waiter.continuation)
+            return true
+        }
+        for continuation in resumed { continuation.resume() }
     }
 
     /// Publishes the read player item while the playing player's state is only
