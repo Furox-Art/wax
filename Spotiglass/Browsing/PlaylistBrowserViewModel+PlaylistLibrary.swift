@@ -231,13 +231,15 @@ extension PlaylistBrowserViewModel {
         if playlistState.currentValue != nil {
             await refreshPlaylists(trigger: .automatic)
         }
-        // The open playlist left with the library: Home, like a playlist deleted elsewhere,
-        // rather than its songs (#963). One the Mac keeps of its own is still listed and stays.
+        // The open playlist left with the library: Home, like a playlist deleted in Wax, rather
+        // than its songs, and Back doesn't open it again (#963). One the Mac keeps of its own is
+        // still listed and stays.
         if let openPlaylist, session == detailSession, generation == libraryArrivalGeneration,
             syncLibraryLastSeenOn == false, sidebarSelection == .playlist(openPlaylist),
             playlistsByID[openPlaylist] == nil
         {
             await selectSidebar(.home)
+            forgetDeletedPlaylist(id: openPlaylist)
         }
         // Quietly, with the songs and the selection on screen: a look that finds them still
         // listed changes nothing, an empty one says Sync Library is off.

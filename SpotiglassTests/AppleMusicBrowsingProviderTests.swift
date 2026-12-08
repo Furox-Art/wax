@@ -3050,6 +3050,8 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertEqual(viewModel.sidebarSelection, .home)
         XCTAssertTrue(
             PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).isEmpty, "its songs are gone")
+        XCTAssertFalse(
+            viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))), "Back doesn't open it again")
     }
 
     /// #963, the playlist the Mac keeps of its own: still listed with Sync Library off, it stays
