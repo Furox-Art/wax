@@ -149,7 +149,6 @@
     "popOut.strip.holdLine": 53,
     "popOut.strip.holdRelease": 62,
     "service.switch": null,
-    "queue.remove": null,
-    "player.like": null
+    "queue.remove": null
   }
 }

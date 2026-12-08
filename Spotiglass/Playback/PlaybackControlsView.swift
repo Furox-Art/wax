@@ -817,10 +817,6 @@ struct PlaybackControlsView: View {
                     artistLine
                 }
             }
-            .layoutPriority(1)
-
-            // Like or unlike the song from here, with every window in step (#982).
-            NowPlayingLikeButton(service: viewModel.service, playing: viewModel.connectionState.currentTrack)
         }
         // Keep the summary as an accessibility container, not a replacement
         // element. The artwork's Lyrics control and each artist are
@@ -1074,7 +1070,7 @@ struct PlaybackControlsView: View {
             // so play/pause never moves.
             ZStack {
                 if let likeModel, otherService == nil {
-                    NowPlayingLikeButton(model: likeModel)
+                    PlayerBarLikeButton(model: likeModel)
                 }
             }
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
@@ -1566,8 +1562,9 @@ struct PlaybackControlsView: View {
 }
 
 /// The heart beside Next: likes the song playing, or unlikes it (#976). Observes the like state
-/// itself, so an answer coming in redraws the heart and not the bar.
-struct NowPlayingLikeButton: View {
+/// itself, so an answer coming in redraws the heart and not the bar. The pop-out's heart is
+/// ``NowPlayingLikeButton``; both stay in step through ``LikedSongsHub`` (#982).
+struct PlayerBarLikeButton: View {
     @ObservedObject var model: NowPlayingLikeModel
     @Environment(\.appearsActive) private var appearsActive
 
