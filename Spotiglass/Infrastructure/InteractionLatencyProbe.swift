@@ -594,6 +594,21 @@ final class InteractionLatencyProbe {
                 }
             ),
             Step(
+                id: "player.like",
+                title: "Click the heart beside the song in the player bar",
+                start: { probe in
+                    // Shown once the heart says the other way: filled on a like, empty on an
+                    // unlike, while the request is still on its way (#982).
+                    let like = NowPlayingLikeButton.accessibilityLabel(isLiked: false)
+                    let unlike = NowPlayingLikeButton.accessibilityLabel(isLiked: true)
+                    guard let window = probe.window else { return nil }
+                    let wasLiked = Self.playerBarFrame(in: window, labelledAnyOf: [unlike]) != nil
+                    guard probe.click(label: [wasLiked ? unlike : like]) else { return nil }
+                    let shown = wasLiked ? like : unlike
+                    return { Self.playerBarFrame(in: window, labelledAnyOf: [shown]) != nil }
+                }
+            ),
+            Step(
                 id: "page.artistFromSong",
                 title: "Click the artist under the song in the player bar",
                 prepare: { await $0.showPage(.home) },

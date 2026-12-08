@@ -344,6 +344,8 @@ struct RootView: View {
     private let appleMusicCatalog: () -> any MusicBrowsingProvider
     @Environment(\.openWaxSettings) private var openSettingsAction
     @Environment(\.openWindow) private var openWindowAction
+    /// The app-wide Liked Songs state the hearts show (#982). `nil` in previews and tests.
+    @Environment(\.likedSongsHub) private var likedSongsHub
 
     private var sceneHost: SpotiglassSceneHost {
         sceneHostOwner.host
@@ -682,6 +684,16 @@ struct RootView: View {
             }
     }
 
+    /// A new browser shares its likes with the hearts and the other windows (#982).
+    private func sharingLikedSongs(_ browser: PlaylistBrowserViewModel, as service: MusicService)
+        -> PlaylistBrowserViewModel
+    {
+        if let likedSongsHub {
+            browser.followLikedSongs(likedSongsHub, service: service)
+        }
+        return browser
+    }
+
     @ViewBuilder
     private var content: some View {
         switch serviceStore.active {
@@ -698,7 +710,7 @@ struct RootView: View {
                 playbackHost: playbackHosts.appleMusic,
                 commandPaletteManager: commandPaletteManager,
                 viewModel: sceneHost.browserViewModel(for: .appleMusic) {
-                    AppleMusicBrowserRoot.makeViewModel(api: appleMusicCatalog())
+                    sharingLikedSongs(AppleMusicBrowserRoot.makeViewModel(api: appleMusicCatalog()), as: .appleMusic)
                 },
                 catalog: appleMusicCatalog,
                 isAdding: serviceStore.pendingAddition == .appleMusic,
@@ -741,7 +753,7 @@ struct RootView: View {
         case .signedIn, .refreshing(.some), .paused, .reconnecting:
             PlaylistBrowserView(
                 viewModel: sceneHost.browserViewModel(for: .spotify, account: viewModel.spotifyAccountSwitches) {
-                    .live(tokenProvider: viewModel)
+                    sharingLikedSongs(.live(tokenProvider: viewModel), as: .spotify)
                 },
                 playbackHost: playbackHosts.spotify,
                 catalogProvider: SpotifyAPIClient(tokenProvider: viewModel, getResponseCache: .shared),

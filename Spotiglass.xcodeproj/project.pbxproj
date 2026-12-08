@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F982000000000000000000B4 /* LikedSongsHubTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F982000000000000000000A4 /* LikedSongsHubTests.swift */; };
+		F982000000000000000000B5 /* NowPlayingLikeButtonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F982000000000000000000A5 /* NowPlayingLikeButtonTests.swift */; };
+		F982000000000000000000B3 /* NowPlayingLikeButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F982000000000000000000A3 /* NowPlayingLikeButton.swift */; };
+		F982000000000000000000B2 /* PlaylistBrowserViewModel+LikedSongsHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = F982000000000000000000A2 /* PlaylistBrowserViewModel+LikedSongsHub.swift */; };
+		F982000000000000000000B1 /* LikedSongsHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = F982000000000000000000A1 /* LikedSongsHub.swift */; };
 		582000000000000000000001 /* LegacyLoginItems.m in Sources */ = {isa = PBXBuildFile; fileRef = 582000000000000000000002 /* LegacyLoginItems.m */; };
 		728E7A042FEAA68100FB3C01 /* HomeFeedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728E7A032FEAA68100FB3C01 /* HomeFeedModels.swift */; };
 		728E7A062FEAA68E00FB3C01 /* PlaylistBrowserViewModel+Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728E7A052FEAA68E00FB3C01 /* PlaylistBrowserViewModel+Home.swift */; };
@@ -547,6 +552,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F982000000000000000000A4 /* LikedSongsHubTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LikedSongsHubTests.swift; sourceTree = "<group>"; };
+		F982000000000000000000A5 /* NowPlayingLikeButtonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingLikeButtonTests.swift; sourceTree = "<group>"; };
+		F982000000000000000000A3 /* NowPlayingLikeButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingLikeButton.swift; sourceTree = "<group>"; };
+		F982000000000000000000A2 /* PlaylistBrowserViewModel+LikedSongsHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlaylistBrowserViewModel+LikedSongsHub.swift"; sourceTree = "<group>"; };
+		F982000000000000000000A1 /* LikedSongsHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LikedSongsHub.swift; sourceTree = "<group>"; };
 		582000000000000000000003 /* LegacyLoginItems.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LegacyLoginItems.h; sourceTree = "<group>"; };
 		582000000000000000000002 /* LegacyLoginItems.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LegacyLoginItems.m; sourceTree = "<group>"; };
 		728E7A032FEAA68100FB3C01 /* HomeFeedModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFeedModels.swift; sourceTree = "<group>"; };
@@ -1225,6 +1235,7 @@
 			children = (
 				PRO00000000000000000000G2 /* Resources */,
 				E50000000000000000000015 /* HiddenPlaybackWebView.swift */,
+				F982000000000000000000A3 /* NowPlayingLikeButton.swift */,
 				E50000000000000000000016 /* PlaybackControlsView.swift */,
 				SRC0000000000000000080015 /* EqualizerHALPluginController.swift */,
 				EQCLIENT000000000000002 /* EqualizerPrivilegedHelperClient.swift */,
@@ -1385,6 +1396,8 @@
 				TST0000000000000000010105 /* CommandPaletteEventMonitorTests.swift */,
 				TST0000000000000000010104 /* CommandPaletteShortcutCoverageTests.swift */,
 				TST0000000000000000010103 /* CommandPaletteManagerKeyEventTests.swift */,
+				F982000000000000000000A4 /* LikedSongsHubTests.swift */,
+				F982000000000000000000A5 /* NowPlayingLikeButtonTests.swift */,
 				LPO439000000000000000003 /* LyricsPopOutTests.swift */,
 				ACEC7C74993E8046CCBBAEF2 /* LyricsTimingHoldTests.swift */,
 				229A9559D6BDA3D94DA53A79 /* MainWindowLanguageSwitchTests.swift */,
@@ -1573,6 +1586,8 @@
 				D4000000000000000000002E /* PlaylistBrowserViewModel+PlaylistLibrary.swift */,
 				D4000000000000000000002F /* PlaylistBrowserViewModel+DetailSession.swift */,
 				D40000000000000000000041 /* PlaylistBrowserViewModel+TrackMutations.swift */,
+				F982000000000000000000A1 /* LikedSongsHub.swift */,
+				F982000000000000000000A2 /* PlaylistBrowserViewModel+LikedSongsHub.swift */,
 				SRC00000000000000000800B6 /* PlaylistBrowserViewModel+LibraryEdits.swift */,
 				F54300000000000000000002 /* PlaylistTrackReorder.swift */,
 				D40000000000000000000030 /* PlaylistBrowserViewModel+SidebarAndAlbumSelection.swift */,
@@ -2048,6 +2063,8 @@
 				D40000000000000000000071 /* PlaylistBrowserViewModel+PlaylistLibrary.swift in Sources */,
 				D40000000000000000000072 /* PlaylistBrowserViewModel+DetailSession.swift in Sources */,
 				D40000000000000000000091 /* PlaylistBrowserViewModel+TrackMutations.swift in Sources */,
+				F982000000000000000000B1 /* LikedSongsHub.swift in Sources */,
+				F982000000000000000000B2 /* PlaylistBrowserViewModel+LikedSongsHub.swift in Sources */,
 				SRC00000000000000000000B6 /* PlaylistBrowserViewModel+LibraryEdits.swift in Sources */,
 				F54300000000000000000001 /* PlaylistTrackReorder.swift in Sources */,
 				D40000000000000000000073 /* PlaylistBrowserViewModel+SidebarAndAlbumSelection.swift in Sources */,
@@ -2132,6 +2149,7 @@
 				E50000000000000000000005 /* HiddenPlaybackWebView.swift in Sources */,
 				E50000000000000000000008 /* QueueViewModel.swift in Sources */,
 				F42200000000000000000005 /* PlaybackValueReader.swift in Sources */,
+				F982000000000000000000B3 /* NowPlayingLikeButton.swift in Sources */,
 				E50000000000000000000006 /* PlaybackControlsView.swift in Sources */,
 				SRC0000000000000000000015 /* EqualizerHALPluginController.swift in Sources */,
 				EQCLIENT000000000000001 /* EqualizerPrivilegedHelperClient.swift in Sources */,
@@ -2314,6 +2332,8 @@
 				TST0000000000000000000105 /* CommandPaletteEventMonitorTests.swift in Sources */,
 				TST0000000000000000000104 /* CommandPaletteShortcutCoverageTests.swift in Sources */,
 				TST0000000000000000000103 /* CommandPaletteManagerKeyEventTests.swift in Sources */,
+				F982000000000000000000B4 /* LikedSongsHubTests.swift in Sources */,
+				F982000000000000000000B5 /* NowPlayingLikeButtonTests.swift in Sources */,
 				LPO439000000000000000013 /* LyricsPopOutTests.swift in Sources */,
 				29BA3B9754F245C2663FE20E /* LyricsTimingHoldTests.swift in Sources */,
 				401E4AC78673A0C53DDD9B0E /* MainWindowLanguageSwitchTests.swift in Sources */,

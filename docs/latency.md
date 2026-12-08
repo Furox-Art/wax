@@ -181,6 +181,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `menu.album` | Right-click an album on Home | 18-19 | 18-21 | |
 | `player.scrub` | Click in the scrubber (the song is there) | 48-57 | 55-61 | #798 |
 | `player.volume` | Click in the volume slider (the volume is set) | 48-55 | 55-62 | #798 |
+| `player.like` | Click the heart beside the song in the player bar (it fills or empties) | 25 | 27 | #982 |
 | `page.artistFromSong` | Click the artist under the song in the player bar (the artist's page opens) | 52-55 | 59-64 | #798 |
 | `queue.playNow` | Play Now on a song in the queue (the bar shows it starting) | 29 | 33-36 | |
 | `switcher.open` | Click the service switcher (its list opens) | 21-22 | 26-27 | |

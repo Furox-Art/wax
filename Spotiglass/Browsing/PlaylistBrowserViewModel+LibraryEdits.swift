@@ -436,6 +436,8 @@ extension PlaylistBrowserViewModel {
             }
             // The album's songs changed too; their liked state loads again when a menu needs it.
             forgetSavedTrackStates()
+            // Which songs, the hearts and the other windows don't know: they ask again (#982).
+            shareLikedSongsEdit(ids: [], isSaved: nil)
             invalidateLikedSongsCache()
             if isSaved { recountPlaylistTracksAfterLibraryRemoval() }
             await refreshLikedSongsDetailAfterMutation()

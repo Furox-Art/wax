@@ -17796,52 +17796,6 @@
         }
       }
     },
-    "lyrics.popOut.pin.help": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses Fenster über anderen Apps halten"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep this window above other apps"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mantener esta ventana encima de otras apps"
-          }
-        }
-      }
-    },
-    "lyrics.popOut.unpin.help": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses Fenster nicht mehr über anderen Apps halten"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop keeping this window above other apps"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dejar de mantener esta ventana encima de otras apps"
-          }
-        }
-      }
-    },
     "lyrics.popOut.nothingPlaying": {
       "extractionState": "manual",
       "localizations": {
@@ -19192,6 +19146,102 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se movieron %1$lld de %2$lld canciones a %3$@. Las que faltan siguen seleccionadas, así que muévelas de nuevo."
+          }
+        }
+      }
+    },
+    "nowPlaying.like": {
+      "comment": "The heart beside the playing song while it isn't in Liked Songs: tooltip and accessibility label.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añadir a Tus me gusta"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Lieblingssongs hinzufügen"
+          }
+        }
+      }
+    },
+    "nowPlaying.unlike": {
+      "comment": "The filled heart beside the playing song while it is in Liked Songs: tooltip and accessibility label.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar de Tus me gusta"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Lieblingssongs entfernen"
+          }
+        }
+      }
+    },
+    "nowPlaying.like.failed.add": {
+      "comment": "Title of the note at the heart when liking the playing song failed; the reason follows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't add to Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo añadir a Tus me gusta"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konnte nicht zu Lieblingssongs hinzugefügt werden"
+          }
+        }
+      }
+    },
+    "nowPlaying.like.failed.remove": {
+      "comment": "Title of the note at the heart when unliking the playing song failed; the reason follows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't remove from Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo quitar de Tus me gusta"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konnte nicht aus Lieblingssongs entfernt werden"
           }
         }
       }
