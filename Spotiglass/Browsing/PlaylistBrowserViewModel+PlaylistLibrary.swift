@@ -276,7 +276,18 @@ extension PlaylistBrowserViewModel {
         case .loaded, .empty: break
         case .loading, .refreshing, .staleCache, .error: return
         }
-        for id in listedWhileOn where playlistsByID[id] == nil {
+        // Only those still on Back or the trail: forgetting republishes both, and every look
+        // would otherwise do it again for each playlist that left.
+        let onBackOrTrail =
+            backNavigationStack.compactMap { target -> String? in
+                guard case .sidebar(.playlist(let id)) = target else { return nil }
+                return id
+            }
+            + breadcrumbPath.compactMap { crumb -> String? in
+                guard case .playlist(let id) = crumb.kind else { return nil }
+                return id
+            }
+        for id in Set(onBackOrTrail) where listedWhileOn.contains(id) && playlistsByID[id] == nil {
             forgetDeletedPlaylist(id: id)
         }
     }

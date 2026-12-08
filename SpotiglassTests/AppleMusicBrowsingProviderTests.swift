@@ -3128,6 +3128,15 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertFalse(
             viewModel.breadcrumbPath.contains { [.playlist(id: "p.1"), .playlist(id: "p.2")].contains($0.kind) })
 
+        // The next look finds nothing more to drop: Back and the trail aren't published again.
+        var published = 0
+        let watchTrail = viewModel.$breadcrumbPath.dropFirst().sink { _ in published += 1 }
+        let watchBack = viewModel.$canNavigateBack.dropFirst().sink { _ in published += 1 }
+        await nextDepartureLook(viewModel, clock)
+        watchTrail.cancel()
+        watchBack.cancel()
+        XCTAssertEqual(published, 0, "a look with nothing left to drop republished Back or the trail")
+
         // Back all the way: it never opens either of them.
         var visited: [SidebarSelection?] = []
         while viewModel.canNavigateBack {
