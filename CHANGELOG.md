@@ -2,6 +2,13 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.201] - 2026-12-08
+
+### Improved
+
+- The heart in the player bar and the heart in the pop-out were two separate controls with their own rules. A second click on the bar's heart while the first was still being sent was ignored, and a failed like showed a pop-up message. Both hearts now follow the same rules, so a quick second click goes through after the first, and a failed like shows its note right at the heart. ([#1003](https://github.com/isaaclins/wax/issues/1003), [#1017](https://github.com/isaaclins/wax/pull/1017))
+- Liking or unliking a song from the player bar showed a toast message, while the pop-out's heart did not. The player bar's heart no longer shows a toast, so it behaves the same as the pop-out's heart. ([#1003](https://github.com/isaaclins/wax/issues/1003), [#1017](https://github.com/isaaclins/wax/pull/1017))
+
 ## [0.8.200] - 2026-12-08
 
 ### Fixed
