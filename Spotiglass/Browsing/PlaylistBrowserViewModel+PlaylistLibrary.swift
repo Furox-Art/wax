@@ -219,6 +219,10 @@ extension PlaylistBrowserViewModel {
             // Turned back on: the library is here to stay, nothing more to look at.
             libraryDepartureTask?.cancel()
             libraryDepartureTask = nil
+            // Its playlists are on their way back: their pins open them again.
+            if !playlistsAwayFromThisMac.isEmpty {
+                playlistsAwayFromThisMac = []
+            }
         }
         guard !on, wasOn == true else { return }
         await lookAtDepartingLibrary(
@@ -275,6 +279,11 @@ extension PlaylistBrowserViewModel {
         switch playlistState {
         case .loaded, .empty: break
         case .loading, .refreshing, .staleCache, .error: return
+        }
+        // Pinned ones too: a pin opens the playlist by itself, not from the list (#1016).
+        let away = playlistsAwayFromThisMac.union(listedWhileOn).filter { playlistsByID[$0] == nil }
+        if away != playlistsAwayFromThisMac {
+            playlistsAwayFromThisMac = away
         }
         // Only those still on Back or the trail: forgetting republishes both, and every look
         // would otherwise do it again for each playlist that left.

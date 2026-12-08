@@ -13,9 +13,12 @@ enum PlaylistBrowserPinnedItemActivation {
 
     static func route(
         for item: PinnedItem,
-        previousSelection: SidebarSelection?
+        previousSelection: SidebarSelection?,
+        isAwayFromThisMac: Bool = false
     ) -> Route? {
-        if item.isStale {
+        // A playlist Music took off this Mac with the library opens nothing but an error page,
+        // like a pin whose item is gone (#1016).
+        if item.isStale || isAwayFromThisMac {
             return .staleRevert(selection: previousSelection)
         }
         switch item.kind {
