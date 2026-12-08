@@ -2380,6 +2380,55 @@ extension SpotifyAuthStepTests {
         XCTAssertEqual(cleaner.callCount, 0, "nobody is signed out")
     }
 
+    /// A Cancel can stop a refresh before its task got to run at all. That refresh is then the
+    /// stopped one: it must not wait for itself, or it and every refresh after it hang (#992).
+    @MainActor
+    func testRefreshStoppedBeforeItStartsDoesNotWaitForItself() async throws {
+        let store = ReadSignalingRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = InterruptedAnswerTokenHTTPClient(
+            first: Self.grantJSON("after-cancel", refreshToken: nil),
+            then: Self.grantJSON("unused", refreshToken: nil)
+        )
+        let flow = HangUntilCancelledAuthorizationFlow()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: {},
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+
+        let readsBefore = store.reads
+        // Runs that request right here up to where it waits for the refresh it started; this
+        // test still holds the main actor, so the refresh's body hasn't run when Cancel lands.
+        let stoppedRefresh = Task.immediate { try await viewModel.accessToken() }
+        XCTAssertGreaterThan(store.reads, readsBefore, "the request read the store and started its refresh")
+        viewModel.cancelSignIn()
+        await reconnect.finished.value
+
+        let finished = expectation(description: "the stopped refresh and the next one both end")
+        let next = Task {
+            _ = try? await stoppedRefresh.value
+            defer { finished.fulfill() }
+            return try await viewModel.accessToken()
+        }
+        // Only a hang reaches this timeout: both refreshes end right away when nothing waits on itself.
+        await fulfillment(of: [finished], timeout: 10)
+        let token = try await next.value
+        XCTAssertEqual(token, "after-cancel")
+        XCTAssertEqual(http.sentRefreshTokens, ["good-refresh-token"], "the stopped refresh never asked Spotify")
+    }
+
     /// A sign-out that lands after Spotify's refresh answer stays a sign-out: the new refresh token
     /// of the stopped refresh must not bring the deleted sign-in back (#947).
     @MainActor

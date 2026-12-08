@@ -581,11 +581,14 @@ final class AuthViewModel: ObservableObject {
             return try await inFlightRefreshTask.value
         }
 
+        // Taken now: a stop that lands before this task's body starts makes this task the stopped
+        // one, and it must not wait for itself.
+        let stoppedBefore = stoppedRefreshTask
         let task = Task<String, Error> { @MainActor [weak self] in
             guard let self else { throw SpotifyAPIError.unauthorized }
             do {
                 let refreshToken = try await self.refreshTokenAfterStoppedRefresh(
-                    refreshToken, generation: generation)
+                    stoppedBefore, refreshToken, generation: generation)
                 try await self.refreshAccessToken(
                     refreshToken: refreshToken,
                     previousSession: previousSession,
@@ -662,8 +665,10 @@ final class AuthViewModel: ObservableObject {
     /// the token it replaced right away: a refresh that read the store before then would send the
     /// retired token and sign out for nothing. So it waits for the stopped refresh to finish and
     /// reads the store again (#992).
-    private func refreshTokenAfterStoppedRefresh(_ refreshToken: String, generation: Int) async throws -> String {
-        guard let stopped = stoppedRefreshTask else { return refreshToken }
+    private func refreshTokenAfterStoppedRefresh(
+        _ stopped: Task<String, Error>?, _ refreshToken: String, generation: Int
+    ) async throws -> String {
+        guard let stopped else { return refreshToken }
         _ = await stopped.result
         if stoppedRefreshTask == stopped { stoppedRefreshTask = nil }
         try ensureAuthTransitionIsCurrent(generation)
