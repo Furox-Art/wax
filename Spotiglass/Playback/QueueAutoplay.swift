@@ -379,6 +379,10 @@ final class QueueAutoplay: ObservableObject {
     /// A song that goes back by more than this to within ``restartWindow`` of its start started
     /// again.
     static let restartWindow = 3000
+    /// How far into a song a player that is read can first be seen after it started again: up
+    /// to one read later, and in the background another device is read every 5 s (#980).
+    static let readRestartWindow =
+        Int(TransportPollScheduling.backgroundReadInterval.components.seconds) * 1000 + 1000
     /// The tracks the last queue read returned and the ones added since, by URI, so a song that
     /// starts keeps its artist IDs.
     private var knownTracks: [String: MusicTrack] = [:]
@@ -500,7 +504,7 @@ final class QueueAutoplay: ObservableObject {
             .sink { [weak session] _ in
                 // In front the session reads anyway; only the background loop depends on this.
                 guard let session, !session.isAppActive else { return }
-                session.restartTransportPollingIfNeeded()
+                session.backgroundReadsMayHaveChanged()
             }
     }
 
@@ -601,7 +605,9 @@ final class QueueAutoplay: ObservableObject {
         }
         guard let anchor, let lastPosition else { return }
         let expected = lastPosition.interpolatedPositionMs(at: anchor.anchorDate)
-        if anchor.positionMilliseconds < Self.restartWindow,
+        // Wax's own player reports the copy as it starts; another one is seen at its next read.
+        let startWindow = ownPlayerListsNext() ? Self.restartWindow : Self.readRestartWindow
+        if anchor.positionMilliseconds < startWindow,
             expected - anchor.positionMilliseconds > Self.restartWindow
         {
             songStartedAgain()

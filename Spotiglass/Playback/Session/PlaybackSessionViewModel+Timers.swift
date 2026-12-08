@@ -41,10 +41,20 @@ extension PlaybackSessionViewModel {
         )
     }
 
-    /// Another device plays, the app is in the background and something follows that device
-    /// from there (#980).
+    /// Reads in the background may have turned on or off (#980). A loop in the middle of a read
+    /// (this may come from its own read) checks again before its next read and stops by itself;
+    /// cancelling it would drop a read queued behind that one.
+    func backgroundReadsMayHaveChanged() {
+        guard transportPollReadingSerial != transportPollLoopSerial else { return }
+        restartTransportPollingIfNeeded()
+    }
+
+    /// The app is in the background, another device is the one Spotify plays on and something
+    /// follows that device from there (#980). A paused device is still read, so a resume on it
+    /// is heard; once a read finds no device playing anything, the reads stop.
     private var readsOtherDeviceInBackground: Bool {
-        !isAppActive && isRemotePlaybackActive && followsOtherDeviceInBackground()
+        !isAppActive && isRemotePlaybackActive && latestPlayerSnapshot != nil
+            && followsOtherDeviceInBackground()
     }
 
     private var isPlaybackActiveForPolling: Bool {

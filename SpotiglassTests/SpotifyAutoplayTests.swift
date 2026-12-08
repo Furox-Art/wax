@@ -598,6 +598,48 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertNil(h.session.transportPollTask, "Autoplay off: the reads stop again")
     }
 
+    /// I queued my song again on my phone, and Wax is in the background. Its reads come every
+    /// 5 s there, so the first read of the copy can be 4 s into it, later than Wax's own player
+    /// reports a copy starting. That is still my song starting again: the copy is the last song,
+    /// so Autoplay adds one after it.
+    func testMyRepeatStartingCountsWhenTheFirstBackgroundReadIsSecondsIntoIt() async throws {
+        let h = makeHarness()
+        let song = Self.track("only", artist: "Seed Artist")
+        h.queue.play([song])
+        h.queue.queueByHand([song])
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        XCTAssertEqual(h.queue.appended, [], "my repeat is still ahead")
+
+        try await h.readMyPhoneInTheBackground(at: song.durationMilliseconds - 2000)
+        h.queue.advance()
+        try await h.readMyPhoneInTheBackground(at: 4000)
+        XCTAssertEqual(h.queue.appended.count, 1, "my repeat is the last song: one song goes in after it")
+    }
+
+    /// Wax is in the background and Spotify then plays nothing on my phone any more: once a read
+    /// finds no device playing, the read loop stops when it wakes instead of reading for hours.
+    func testReadsInTheBackgroundStopOnceNothingPlays() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        let loop = try XCTUnwrap(h.session.transportPollTask, "Autoplay follows my phone: reads in the background")
+
+        let armed = await h.playbackClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "the loop waits for its next read")
+        h.api.snapshotResponses = Array(repeating: nil, count: 5)
+        await h.session.syncTransportFromSpotify()
+        XCTAssertFalse(h.session.shouldRunTransportPolling(), "nothing plays: no more reads in the background")
+
+        h.playbackClock.advance(by: .seconds(30))
+        await loop.value
+    }
+
     /// With Wax in the background, the loop's read finds Wax's own player playing again, so the
     /// reads stop. A read asked for while that read was on its way still happens afterwards: the
     /// loop isn't cancelled in the middle of its own read.
@@ -618,7 +660,7 @@ final class SpotifyAutoplayTests: XCTestCase {
         h.api.snapshotResponses = [waxPlays, waxPlays]
         let hold = MockCallHold()
         h.api.fetchPlayerSnapshotHold = hold
-        let readsBefore = h.api.actions.filter { $0 == "fetchPlayerSnapshot" }.count
+        let readsBefore = h.playerReads
 
         let armed = await h.playbackClock.waitForSleepers(1)
         XCTAssertTrue(armed, "the loop waits for its next read")
@@ -629,7 +671,7 @@ final class SpotifyAutoplayTests: XCTestCase {
         hold.release()
 
         await waitUntil("the read queued behind the loop's read", changes: h.api.changes) {
-            h.api.actions.filter { $0 == "fetchPlayerSnapshot" }.count >= readsBefore + 2
+            h.playerReads >= readsBefore + 2
         }
         XCTAssertFalse(h.session.isRemotePlaybackActive, "the read found Wax's own player playing")
         XCTAssertFalse(h.session.shouldRunTransportPolling(), "Wax's own player plays: no reads in the background")
@@ -670,35 +712,46 @@ final class SpotifyAutoplayTests: XCTestCase {
         }
 
         /// My phone moves on to the next song while Wax is in the background, and the session's
-        /// own read loop, not the test, reads it: the test only moves the session's clock on, a
-        /// second at a time, until a read brought the new song and the reads are back at their
-        /// background pace.
+        /// own read loop reads it.
         func nextOnMyPhoneReadInTheBackground() async throws {
+            queue.advance()
+            try await readMyPhoneInTheBackground()
+            XCTAssertEqual(
+                session.currentNowPlayingURI, queue.current?.uri, "a read in the background brought the new song")
+        }
+
+        /// With Wax in the background, the session's own read loop, not the test, reads my phone
+        /// at `position` in the song playing there: the test only moves the session's clock on, a
+        /// second at a time, until a read came and the loop waits for its next one at the
+        /// background pace.
+        func readMyPhoneInTheBackground(at position: Int = 0) async throws {
             let phone = MusicPlaybackDevice(
                 deviceID: "phone", isActive: true, isRestricted: false, name: "Phone", type: "smartphone")
-            queue.advance()
-            let expected = queue.current?.uri
             let snapshot = MusicPlaybackSnapshot(
                 transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: phone,
-                isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: 0)
+                isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: position)
             api.snapshotResponses = Array(repeating: snapshot, count: 20)
+            let readsBefore = playerReads
             for _ in 0..<15 {
                 let armed = await playbackClock.waitForSleepers(1)
                 XCTAssertTrue(armed, "the session keeps reading my phone with Wax in the background")
                 guard armed else { return }
-                if session.currentNowPlayingURI == expected,
+                if playerReads > readsBefore,
                     session.currentTransportPollDelay() == TransportPollScheduling.backgroundReadInterval
                 {
                     break
                 }
                 playbackClock.advance(by: .seconds(1))
             }
-            XCTAssertEqual(session.currentNowPlayingURI, expected, "a read in the background brought the new song")
+            XCTAssertGreaterThan(playerReads, readsBefore, "the session read my phone in the background")
             XCTAssertEqual(
                 session.currentTransportPollDelay(), TransportPollScheduling.backgroundReadInterval,
                 "in the background my phone is read every 5 s, not every 2 s as with Wax in front")
             await autoplay.settle()
         }
+
+        /// How often the session read where Spotify plays.
+        var playerReads: Int { api.actions.filter { $0 == "fetchPlayerSnapshot" }.count }
 
         /// I add a song to the queue in the app; Spotify puts it after my other queued songs.
         func queueByHand(_ track: MusicTrack) async throws {
