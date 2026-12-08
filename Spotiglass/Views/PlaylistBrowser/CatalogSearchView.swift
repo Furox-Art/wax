@@ -66,7 +66,6 @@ struct CatalogSearchView: View {
         }
         .padding(SpotiglassDesign.Layout.contentMargin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.background)
         .onAppear {
             scheduleQueryFieldFocus()
         }

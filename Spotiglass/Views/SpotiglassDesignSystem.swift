@@ -525,3 +525,328 @@ struct ShellBackground: View {
             .toolbar(removing: .title)
     }
 }
+
+// MARK: - The Wax look (#783)
+
+/// The look the main window has since #976, and Settings and the pop-out next: warm translucent
+/// glass that picks up the wallpaper, glossy squircle icons, and near-white cards on it. Every
+/// value of that look lives here, so the surfaces that take it on later use the same ones.
+enum WaxLook {
+    /// A color from 0-255 channels, as the mockups give them.
+    private static func rgb(_ red: Double, _ green: Double, _ blue: Double, _ opacity: Double = 1) -> Color {
+        Color(.sRGB, red: red / 255, green: green / 255, blue: blue / 255, opacity: opacity)
+    }
+
+    // MARK: Window glass
+
+    /// The tint over the blurred wallpaper: peach at the top, lilac lower down; in dark mode a
+    /// smoky warm brown going plum. Translucent, so the wallpaper still shows through.
+    static func windowTint(colorScheme: ColorScheme) -> LinearGradient {
+        let stops: [Gradient.Stop] =
+            colorScheme == .dark
+            ? [
+                .init(color: rgb(52, 40, 34, 0.80), location: 0),
+                .init(color: rgb(44, 36, 40, 0.78), location: 0.6),
+                .init(color: rgb(40, 36, 54, 0.76), location: 1),
+            ]
+            : [
+                .init(color: rgb(252, 236, 224, 0.80), location: 0),
+                .init(color: rgb(246, 232, 226, 0.74), location: 0.55),
+                .init(color: rgb(232, 224, 240, 0.70), location: 1),
+            ]
+        // A little off vertical, like light falling in from the top left.
+        return LinearGradient(
+            stops: stops, startPoint: UnitPoint(x: 0.42, y: 0), endPoint: UnitPoint(x: 0.58, y: 1))
+    }
+
+    /// What makes the sidebar a touch lighter than the content beside it (darker in dark mode).
+    static func sidebarWash(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .black.opacity(0.08) : .white.opacity(0.16)
+    }
+
+    /// The hairline between the sidebar and the content.
+    static func hairline(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white.opacity(0.08) : rgb(60, 40, 20, 0.10)
+    }
+
+    // MARK: Cards
+
+    static let cardCornerRadius: CGFloat = 12
+
+    /// A card on the glass: nearly white in light mode, a soft lighter pane in dark mode.
+    static func cardFill(colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+        switch (colorScheme, contrast) {
+        case (.dark, .increased): .white.opacity(0.14)
+        case (.dark, _): .white.opacity(0.075)
+        case (_, .increased): .white
+        default: .white.opacity(0.86)
+        }
+    }
+
+    static func cardRim(colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+        if contrast == .increased { return .primary.opacity(0.35) }
+        return colorScheme == .dark ? .white.opacity(0.05) : rgb(60, 30, 10, 0.06)
+    }
+
+    // MARK: Small keyboard shortcut cap
+
+    static let capHeight: CGFloat = 20
+    static let capCornerRadius: CGFloat = 6
+    static let capHorizontalPadding: CGFloat = SpotiglassDesign.spacingXS
+
+    static func capFill(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white.opacity(0.10) : rgb(60, 40, 20, 0.075)
+    }
+
+    // MARK: Floating glass (the player bar)
+
+    static let floatingGlassCornerRadius: CGFloat = 16
+
+    static func floatingGlassFill(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? rgb(60, 50, 46, 0.66) : rgb(255, 252, 248, 0.72)
+    }
+
+    static func floatingGlassRim(colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+        if contrast == .increased { return .primary.opacity(0.35) }
+        return colorScheme == .dark ? .black.opacity(0.5) : rgb(60, 40, 20, 0.12)
+    }
+
+    /// The thin light edge along the top of a piece of glass.
+    static func glassHighlight(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white.opacity(0.12) : .white.opacity(0.9)
+    }
+
+    static func floatingGlassShadow(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .black.opacity(0.35) : rgb(40, 20, 10, 0.14)
+    }
+
+    static let floatingGlassShadowRadius: CGFloat = 15
+    static let floatingGlassShadowY: CGFloat = 10
+
+    // MARK: Icon tiles
+
+    /// One color per kind of place, a gradient lighter at the top, as on the icons in Radian's
+    /// settings. `accent` follows the system accent color (Liked Songs).
+    enum TileColor: Equatable {
+        case orange, purple, blue, pink, indigo, teal, green, gray, yellow, red, accent
+
+        var gradient: (top: Color, bottom: Color) {
+            switch self {
+            case .orange: (rgb(255, 173, 92), rgb(255, 127, 31))
+            case .purple: (rgb(195, 139, 255), rgb(154, 76, 242))
+            case .blue: (rgb(95, 176, 255), rgb(22, 119, 255))
+            case .pink: (rgb(255, 122, 168), rgb(240, 61, 124))
+            case .indigo: (rgb(143, 139, 255), rgb(91, 76, 240))
+            case .teal: (rgb(87, 214, 232), rgb(20, 169, 198))
+            case .green: (rgb(105, 219, 134), rgb(45, 187, 85))
+            case .gray: (rgb(169, 166, 171), rgb(127, 124, 131))
+            case .yellow: (rgb(255, 210, 94), rgb(243, 167, 18))
+            case .red: (rgb(255, 123, 114), rgb(242, 66, 58))
+            case .accent: (WaxLook.accentTileTop, SpotiglassDesign.controlAccent)
+            }
+        }
+    }
+
+    /// The system accent lifted toward white, for the top of an accent tile.
+    private static let accentTileTop = Color(
+        nsColor: NSColor(name: nil) { appearance in
+            var top = NSColor.controlAccentColor
+            appearance.performAsCurrentDrawingAppearance {
+                top = NSColor.controlAccentColor.blended(withFraction: 0.32, of: .white) ?? .controlAccentColor
+            }
+            return top
+        })
+
+    /// A tile's corners, as a share of its size: the squircle of an app icon.
+    static let tileCornerShare: CGFloat = 0.275
+    /// The symbol's point size as a share of its tile.
+    static let tileGlyphShare: CGFloat = 0.55
+
+    /// The tile at the front of Search and Home in the sidebar.
+    static let sidebarTileSize: CGFloat = 24
+    /// The tile next to a page's title.
+    static let pageTileSize: CGFloat = 28
+    /// Gap between a page's tile and its title.
+    static let pageTitleSpacing: CGFloat = SpotiglassDesign.spacingXS
+}
+
+/// The window's glass: the wallpaper behind the window, blurred, under the warm tint. With
+/// Reduce Transparency on it is the plain window background under the same tint, solid.
+struct WaxWindowGlass: View {
+    enum Region {
+        case content, sidebar
+    }
+
+    var region: Region = .content
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if reduceTransparency {
+                Color(nsColor: .windowBackgroundColor)
+            } else {
+                WaxBehindWindowBlur()
+            }
+            WaxLook.windowTint(colorScheme: colorScheme)
+            if region == .sidebar {
+                WaxLook.sidebarWash(colorScheme: colorScheme)
+                // The hairline between the sidebar and the content: one pixel.
+                WaxLook.hairline(colorScheme: colorScheme)
+                    .frame(width: 1 / displayScale)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The blurred wallpaper behind the window. Drawn by the window server, so it costs the app
+/// nothing per frame.
+private struct WaxBehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// A glossy squircle icon: a colored gradient, lighter at the top, a thin light rim and a tiny
+/// shadow, with a white symbol on it. Used for places that have no cover of their own.
+struct WaxIconTile: View {
+    let systemImage: String
+    var color: WaxLook.TileColor
+    var size: CGFloat
+    /// The tile's corners; the app icon squircle unless a caller lines it up with covers.
+    var cornerRadius: CGFloat?
+    var glyphShare: CGFloat = WaxLook.tileGlyphShare
+
+    private var radius: CGFloat { cornerRadius ?? size * WaxLook.tileCornerShare }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let colors = color.gradient
+        shape
+            .fill(LinearGradient(colors: [colors.top, colors.bottom], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                Image(systemName: systemImage)
+                    .font(.system(size: size * glyphShare, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .symbolRenderingMode(.monochrome)
+            }
+            .overlay {
+                // The rim: brighter along the top edge, where light catches it.
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.5), .white.opacity(0.2)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.5
+                )
+            }
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.18), radius: 0.75, y: 0.5)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A card on the window's glass (Home's quick tiles, and Settings' groups later).
+struct WaxCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = WaxLook.cardCornerRadius
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(shape.fill(WaxLook.cardFill(colorScheme: colorScheme, contrast: contrast)))
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(
+                    WaxLook.cardRim(colorScheme: colorScheme, contrast: contrast),
+                    lineWidth: contrast == .increased ? 1 : 0.5)
+            }
+    }
+}
+
+extension View {
+    /// Puts the view on a card on the window's glass, clipped to its rounded corners.
+    func waxCard(cornerRadius: CGFloat = WaxLook.cardCornerRadius) -> some View {
+        modifier(WaxCardModifier(cornerRadius: cornerRadius))
+    }
+}
+
+/// A small grey cap showing a keyboard shortcut next to what it opens, like ⌘K beside Search.
+struct WaxShortcutCap: View {
+    let shortcut: CommandShortcut
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(verbatim: shortcut.displayChips.joined())
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, WaxLook.capHorizontalPadding)
+            .frame(height: WaxLook.capHeight)
+            .background(
+                RoundedRectangle(cornerRadius: WaxLook.capCornerRadius, style: .continuous)
+                    .fill(WaxLook.capFill(colorScheme: colorScheme))
+            )
+            .fixedSize()
+    }
+}
+
+/// A piece of glass floating over the window: rounded, inset from the edges, with a light rim
+/// and a soft shadow. The player bar sits on one.
+struct WaxFloatingGlass<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: WaxLook.floatingGlassCornerRadius, style: .continuous)
+        content
+            .background {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                } else {
+                    ZStack {
+                        shape.fill(.thinMaterial)
+                        shape.fill(WaxLook.floatingGlassFill(colorScheme: colorScheme))
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                ZStack {
+                    shape.strokeBorder(
+                        WaxLook.floatingGlassRim(colorScheme: colorScheme, contrast: contrast),
+                        lineWidth: contrast == .increased ? 1.5 : 0.5)
+                    // The light along the top edge.
+                    shape.inset(by: 0.5)
+                        .stroke(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: WaxLook.glassHighlight(colorScheme: colorScheme), location: 0),
+                                    .init(color: .clear, location: 0.3),
+                                ],
+                                startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.5)
+                }
+                .allowsHitTesting(false)
+            }
+            .shadow(
+                color: reduceTransparency ? .clear : WaxLook.floatingGlassShadow(colorScheme: colorScheme),
+                radius: WaxLook.floatingGlassShadowRadius, y: WaxLook.floatingGlassShadowY)
+    }
+}

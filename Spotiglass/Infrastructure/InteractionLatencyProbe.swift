@@ -243,6 +243,29 @@ final class InteractionLatencyProbe {
                 }
             ),
             Step(
+                id: "playback.like",
+                title: "Click the heart in the player bar",
+                prepare: { probe in
+                    await probe.waitUntil { $0.browser?.nowPlayingLike.canLike == true }
+                },
+                // Shown once the heart turns: it does before the service answers (#976).
+                start: { probe in
+                    guard let like = probe.browser?.nowPlayingLike else { return nil }
+                    let was = like.isLiked == true
+                    guard
+                        probe.click(label: [
+                            SpotiglassL10n.string("playback.controls.like"),
+                            SpotiglassL10n.string("playback.controls.unlike"),
+                        ])
+                    else { return nil }
+                    return { (like.isLiked == true) != was }
+                },
+                // The service's answer comes in before the next try, so each try starts settled.
+                finish: { probe in
+                    _ = await probe.waitUntil { $0.browser?.nowPlayingLike.isUpdating == false }
+                }
+            ),
+            Step(
                 id: "palette.open",
                 title: "⌘K opens the command palette",
                 start: { probe in
@@ -1410,8 +1433,8 @@ final class InteractionLatencyProbe {
         else { return nil }
         let frame = bar.convert(bar.bounds, to: nil)
         let artworkFrame = artwork.convert(artwork.bounds, to: nil)
-        // The bar sits inside a margin, and its row inside a padding, of the same size.
-        let inset = 2 * SpotiglassDesign.spacingM
+        // The bar sits inside a margin, and its row inside a padding (#976).
+        let inset = SpotiglassDesign.spacingM + SpotiglassDesign.spacingS
         return (frame.maxX - inset, artworkFrame.midY)
     }
 

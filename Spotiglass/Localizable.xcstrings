@@ -18826,6 +18826,75 @@
         }
       }
     },
+    "playback.controls.like": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Lieblingssongs hinzufügen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añadir a Tus me gusta"
+          }
+        }
+      }
+    },
+    "playback.controls.like.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fügt den laufenden Titel zu den Lieblingssongs hinzu oder entfernt ihn."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds the song that is playing to Liked Songs, or removes it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añade la canción que suena a Tus me gusta, o la quita."
+          }
+        }
+      }
+    },
+    "playback.controls.unlike": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Lieblingssongs entfernen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Liked Songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar de Tus me gusta"
+          }
+        }
+      }
+    },
     "settings.eq.removeDriver": {
       "extractionState": "manual",
       "localizations": {

@@ -414,9 +414,11 @@ final class PlaylistBrowserHomeFeedTests: XCTestCase {
 
         XCTAssertEqual(greeting.style, .pageTitle)
         XCTAssertEqual(section.style, .section)
-        XCTAssertEqual(greeting.style.textStyle, .largeTitle)
-        XCTAssertEqual(section.style.textStyle, .title2)
-        XCTAssertEqual(greeting.style.font, .largeTitle.weight(.bold))
-        XCTAssertEqual(section.style.font, .title2.weight(.bold))
+        // The title sits next to its icon in the header style, the sections are small grey
+        // labels under it (#976); the title still reads larger than a section.
+        XCTAssertEqual(greeting.style.textStyle, .title3)
+        XCTAssertEqual(section.style.textStyle, .callout)
+        XCTAssertEqual(greeting.style.font, .title3.weight(.semibold))
+        XCTAssertEqual(section.style.font, .callout.weight(.semibold))
     }
 }

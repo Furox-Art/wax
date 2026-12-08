@@ -501,11 +501,16 @@ final class PlaybackChromeViewsTests: XCTestCase {
             let scrubber = try XCTUnwrap(order.firstIndex(of: "Playback progress"), "\(order)")
             let lyrics = try XCTUnwrap(
                 order.firstIndex(of: SpotiglassL10n.string("playback.controls.lyrics")), "\(order)")
+            let repeatButton = try XCTUnwrap(
+                order.firstIndex(of: SpotiglassL10n.string("playback.repeat.off")), "\(order)")
             let previous = try XCTUnwrap(
                 order.firstIndex(of: SpotiglassL10n.string("playback.controls.previous")), "\(order)")
             let next = try XCTUnwrap(order.firstIndex(of: "Next track"), "\(order)")
-            XCTAssertLessThan(lyrics, previous, "Lyrics comes before Previous at \(width): \(order)")
+            // Repeat, Previous, play/pause, Next and Like in one row; Lyrics sits at the right
+            // end with the device menu (#976).
+            XCTAssertLessThan(repeatButton, previous, "Repeat comes before Previous at \(width): \(order)")
             XCTAssertLessThan(previous, next, "at \(width): \(order)")
+            XCTAssertGreaterThan(lyrics, next, "Lyrics comes after Next at \(width): \(order)")
             XCTAssertGreaterThan(scrubber, next, "at \(width) the scrubber comes after the buttons: \(order)")
         }
     }
@@ -1149,7 +1154,8 @@ final class PlaybackChromeViewsTests: XCTestCase {
     }
 
     func testPlaybackTransportLayoutAtWindowMinimumKeepsScrubberUsable() throws {
-        for size in [CGSize(width: 520, height: 360), CGSize(width: 760, height: 500)] {
+        // 880: a bar beside the sidebar in a 1200 pt window, the size it floats at most often.
+        for size in [CGSize(width: 520, height: 360), CGSize(width: 880, height: 500)] {
             let controller = ViewTestHost.host(
                 PlaybackControlsView(
                     viewModel: makePlayingPlayback(),
@@ -1177,8 +1183,8 @@ final class PlaybackChromeViewsTests: XCTestCase {
                 "Scrubber collapsed at \(size)"
             )
             // The narrowest window has room for the compact volume button
-            // only; at 760 pt the slider fits beside the device menu, clear of
-            // the scrubber's row between the two sides (#538).
+            // only; at 880 pt the slider fits beside Lyrics and the device menu,
+            // clear of the scrubber's row between the two sides (#538, #976).
             let volumeRole = size.width < 600 ? "AXButton" : "AXSlider"
             XCTAssertTrue(
                 elements.contains { $0.role == volumeRole && $0.axDescription == "Playback volume" },
@@ -1769,6 +1775,147 @@ final class PlaybackChromeViewsTests: XCTestCase {
     private func allNSButtons(in view: NSView) -> [NSButton] {
         let own = view as? NSButton
         return (own.map { [$0] } ?? []) + view.subviews.flatMap { allNSButtons(in: $0) }
+    }
+
+    // MARK: - The Wax look (#976)
+
+    /// The bar floats beside the sidebar only while the column there holds it at its narrowest.
+    /// In a window just wide enough for the sidebar and the page, the bar laid out wider than the
+    /// page's column and was cut off at both ends; it runs across the whole window there instead.
+    /// So the width the placement goes by must hold the real bar.
+    func testPlayerBarFitsTheWidthItFloatsBesideTheSidebarAt() {
+        let browser = PlaylistBrowserViewModel(
+            api: MockBrowsingAPI(playlistResults: [], trackResults: [:]), cache: MockBrowsingCache())
+        let view = PlaybackControlsView(
+            viewModel: makePlayingPlayback(),
+            isLyricsPresented: .constant(false),
+            openArtist: { _ in },
+            likeModel: browser.nowPlayingLike
+        )
+        let controller = ViewTestHost.host(view, size: CGSize(width: 900, height: 160))
+        let narrowest = controller.sizeThatFits(in: CGSize(width: 0, height: 400)).width
+        XCTAssertLessThanOrEqual(narrowest, PlaybackTransportLayoutPolicy.floatingBarMinimumWidth)
+        // Not far below it either, or the bar would leave the page's column for nothing.
+        XCTAssertGreaterThan(
+            narrowest, PlaybackTransportLayoutPolicy.floatingBarMinimumWidth - SpotiglassDesign.spacingXL)
+    }
+
+    func testPlayerBarRunsUnderTheSidebarOnlyWhenThePageIsTooNarrowForIt() {
+        let sidebar = SpotiglassDesign.sidebarWidth
+        let roomy = PlayerBarPlacement.placement(sidebarWidth: sidebar, browserWidth: 1200, isSidebarShown: true)
+        XCTAssertEqual(roomy.leadingInset, sidebar)
+        XCTAssertFalse(roomy.coversSidebar)
+        // The narrowest window that still shows the sidebar beside the page.
+        let narrow = PlayerBarPlacement.placement(
+            sidebarWidth: sidebar,
+            browserWidth: SpotiglassDesign.playlistSidebarAndDetailMinWidth(sidebarWidth: sidebar),
+            isSidebarShown: true
+        )
+        XCTAssertEqual(narrow.leadingInset, 0)
+        XCTAssertTrue(narrow.coversSidebar, "the sidebar keeps its last rows clear of the bar")
+        let hidden = PlayerBarPlacement.placement(sidebarWidth: sidebar, browserWidth: 760, isSidebarShown: false)
+        XCTAssertEqual(hidden.leadingInset, 0)
+        XCTAssertFalse(hidden.coversSidebar)
+
+        let placement = PlayerBarPlacement()
+        placement.update(sidebarWidth: sidebar, browserWidth: 1200, isSidebarShown: true)
+        XCTAssertEqual(placement.leadingInset, sidebar)
+        placement.update(browserWidth: 760)
+        XCTAssertEqual(placement.leadingInset, 0)
+        XCTAssertTrue(placement.coversSidebar)
+        placement.update(isSidebarShown: false)
+        XCTAssertFalse(placement.coversSidebar)
+    }
+
+    /// The heart beside Next fills on the press, before the service has answered, and the song
+    /// that plays goes into Liked Songs through the same work as a song menu's item.
+    func testHeartLikesTheSongPlayingAndShowsItAtOnce() async {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            saveTracksHandler: { _ in
+                for await _ in gate { break }
+            },
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
+        )
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let like = browser.nowPlayingLike
+        like.follow(Self.midnightCity())
+        XCTAssertTrue(like.canLike)
+        let known = await AppKitTestSupport.settle(until: { like.isLiked == false })
+        XCTAssertTrue(known, "the heart asks whether the song is liked")
+
+        like.toggle()
+        XCTAssertEqual(like.isLiked, true, "the heart fills on the press")
+        XCTAssertTrue(like.isUpdating)
+
+        open.yield()
+        open.finish()
+        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
+        XCTAssertTrue(answered)
+        XCTAssertEqual(api.saveTracksCalls, [["midnight"]])
+        XCTAssertEqual(like.isLiked, true)
+    }
+
+    func testHeartGoesBackWhenTheServiceRefusesTheLike() async {
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            saveTracksHandler: { _ in throw URLError(.notConnectedToInternet) },
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
+        )
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let like = browser.nowPlayingLike
+        like.follow(Self.midnightCity())
+        _ = await AppKitTestSupport.settle(until: { like.isLiked == false })
+
+        like.toggle()
+        XCTAssertEqual(like.isLiked, true)
+        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
+        XCTAssertTrue(answered)
+        XCTAssertEqual(like.isLiked, false, "the heart shows what the library really holds")
+    }
+
+    /// A second press while the first like is on its way started an unlike beside it: the two
+    /// could land in either order, and the first answer cleared what the second showed.
+    func testHeartIgnoresAPressWhileTheLastOneIsOnItsWay() async {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            saveTracksHandler: { _ in
+                for await _ in gate { break }
+            },
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
+        )
+        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
+        let like = browser.nowPlayingLike
+        like.follow(Self.midnightCity())
+        _ = await AppKitTestSupport.settle(until: { like.isLiked == false })
+
+        like.toggle()
+        like.toggle()
+        XCTAssertEqual(like.isLiked, true, "the second press changes nothing")
+        open.yield()
+        open.finish()
+        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
+        XCTAssertTrue(answered)
+        XCTAssertEqual(api.saveTracksCalls, [["midnight"]])
+        XCTAssertEqual(api.removeSavedTracksCalls, [], "no unlike went out beside the like")
+        XCTAssertEqual(like.isLiked, true)
+    }
+
+    /// An episode or a local file can't go into Liked Songs: the heart stays, greyed and off.
+    func testHeartIsOffForWhatCantBeLiked() {
+        let browser = PlaylistBrowserViewModel(
+            api: MockBrowsingAPI(playlistResults: [], trackResults: [:]), cache: MockBrowsingCache())
+        let like = browser.nowPlayingLike
+        like.follow(
+            PlaybackNowPlaying(
+                name: "An episode", artists: ["A show"], albumName: nil, albumID: nil, albumArtURL: nil,
+                durationMilliseconds: 60_000, positionMilliseconds: 0, uri: "spotify:episode:e1"))
+        XCTAssertFalse(like.canLike)
+        XCTAssertNil(like.isLiked)
+        like.follow(nil)
+        XCTAssertFalse(like.canLike)
     }
 
     private func makePlayingPlayback(

@@ -304,8 +304,12 @@ private struct HomeGreetingHeader: View {
 
     var body: some View {
         TimelineView(HomeGreetingSchedule(calendar: clock.calendar)) { context in
-            HomeSectionHeader(
-                title: viewModel.homeGreeting(now: context.date, calendar: clock.calendar), style: .pageTitle)
+            // The page's title next to its icon, as in the sidebar (#976).
+            HStack(spacing: WaxLook.pageTitleSpacing) {
+                WaxIconTile(systemImage: "house.fill", color: .blue, size: WaxLook.pageTileSize)
+                HomeSectionHeader(
+                    title: viewModel.homeGreeting(now: context.date, calendar: clock.calendar), style: .pageTitle)
+            }
         }
         // A new identity drops the entries already scheduled for the old time zone.
         .id(clock.generation)

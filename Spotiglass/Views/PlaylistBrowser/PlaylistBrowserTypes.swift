@@ -21,12 +21,15 @@ final class BrowserWidthSampler {
     /// sidebar's drag limit, worked out from it, let a drag push the split view past the window.
     var trailingCommit: Timer?
     let sidebarDragLimit = SidebarDragLimit()
+    let playerBarPlacement = PlayerBarPlacement()
 
-    /// Takes `width` as the committed one and moves the sidebar's drag limit along.
+    /// Takes `width` as the committed one and moves the sidebar's drag limit and the player bar
+    /// along.
     func commit(width: CGFloat, at time: CFAbsoluteTime) {
         committedWidth = width
         lastCommitTime = time
         sidebarDragLimit.update(browserWidth: width)
+        playerBarPlacement.update(browserWidth: width)
     }
 
     /// Takes the latest measured width as the committed one (when a panel opens or closes).
@@ -43,6 +46,75 @@ final class SidebarDragLimit: ObservableObject {
     func update(browserWidth width: CGFloat) {
         guard abs(width - browserWidth) >= 0.5 else { return }
         browserWidth = width
+    }
+}
+
+/// Where the player bar floats (#976): beside the sidebar, over the page and the queue, when that
+/// column is wide enough for the bar at its narrowest; across the whole window otherwise, over the
+/// sidebar's bottom as it always was. Its own object, so a change moves the bar and the sidebar's
+/// clearance and doesn't run the browser.
+final class PlayerBarPlacement: ObservableObject {
+    /// How far the bar starts from the window's leading edge: the sidebar's width, or 0.
+    @Published private(set) var leadingInset: CGFloat = 0
+    /// True while the bar runs under the sidebar, which then keeps its rows clear of it.
+    @Published private(set) var coversSidebar = false
+
+    private var sidebarWidth: CGFloat = SpotiglassDesign.sidebarWidth
+    private var browserWidth: CGFloat = 2000
+    private var isSidebarShown = true
+
+    /// The column beside the sidebar needs this much room for the bar to float in it.
+    static let minimumColumnWidth = PlaybackTransportLayoutPolicy.floatingBarMinimumWidth
+
+    /// `animated`: the sidebar is sliding in or out, and the bar moves along with it.
+    func update(
+        sidebarWidth: CGFloat? = nil, browserWidth: CGFloat? = nil, isSidebarShown: Bool? = nil,
+        animated: Bool = false
+    ) {
+        if let sidebarWidth { self.sidebarWidth = sidebarWidth }
+        if let browserWidth { self.browserWidth = browserWidth }
+        if let isSidebarShown { self.isSidebarShown = isSidebarShown }
+        let placement = Self.placement(
+            sidebarWidth: self.sidebarWidth, browserWidth: self.browserWidth, isSidebarShown: self.isSidebarShown)
+        guard abs(placement.leadingInset - leadingInset) >= 0.5 || placement.coversSidebar != coversSidebar else {
+            return
+        }
+        let apply = {
+            self.leadingInset = placement.leadingInset
+            self.coversSidebar = placement.coversSidebar
+        }
+        if animated {
+            withAnimation(.smooth(duration: 0.25), apply)
+        } else {
+            apply()
+        }
+    }
+
+    static func placement(
+        sidebarWidth: CGFloat, browserWidth: CGFloat, isSidebarShown: Bool
+    ) -> (leadingInset: CGFloat, coversSidebar: Bool) {
+        guard isSidebarShown else { return (0, false) }
+        return browserWidth - sidebarWidth >= minimumColumnWidth ? (sidebarWidth, false) : (0, true)
+    }
+}
+
+/// The player bar where ``PlayerBarPlacement`` puts it. Only this runs again when it moves.
+struct FloatingPlayerBarSlot<Bar: View>: View {
+    @ObservedObject var placement: PlayerBarPlacement
+    let bar: Bar
+
+    var body: some View {
+        bar.padding(.leading, placement.leadingInset)
+    }
+}
+
+/// Keeps the sidebar's last rows clear of the player bar while the bar runs under it.
+struct SidebarPlayerBarClearance: ViewModifier {
+    @ObservedObject var placement: PlayerBarPlacement
+    let barHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        content.modifier(PlayerBarClearance(barHeight: placement.coversSidebar ? barHeight : 0))
     }
 }
 

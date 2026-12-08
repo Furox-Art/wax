@@ -28,6 +28,8 @@ struct PlaylistBrowserSidebar: View {
     let pinDroppedTransfers: ([PinnedItemTransfer]) -> Bool
     /// Pinned above the list, under the window buttons: the service switcher (#373).
     var header: AnyView? = nil
+    /// Where Search reads the shortcut it shows beside it; without one it shows none.
+    var keymapStore: CommandPaletteKeymapStore? = nil
 
     var body: some View {
         #if DEBUG
@@ -40,7 +42,7 @@ struct PlaylistBrowserSidebar: View {
                     // Home follow in the order the user dragged them into (pins above Home by
                     // default). Outside the `ForEach` (and `LibrarySidebarOrder`), so it stays on
                     // top and never joins the drag-to-reorder group.
-                    SidebarDestinationRow(titleKey: "browser.search", systemImage: "magnifyingglass")
+                    SearchSidebarRow(keymapStore: keymapStore)
                         .tag(SidebarSelection.search)
                     PinnedItemsReader { store in
                         libraryRows(store)
@@ -100,6 +102,9 @@ struct PlaylistBrowserSidebar: View {
             }
             .listStyle(.sidebar)
             .tint(SpotiglassDesign.controlAccent)
+            // The window's glass, a touch lighter, in place of the system's sidebar material (#976).
+            .scrollContentBackground(.hidden)
+            .background { WaxWindowGlass(region: .sidebar).ignoresSafeArea() }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let header {
                     HStack(spacing: 0) {

@@ -357,6 +357,34 @@ final class PlaylistBrowserLibraryEditsTests: XCTestCase {
         XCTAssertEqual(viewModel.savedTrackState(for: "699902614"), false)
     }
 
+    /// The player bar's heart asks the same way (#976). It stays full while the box is open, not
+    /// empty, then full again, then empty once confirmed; and it empties when the removal is done.
+    func testHeartStaysFullWhileTheUnlikeAsks() async throws {
+        let api = LibraryEditsMockAPI(edits: .all)
+        api.knownStatuses["699902614"] = true
+        let viewModel = await makeViewModel(api)
+        let like = viewModel.nowPlayingLike
+        like.follow(
+            PlaybackNowPlaying(
+                name: "Song", artists: ["Kraftwerk"], albumName: nil, albumID: nil, albumArtURL: nil,
+                durationMilliseconds: 1000, positionMilliseconds: 0, uri: "applemusic:song:699902614"))
+        XCTAssertEqual(like.isLiked, true)
+
+        like.toggle()
+        let asked = await AppKitTestSupport.settle(until: { viewModel.pendingLibraryRemoval != nil })
+        XCTAssertTrue(asked, "the unlike asks first")
+        XCTAssertEqual(like.isLiked, true, "the heart stays full while the box is open")
+        XCTAssertFalse(like.isUpdating)
+        XCTAssertEqual(api.calls, [])
+
+        let removal = try XCTUnwrap(viewModel.pendingLibraryRemoval)
+        viewModel.pendingLibraryRemoval = nil
+        await viewModel.confirmLibraryRemoval(removal)
+        XCTAssertEqual(api.calls, ["removeSavedTracks(699902614)"])
+        let emptied = await AppKitTestSupport.settle(until: { like.isLiked == false })
+        XCTAssertTrue(emptied, "the heart empties once the removal went through")
+    }
+
     /// A song removed from the library leaves every playlist it was in. A playlist's kept track
     /// list must go too, or reopening it shows the removed song (#442).
     func testRemovingASongFromTheLibraryDropsKeptPlaylistTracks() async throws {

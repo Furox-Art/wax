@@ -29,7 +29,6 @@ struct PlaylistBrowserDetailWithQueueSplit<Main: View, Queue: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             mainColumn
-                .background(.background)
                 .frame(minWidth: SpotiglassDesign.detailColumnMinWidth)
                 .layoutPriority(1)
                 .onHover { hovering in
@@ -99,7 +98,6 @@ struct QueuePanelColumn: View {
             },
             prepareMenus: { browserViewModel.prepareTrackMenus(for: $0, on: .queue) }
         )
-        .background(.background)
         .frame(
             minWidth: SpotiglassDesign.queuePanelMinWidth,
             idealWidth: SpotiglassDesign.sidebarWidth,

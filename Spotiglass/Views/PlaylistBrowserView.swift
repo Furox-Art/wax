@@ -208,9 +208,9 @@ struct PlaylistBrowserView: View {
                     moveLibraryRows(fromOffsets: source, toOffset: destination)
                 },
                 pinDroppedTransfers: pinDroppedTransfers,
-                header: sidebarHeader
+                header: sidebarHeader,
+                keymapStore: commandPaletteManager.keymapStore
             )
-            .modifier(PlayerBarClearance(barHeight: playerBarHeight))
             // The system toggle collapses the split view on its own: in a narrow window it
             // squeezed the sidebar in and cut it off. This button runs Show/Hide Sidebar,
             // like ⌘S, ⌃⌘S and the View menu, so all of them behave the same (#436).
@@ -224,6 +224,9 @@ struct PlaylistBrowserView: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { _, width in
                 recordPlaylistSidebarWidth(width)
             }
+            .modifier(
+                SidebarPlayerBarClearance(placement: browserWidthSampler.playerBarPlacement, barHeight: playerBarHeight)
+            )
             .modifier(PlaylistSidebarColumnWidth(limit: browserWidthSampler.sidebarDragLimit, queuePanel: queuePanel))
         } detail: {
             PlaylistBrowserDetailWithQueueSplit(
@@ -268,6 +271,10 @@ struct PlaylistBrowserView: View {
                 )
                 .modifier(PlayerBarClearance(barHeight: playerBarHeight))
             }
+            // The bar over a page with a title drew its own opaque strip with a line under it,
+            // across the window's glass (#976). Hidden, it is the same as on Home, which shows no
+            // title: the glass runs up to the window's top edge.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             // The bar's items belong to the detail column, outside its `.disabled` page so Close
             // Lyrics stays usable while the lyrics cover it. The title is what pushed them to the
             // bar's trailing edge; without it on Home they slid over next to the sidebar button
@@ -292,33 +299,36 @@ struct PlaylistBrowserView: View {
                 )
             }
         }
-        // The bar floats over the bottom of the columns instead of taking a row of its own
-        // under them: that row was an opaque strip where the sidebar's glass and the lyrics
-        // backdrop stopped in a hard line (#471, #474). The columns run the full height and
-        // their scrolling content keeps clear of the bar through a bottom inset of the bar's
-        // height that each column sets itself (``PlayerBarClearance``). As a safe-area bar it
-        // also gets the system's scroll edge effect, so rows passing under it soften instead
-        // of showing sharp in the gap below it.
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            Group {
-                switch playbackMode {
-                case .live:
-                    BrowserTransportBar(
-                        playbackViewModel: playbackViewModel,
-                        lyricsPresentation: lyricsOverlay.chromePresentation,
-                        isLyricsPresented: isLyricsPresentedBinding,
-                        openArtist: { target in
-                            openArtistFromTapTarget(target)
-                        }
-                    )
-                    .equatable()
-                case .unavailable(let message):
-                    PlaybackUnavailableBar(message: message)
+        // The bar floats over the bottom of the window as a piece of glass (#976): beside the
+        // sidebar, over the page and the queue, while that column has room for it, and across the
+        // whole window in a narrow one (``PlayerBarPlacement``). It doesn't take a row of its own
+        // under the columns: that row was an opaque strip where the glass stopped in a hard line
+        // (#471, #474). The columns run the full height and keep their content clear of the bar
+        // themselves (``PlayerBarClearance``). An overlay, not a safe-area bar: a safe-area bar's
+        // edge effect drew a flat band with a hard line along its top across the page.
+        .overlay(alignment: .bottom) {
+            FloatingPlayerBarSlot(
+                placement: browserWidthSampler.playerBarPlacement,
+                bar: Group {
+                    switch playbackMode {
+                    case .live:
+                        BrowserTransportBar(
+                            playbackViewModel: playbackViewModel,
+                            lyricsPresentation: lyricsOverlay.chromePresentation,
+                            isLyricsPresented: isLyricsPresentedBinding,
+                            likeModel: viewModel.nowPlayingLike,
+                            openArtist: { target in
+                                openArtistFromTapTarget(target)
+                            }
+                        )
+                        .equatable()
+                    case .unavailable(let message):
+                        PlaybackUnavailableBar(message: message)
+                    }
                 }
-            }
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { playerBarHeight = $0 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { playerBarHeight = $0 }
+            )
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
     }
 
     private var browserChrome: some View {
@@ -340,7 +350,9 @@ struct PlaylistBrowserView: View {
                     commandPaletteManager: commandPaletteManager
                 )
             }
-            .background(.background)
+            // The whole window is warm glass that picks up the wallpaper (#976); the columns
+            // draw no background of their own over it.
+            .background { WaxWindowGlass().ignoresSafeArea() }
             // An empty title left the window untitled: blank in the Window menu, in
             // Mission Control and to assistive tech, while the Settings window was
             // correctly named (#161). The title is the current location rather than
@@ -523,8 +535,18 @@ struct PlaylistBrowserView: View {
                     playlistColumnVisibility = .all
                 }
             }
-            .onChange(of: playlistColumnVisibility, initial: true) { _, newValue in
+            .onChange(of: playlistColumnVisibility, initial: true) { oldValue, newValue in
                 viewModel.isSidebarShown = newValue != .detailOnly
+                // After the frame that starts the sidebar moving, so the bar's new width doesn't
+                // hold that frame back (#976); the bar then moves with the sidebar.
+                let placement = browserWidthSampler.playerBarPlacement
+                if oldValue == newValue {
+                    placement.update(isSidebarShown: newValue != .detailOnly)
+                } else {
+                    MainRunLoop.afterThisFrame {
+                        placement.update(isSidebarShown: newValue != .detailOnly, animated: true)
+                    }
+                }
             }
             .onChange(of: playlistColumnVisibility) { _, newValue in
                 // After the frame: the manager re-renders the whole window and the menu bar (#672).
@@ -638,12 +660,16 @@ struct LyricsCoveredPage: Equatable {
 /// inset doesn't raise the column's minimum height: the bar's height depends on the window's
 /// size, and a column minimum that followed the bar fed back into the window's size limits and
 /// never settled in narrow windows.
+///
+/// Since #976 the column ends where the bar starts instead of scrolling on under it: the bar is a
+/// piece of glass floating with a gap around it, and rows passing through that gap showed sharp
+/// below and beside the bar.
 struct PlayerBarClearance: ViewModifier {
     let barHeight: CGFloat
 
     func body(content: Content) -> some View {
         content
-            .safeAreaPadding(.bottom, barHeight)
+            .padding(.bottom, barHeight)
             .frame(minHeight: 0, maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .bottom)
     }
@@ -661,13 +687,15 @@ private struct BrowserTransportBar: View, Equatable {
     /// The Lyrics buttons show whether they are open and follow that themselves (#674).
     let lyricsPresentation: LyricsPresentationState
     let isLyricsPresented: Binding<Bool>
+    /// The heart beside Next, which follows the song itself (#976).
+    let likeModel: NowPlayingLikeModel
     let openArtist: (ArtistTapTarget) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         MainActor.assumeIsolated {
             // Not whether the lyrics show: the bar's Lyrics buttons follow that through
             // `lyricsPresentation`, and the browser no longer runs when they open (#674).
-            lhs.playbackViewModel === rhs.playbackViewModel
+            lhs.playbackViewModel === rhs.playbackViewModel && lhs.likeModel === rhs.likeModel
         }
     }
 
@@ -683,7 +711,8 @@ private struct BrowserTransportBar: View, Equatable {
             isLyricsPresented: isLyricsPresented,
             openArtist: openArtist,
             lyricsPresentation: lyricsPresentation,
-            otherService: transport === playbackViewModel ? nil : transport.service
+            otherService: transport === playbackViewModel ? nil : transport.service,
+            likeModel: likeModel
         )
     }
 }
