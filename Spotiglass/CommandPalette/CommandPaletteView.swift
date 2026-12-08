@@ -130,7 +130,7 @@ struct CommandPaletteView: View {
         ZStack(alignment: .top) {
             CommandPaletteBackdropView(
                 backdropBlur: settingsStore.settings.commandPalette.backdropBlur,
-                onDismiss: { viewModel.hide() }
+                onDismiss: { viewModel.dismiss() }
             )
 
             VStack(spacing: 0) {

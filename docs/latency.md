@@ -164,7 +164,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `playback.repeat` | ⌥⌘R changes repeat | 41-58 → 25-34 | 44-60 → 26-43 | #730 (was never) |
 | `palette.open` | ⌘K opens the command palette | 79 → 26 | 88 → 36 | #671 |
 | `palette.type` | Typing a letter in the palette | 71* → 41 | never → 44 | #671 |
-| `palette.close` | Esc closes the palette | 72 → 37 → 29-42 | 78 → 46 → 37-43 | #671, #949 (focus goes back to the page after esc's frame; 9 runs at loads of 4-200) |
+| `palette.close` | Esc closes the palette | 72 → 37 → 29-43 | 78 → 46 → 37-45 | #671, #949 (focus goes back to the page after esc's frame; 12 runs at loads of 4-200) |
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |

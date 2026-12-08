@@ -34,8 +34,16 @@ struct CommandPaletteEventMonitor: NSViewRepresentable {
 
         func start() {
             guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
                 guard let self else { return event }
+                guard event.type == .keyDown else {
+                    // A click queued behind esc keeps the focus it gives: the palette hands its own
+                    // back first, not after it (#949).
+                    MainActor.assumeIsolated { self.manager.viewModel.handFocusBackIfClosed() }
+                    return event
+                }
                 let handled = MainActor.assumeIsolated {
                     self.manager.handleKeyEvent(event)
                 }

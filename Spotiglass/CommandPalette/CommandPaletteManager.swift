@@ -346,6 +346,8 @@ final class CommandPaletteManager: ObservableObject {
     }
 
     func handleKeyEvent(_ event: NSEvent) -> Bool {
+        // A key queued behind esc goes to the page, not the closed palette's field (#949).
+        viewModel.handFocusBackIfClosed()
         // The pop-out lyrics window answers its own transport keys (#439), even with no main
         // window open. Everything here (Escape, the palette, the browser's commands) belongs to a
         // main window and must not act on it from a window that shows none of it.
@@ -362,7 +364,7 @@ final class CommandPaletteManager: ObservableObject {
                 return false
             }
             if viewModel.isPresented {
-                viewModel.hide()
+                viewModel.dismiss()
                 return true
             }
             // The sidebar and the queue stay usable next to the lyrics (#438): Escape in a

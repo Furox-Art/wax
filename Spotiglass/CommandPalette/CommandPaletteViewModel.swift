@@ -64,8 +64,8 @@ final class CommandPaletteViewModel: ObservableObject {
     /// Called as the palette opens, before its field takes focus: remembers what had focus in the
     /// window it opens over and returns how to hand that back when it closes (#501).
     var rememberFocus: () -> (() -> Void)? = { nil }
-    /// Hands focus back to what had it before the palette opened, right after the frame that hides
-    /// the panel (``hide()``). Still set while that is pending, so a ⌘K before it ran keeps it.
+    /// Hands focus back to what had it before the palette opened. After esc it waits for the frame
+    /// that hides the panel (``dismiss()``), and a ⌘K before it ran keeps it.
     private(set) var restoreFocus: (() -> Void)?
     /// Hands the current catalog query off to the dedicated Search view. When
     /// `nil` (no browser host wired) the "Show all results" row is omitted.
@@ -310,21 +310,37 @@ final class CommandPaletteViewModel: ObservableObject {
     /// field and list first, which held esc's frame back past 50 ms (#671). Signing out and
     /// closing the window empty it too (``reset()``).
     ///
-    /// Focus goes back to the page right after the frame that hides the panel: moved inside it,
-    /// the palette's field resigning and the page's control taking focus were laid out and drawn
-    /// in esc's frame too, 10-15 ms that took it over 50 ms under load (#949). The run loop runs it
-    /// before it takes the next event, so a key pressed after esc still reaches the page.
+    /// Focus goes back to the page at once: a command that ran from the palette (Show Lyrics,
+    /// Show all results) moves it on from there, so it has to be back on the page first. Esc
+    /// closes it with ``dismiss()``.
     func hide() {
+        close()
+        handFocusBackIfClosed()
+    }
+
+    /// Esc, or a click beside the panel: closes it and hands focus back to the page right after the
+    /// frame that hides the panel. Moved inside it, the palette's field resigning and the page's
+    /// control taking focus were laid out and drawn in esc's frame too, 10-15 ms that took it over
+    /// 50 ms under load (#949). A key or click that comes before that (queued behind esc while the
+    /// app was busy) hands it back first (``handFocusBackIfClosed()``), so it reaches the page.
+    func dismiss() {
+        close()
+        guard restoreFocus != nil else { return }
+        MainRunLoop.afterThisFrame { [weak self] in self?.handFocusBackIfClosed() }
+    }
+
+    /// Gives focus back to what had it before the palette opened, when the palette has closed and
+    /// hasn't yet. Opened again before that (esc and ⌘K queued together), it keeps focus.
+    func handFocusBackIfClosed() {
+        guard !isPresented, let restoreFocus else { return }
+        self.restoreFocus = nil
+        restoreFocus()
+    }
+
+    private func close() {
         isPresented = false
         searchTask?.cancel()
         searchTask = nil
-        guard restoreFocus != nil else { return }
-        MainRunLoop.afterThisFrame { [weak self] in
-            // Opened again in the same turn (esc and ⌘K queued together): the palette keeps focus.
-            guard let self, !self.isPresented, let restoreFocus = self.restoreFocus else { return }
-            self.restoreFocus = nil
-            restoreFocus()
-        }
     }
 
     /// Closes the panel and forgets what was typed and found in it, for a sign-out or a window
