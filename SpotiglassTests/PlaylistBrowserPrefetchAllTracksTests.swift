@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import ViewInspector
 import XCTest
@@ -188,6 +189,47 @@ final class PlaylistBrowserPrefetchAllTracksTests: XCTestCase {
         XCTAssertEqual(progress.completed, 1)
         XCTAssertEqual(progress.skipped, 0)
         XCTAssertEqual(progress.failed, 0)
+    }
+
+    /// The menu bar shows only whether a load runs ("Load All Your Songs" or "Stop Loading Songs"),
+    /// yet every progress update of a run reached it through the scene's palette manager and
+    /// rebuilt it, plus a menu bar lookup each (#1006). Replays a whole run the way the browser
+    /// forwards it and counts what reaches the menu bar.
+    func testALoadOfAllSongsReachesTheMenuBarOnlyWhenItStartsAndEnds() async throws {
+        let playlists = (1...8).map { PlaylistBrowsingTestFixtures.playlist(id: "p\($0)", name: "P\($0)") }
+        let cache = MockBrowsingCache(cachedPlaylists: playlists, cachedTracks: [:], playlistListCacheAge: 5)
+        let api = ConcurrencyTrackingBrowsingAPI(
+            playlists: playlists,
+            counter: ConcurrencyCounter(),
+            trackFactory: { id in [PlaylistBrowsingTestFixtures.track(id: "\(id)-fetched")] },
+            savedTracksFactory: { MusicSavedTracksResult(tracks: [], totalAvailable: 0) }
+        )
+        let vm = PlaylistBrowserViewModel(api: api, cache: cache)
+        seed(vm, with: playlists)
+        let manager = CommandPaletteManager()
+
+        // What `PlaylistBrowserView` does with every progress update.
+        var forwarded: [PrefetchAllPlaylistsProgress] = []
+        let forwarding = vm.$prefetchAllPlaylistsProgress.dropFirst().sink { progress in
+            if let progress { forwarded.append(progress) }
+            manager.setPrefetchProgress(progress)
+        }
+        var menuBarChanges = 0
+        var titles: [Bool] = []
+        let menuBar = manager.objectWillChange.sink { menuBarChanges += 1 }
+        let title = manager.$isPrefetchRunning.dropFirst().sink { titles.append($0) }
+        defer { [forwarding, menuBar, title].forEach { $0.cancel() } }
+
+        await vm.runBulkPlaylistTrackPrefetch()
+
+        XCTAssertGreaterThan(forwarded.count, 4, "the run reports progress per playlist")
+        XCTAssertEqual(titles, [true, false], "the item switches to Stop Loading Songs and back")
+        XCTAssertEqual(menuBarChanges, 2, "only the start and the end of the run change the menu bar")
+        // The palette's header still gets every count.
+        let last = try XCTUnwrap(forwarded.last)
+        XCTAssertEqual(manager.viewModel.prefetchProgress, last)
+        XCTAssertEqual(last.phase, .finished)
+        XCTAssertEqual(last.completed, 9)
     }
 
     func testToggleBulkPrefetchCancelsInFlightRun() async throws {

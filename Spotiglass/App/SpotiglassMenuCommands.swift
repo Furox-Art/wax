@@ -136,7 +136,7 @@ struct SpotiglassMenuCommands: Commands {
     }
 
     var isPrefetchInFlight: Bool {
-        activeCommandPaletteManager?.prefetchProgress?.phase == .running
+        activeCommandPaletteManager?.isPrefetchRunning ?? false
     }
 
     /// In the store's language, like every other title here: looking it up in the views' language

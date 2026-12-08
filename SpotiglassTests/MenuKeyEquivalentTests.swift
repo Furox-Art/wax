@@ -485,7 +485,7 @@ final class MenuKeyEquivalentTests: XCTestCase {
         manager.setPrefetchProgress(progress)
 
         manager.viewModel.show()
-        XCTAssertEqual(manager.prefetchProgress, progress)
+        XCTAssertTrue(manager.isPrefetchRunning)
         XCTAssertEqual(manager.viewModel.prefetchProgress, progress)
         manager.viewModel.hide()
         XCTAssertEqual(manager.viewModel.prefetchProgress, progress)
