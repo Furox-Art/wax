@@ -388,7 +388,7 @@ cp -pR "$ROOT/build/SpotiglassEQDriver.driver" "$DRIVER_DST/"
 # release looked signed, but it cannot be notarized and Gatekeeper rejects it on
 # every Mac except one that already trusts that development certificate. That is
 # why users saw "unidentified developer" on a build that appeared to be signed.
-DEVELOPER_ID_IDENTITY="${DEVELOPER_ID_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'\"' '/Developer ID Application/ { print $2; exit }')}"
+DEVELOPER_ID_IDENTITY="${DEVELOPER_ID_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'\"' '!found && /Developer ID Application/ { print $2; found = 1 }')}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-spotiglass}"
 # notarytool looks for the profile in the default keychain unless told
 # otherwise. When the profile lives in another keychain (for example one kept

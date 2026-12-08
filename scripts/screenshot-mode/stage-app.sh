@@ -27,15 +27,17 @@ fi
 # The identity `make build` signs with, found the same way as in the Makefile: LOCAL_SIGN_IDENTITY
 # when it's set, else Developer ID Application, else Apple Development, else "Spotiglass Local Dev".
 # Signing with any other one, or ad-hoc, would ask for the permission again.
+# The awk reads the whole listing: exiting at the first match closes the pipe while `security` is
+# still writing, and under pipefail its SIGPIPE ends the script with 141 (#1023).
 identity="-"
 if [ "$bundle_id" = "$real_bundle_id" ]; then
     identity="${LOCAL_SIGN_IDENTITY:-}"
     [ -n "$identity" ] || identity="$(security find-identity -v -p codesigning 2>/dev/null \
-        | awk '/Developer ID Application/ { print $2; exit }')"
+        | awk '!found && /Developer ID Application/ { print $2; found = 1 }')"
     [ -n "$identity" ] || identity="$(security find-identity -v -p codesigning 2>/dev/null \
-        | awk '/Apple Development/ { print $2; exit }')"
+        | awk '!found && /Apple Development/ { print $2; found = 1 }')"
     [ -n "$identity" ] || identity="$(security find-identity -p codesigning 2>/dev/null \
-        | awk '/"Spotiglass Local Dev"/ { print $2; exit }')"
+        | awk '!found && /"Spotiglass Local Dev"/ { print $2; found = 1 }')"
     if [ -z "$identity" ] || [ "$identity" = "-" ]; then
         echo "screenshots: --with-apple-music needs the signing identity make build signs with." >&2
         echo "  An ad-hoc copy under $real_bundle_id would take over the signed app's Apple Music" >&2

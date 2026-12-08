@@ -41,4 +41,4 @@ xcrun xccov view --report "$BUNDLE" > "$REPORT"
 # Quick "0% files in app target" summary
 echo
 echo "→ App-target files at 0% coverage (top 20 by size):"
-grep -E "/Spotiglass/.+\.swift" "$REPORT" | grep -vE "/SpotiglassTests/" | awk '/0\.00% \(0\// {print}' | head -20
+grep -E "/Spotiglass/.+\.swift" "$REPORT" | grep -vE "/SpotiglassTests/" | awk '/0\.00% \(0\// && n++ < 20'
