@@ -752,6 +752,60 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.appended.count, 1, "the album's last song plays on my phone: one song goes in after it")
     }
 
+    /// The same hand-over, but Spotify doesn't name my phone yet when Wax's first read lands: Wax
+    /// reads once more a moment later, finds my phone there and follows it (#1011).
+    func testWaxReadsOnceMoreWhenSpotifyDoesNotNameMyPhoneYet() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        await h.session.transportSyncSchedulerTask?.value
+        let readsBefore = h.playerReads
+
+        h.phoneTakesOverFromWax(namedAfter: 1)
+        await h.session.transportSyncSchedulerTask?.value
+        XCTAssertEqual(h.playerReads, readsBefore + 1, "the first read")
+        XCTAssertFalse(h.session.isRemotePlaybackActive, "Spotify doesn't name my phone yet")
+
+        let followUp = try XCTUnwrap(h.session.handOverFollowUpReadTask)
+        let armed = await h.playbackClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "Wax waits a moment before it reads again")
+        h.playbackClock.advance(by: PlaybackSessionViewModel.handOverFollowUpReadDelay)
+        await followUp.value
+        XCTAssertEqual(h.playerReads, readsBefore + 2, "one more read")
+        XCTAssertTrue(h.session.isRemotePlaybackActive, "the second read found my phone playing")
+        XCTAssertNotNil(h.session.transportPollTask, "Autoplay follows my phone: reads in the background")
+    }
+
+    /// When the second read finds nothing playing either, Wax stops there: no third read.
+    func testWaxReadsAtMostTwiceWhenNothingPlaysAfterItsPlayerStopped() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        await h.session.transportSyncSchedulerTask?.value
+        let readsBefore = h.playerReads
+
+        h.phoneTakesOverFromWax(namedAfter: 5)
+        await h.session.transportSyncSchedulerTask?.value
+        let followUp = try XCTUnwrap(h.session.handOverFollowUpReadTask)
+        let armed = await h.playbackClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "Wax waits a moment before it reads again")
+        h.playbackClock.advance(by: PlaybackSessionViewModel.handOverFollowUpReadDelay)
+        await followUp.value
+        XCTAssertEqual(h.playerReads, readsBefore + 2, "one more read")
+        XCTAssertFalse(h.session.isRemotePlaybackActive)
+        XCTAssertNil(h.session.transportPollTask, "nothing plays: no reads in the background")
+
+        h.playbackClock.advance(by: .seconds(60))
+        await Task.yield()
+        XCTAssertEqual(h.playerReads, readsBefore + 2, "no third read")
+    }
+
     /// The same hand-over with Autoplay off: nothing follows my phone from the background, so Wax
     /// doesn't read where playback went.
     func testWithAutoplayOffWaxDoesNotReadWhenMyPhoneTakesOverInTheBackground() async throws {
@@ -765,6 +819,7 @@ final class SpotifyAutoplayTests: XCTestCase {
 
         h.phoneTakesOverFromWax()
         XCTAssertNil(h.session.transportSyncSchedulerTask, "nothing follows my phone: no read is on its way")
+        XCTAssertNil(h.session.handOverFollowUpReadTask, "and none a moment later")
         XCTAssertNil(h.session.transportPollTask, "no reads in the background")
         XCTAssertEqual(h.playerReads, readsBefore)
     }
@@ -870,14 +925,17 @@ final class SpotifyAutoplayTests: XCTestCase {
         /// I move playback from Wax to my phone in Spotify on the phone: Spotify now reports my
         /// phone playing, and Wax's own player, like the Web Playback SDK, only reports a state
         /// without a song.
-        func phoneTakesOverFromWax() {
+        /// `emptyReads`: how many reads Spotify still answers with nothing playing before it names
+        /// my phone.
+        func phoneTakesOverFromWax(namedAfter emptyReads: Int = 0) {
             let phone = MusicPlaybackDevice(
                 deviceID: "phone", isActive: true, isRestricted: false, name: "Phone", type: "smartphone")
-            api.snapshotResponses = [
-                MusicPlaybackSnapshot(
-                    transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: phone,
-                    isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: 0)
-            ]
+            api.snapshotResponses =
+                Array(repeating: nil, count: emptyReads) + [
+                    MusicPlaybackSnapshot(
+                        transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: phone,
+                        isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: 0)
+                ]
             session.handle(.stateChanged(nil, isPaused: true, nextTracks: []))
         }
 

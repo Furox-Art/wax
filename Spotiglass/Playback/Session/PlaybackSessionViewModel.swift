@@ -409,6 +409,9 @@ final class PlaybackSessionViewModel: ObservableObject {
         []
     var transportSyncSchedulerTask: Task<Void, Never>?
     var transportSyncSchedulerGeneration: PlaybackHostGeneration?
+    /// The one extra read after Wax's player stopped in the background, when the first read
+    /// didn't find where playback went yet (#1011).
+    var handOverFollowUpReadTask: Task<Void, Never>?
     /// Last non-empty track URI from SDK state; stabilizes poll keys when `uri` flickers nil.
     var stableTransportTrackURI: String?
     var transportTransientErrorCount = 0
@@ -1030,6 +1033,7 @@ final class PlaybackSessionViewModel: ObservableObject {
         pendingPlayTransitionTimeoutTask?.cancel()
         deferredTransportSyncTask?.cancel()
         transportSyncSchedulerTask?.cancel()
+        handOverFollowUpReadTask?.cancel()
         macAudioOutput.stopListening()
         removeAudioHardwareDevicesListenerForTeardown()
         if let becameActiveObserver {

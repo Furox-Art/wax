@@ -30,6 +30,8 @@ extension PlaybackSessionViewModel {
         transportSyncSchedulerTask?.cancel()
         transportSyncSchedulerTask = nil
         transportSyncSchedulerGeneration = nil
+        handOverFollowUpReadTask?.cancel()
+        handOverFollowUpReadTask = nil
         transportSyncInFlight = false
         transportSyncGeneration = nil
         transportSyncQueued = false
@@ -221,6 +223,8 @@ extension PlaybackSessionViewModel {
         deferredTransportSyncTask = nil
         transportSyncSchedulerTask?.cancel()
         transportSyncSchedulerTask = nil
+        handOverFollowUpReadTask?.cancel()
+        handOverFollowUpReadTask = nil
         clearPendingSkipCommand()
         clearPendingSeek()
         cancelSeekDispatch()

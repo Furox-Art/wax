@@ -159,6 +159,9 @@ extension PlaybackSessionViewModel {
             }
             if nowPlaying == nil {
                 readWherePlaybackWentInBackground()
+            } else {
+                handOverFollowUpReadTask?.cancel()
+                handOverFollowUpReadTask = nil
             }
             let suppressed = shouldSuppressStaleStateChange(nowPlaying: nowPlaying, isPlaying: !isPaused)
             SpotiglassLog.info(
@@ -309,10 +312,38 @@ extension PlaybackSessionViewModel {
     /// it says nothing about where it went. With the app in front the reads find that device
     /// anyway; in the background only a read here does, so whatever follows that device from
     /// the background (Autoplay) gets its reads started (#1011). Nothing follows it: no read.
+    /// Spotify may not name the new device yet when that read lands, so when it finds no other
+    /// device Wax reads once more a moment later, and not again after that.
     private func readWherePlaybackWentInBackground() {
         guard !isAppActive, hasTransferredPlaybackToCurrentDevice, followsOtherDeviceInBackground() else { return }
         SpotiglassLog.info(.playback, "Wax's player stopped in the background; reading where playback went")
-        scheduleTransportSync()
+        let firstRead = scheduleTransportSync()
+        let generation = playbackHostGeneration
+        handOverFollowUpReadTask?.cancel()
+        handOverFollowUpReadTask = Task { [weak self] in
+            await firstRead?.value
+            guard let self, !Task.isCancelled, self.stillLooksForTheHandOverDevice(generation) else { return }
+            do {
+                try await self.clock.sleep(
+                    until: self.clock.now.advanced(by: Self.handOverFollowUpReadDelay), tolerance: nil)
+            } catch is CancellationError {
+                return
+            } catch {
+                SpotiglassLog.info(
+                    .playback, "Follow-up read after Wax's player stopped skipped: \(SpotiglassLog.describe(error))")
+                return
+            }
+            guard !Task.isCancelled, self.stillLooksForTheHandOverDevice(generation) else { return }
+            SpotiglassLog.info(.playback, "No other device found after Wax's player stopped; reading once more")
+            await self.scheduleTransportSync(generation: generation)?.value
+        }
+    }
+
+    static let handOverFollowUpReadDelay: Duration = .seconds(2)
+
+    private func stillLooksForTheHandOverDevice(_ generation: PlaybackHostGeneration) -> Bool {
+        ownsPlaybackHostGeneration(generation) && !isAppActive && !isRemotePlaybackActive
+            && followsOtherDeviceInBackground()
     }
 
     private func syncPlaybackVolumeToWebPlayer(
