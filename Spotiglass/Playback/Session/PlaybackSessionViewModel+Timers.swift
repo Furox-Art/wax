@@ -13,7 +13,7 @@ extension PlaybackSessionViewModel {
                 guard let self else { break }
                 let delay = await MainActor.run { self.currentTransportPollDelay() }
                 do {
-                    try await Task.sleep(for: delay)
+                    try await self.clock.sleep(until: self.clock.now.advanced(by: delay), tolerance: nil)
                 } catch {
                     break
                 }
@@ -34,10 +34,17 @@ extension PlaybackSessionViewModel {
         return TransportPollScheduling.shouldRunTransportPolling(
             isAppActive: isAppActive,
             playerPushesState: provider.capabilities.contains(.pushesPlayerState),
+            readsOtherDeviceInBackground: readsOtherDeviceInBackground,
             deviceID: deviceID,
             localMutationSettleTicksRemaining: localMutationSettleTicksRemaining,
             state: state
         )
+    }
+
+    /// Another device plays, the app is in the background and something follows that device
+    /// from there (#980).
+    private var readsOtherDeviceInBackground: Bool {
+        !isAppActive && isRemotePlaybackActive && followsOtherDeviceInBackground()
     }
 
     private var isPlaybackActiveForPolling: Bool {
@@ -73,6 +80,7 @@ extension PlaybackSessionViewModel {
                 hasPendingVolumeMutation: pendingVolumeMutation != nil,
                 isAwaitingReadOnlyPlayerStart: pendingPlayTransition != nil
                     && !provider.capabilities.contains(.pushesPlayerState),
+                readsOtherDeviceInBackground: readsOtherDeviceInBackground,
                 transportTransientErrorCount: transportTransientErrorCount,
                 hasLatestPlayerSnapshot: latestPlayerSnapshot != nil,
                 isPlaybackActiveForPolling: isPlaybackActiveForPolling,

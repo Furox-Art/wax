@@ -558,6 +558,58 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(playlists, [[song]])
     }
 
+    // MARK: - Wax in the background (#980)
+
+    /// My phone plays an album and Wax only follows it, in the background. The session's own
+    /// reads keep going, so Wax hears the phone reach the album's last song and Autoplay adds
+    /// one after it.
+    func testAutoplayAddsWhileMyPhonePlaysAndWaxIsInTheBackground() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+
+        try await h.nextOnMyPhoneReadInTheBackground()
+        XCTAssertEqual(h.session.currentNowPlayingURI, "spotify:track:album-2")
+        XCTAssertEqual(h.queue.appended, [], "the album's last song is still ahead")
+
+        try await h.nextOnMyPhoneReadInTheBackground()
+        XCTAssertEqual(h.session.currentNowPlayingURI, "spotify:track:album-3")
+        XCTAssertEqual(h.queue.appended.count, 1, "the album's last song plays: one song goes in after it")
+    }
+
+    /// With Autoplay off nothing follows my phone from the background, so the reads stop there;
+    /// turning Autoplay on in the background starts them again.
+    func testReadsInTheBackgroundOnlyWhileAutoplayIsOn() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlayingOnMyPhone()
+        h.resignActive()
+        XCTAssertNil(h.session.transportPollTask, "nothing follows my phone: no reads in the background")
+
+        h.autoplay.setEnabled(true)
+        XCTAssertNotNil(h.session.transportPollTask, "Autoplay follows my phone: reads start")
+        try await h.nextOnMyPhoneReadInTheBackground()
+        XCTAssertEqual(h.session.currentNowPlayingURI, "spotify:track:album-2")
+
+        h.autoplay.setEnabled(false)
+        XCTAssertNil(h.session.transportPollTask, "Autoplay off: the reads stop again")
+    }
+
+    /// Wax's own player plays: it reports each song itself, so with Wax in the background there
+    /// are no reads, Autoplay on or not.
+    func testNoReadsInTheBackgroundWhileWaxsOwnPlayerPlays() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlaying()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        XCTAssertNil(h.session.transportPollTask, "Wax's own player reports its state: no reads")
+    }
+
     // MARK: - Harness
 
     @MainActor
@@ -571,6 +623,45 @@ final class SpotifyAutoplayTests: XCTestCase {
         let queuePanel: QueueViewModel
         /// Spotify's Web API, which answers the session's reads while my phone plays.
         let api: MockPlaybackAPI
+        /// The session's clock, which paces its transport reads.
+        let playbackClock: ManualPlaybackClock
+
+        /// Wax goes to the background, as AppKit tells the session.
+        func resignActive() {
+            session.isAppActive = false
+            session.restartTransportPollingIfNeeded()
+        }
+
+        /// My phone moves on to the next song while Wax is in the background, and the session's
+        /// own read loop, not the test, reads it: the test only moves the session's clock on, a
+        /// second at a time, until a read brought the new song and the reads are back at their
+        /// background pace.
+        func nextOnMyPhoneReadInTheBackground() async throws {
+            let phone = MusicPlaybackDevice(
+                deviceID: "phone", isActive: true, isRestricted: false, name: "Phone", type: "smartphone")
+            queue.advance()
+            let expected = queue.current?.uri
+            let snapshot = MusicPlaybackSnapshot(
+                transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: phone,
+                isPlaying: true, item: queue.current.map { .track($0) }, progressMilliseconds: 0)
+            api.snapshotResponses = Array(repeating: snapshot, count: 20)
+            for _ in 0..<15 {
+                let armed = await playbackClock.waitForSleepers(1)
+                XCTAssertTrue(armed, "the session keeps reading my phone with Wax in the background")
+                guard armed else { return }
+                if session.currentNowPlayingURI == expected,
+                    session.currentTransportPollDelay() == TransportPollScheduling.backgroundReadInterval
+                {
+                    break
+                }
+                playbackClock.advance(by: .seconds(1))
+            }
+            XCTAssertEqual(session.currentNowPlayingURI, expected, "a read in the background brought the new song")
+            XCTAssertEqual(
+                session.currentTransportPollDelay(), TransportPollScheduling.backgroundReadInterval,
+                "in the background my phone is read every 5 s, not every 2 s as with Wax in front")
+            await autoplay.settle()
+        }
 
         /// I add a song to the queue in the app; Spotify puts it after my other queued songs.
         func queueByHand(_ track: MusicTrack) async throws {
@@ -647,7 +738,9 @@ final class SpotifyAutoplayTests: XCTestCase {
         )
         let api = MockPlaybackAPI()
         let provider = SpotifyPlaybackProvider(playbackAPI: api, webCommander: MockWebPlaybackCommander())
-        let session = PlaybackSessionViewModel(provider: provider, clock: ManualPlaybackClock())
+        let playbackClock = ManualPlaybackClock()
+        let session = PlaybackSessionViewModel(provider: provider, clock: playbackClock)
+        session.isAppActive = true
         session.handle(.ready(deviceID: "device-1"))
         autoplay.follow(session, provider: provider)
         autoplay.player = queue
@@ -656,7 +749,8 @@ final class SpotifyAutoplayTests: XCTestCase {
         let queuePanel = QueueViewModel(
             provider: provider, playbackSession: session, enqueueSuccessCooldown: .zero, autoplay: autoplay)
         return Harness(
-            queue: queue, autoplay: autoplay, clock: clock, session: session, queuePanel: queuePanel, api: api)
+            queue: queue, autoplay: autoplay, clock: clock, session: session, queuePanel: queuePanel, api: api,
+            playbackClock: playbackClock)
     }
 
     static func summary(_ id: String, snapshot: String) -> MusicPlaylistSummary {

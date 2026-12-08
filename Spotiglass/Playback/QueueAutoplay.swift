@@ -311,6 +311,7 @@ final class QueueAutoplay: ObservableObject {
     private var sessionChanges: AnyCancellable?
     private var progressChanges: AnyCancellable?
     private var playerNextChanges: AnyCancellable?
+    private var flagChanges: AnyCancellable?
     private let flag: StoredFlag
     /// Songs kept queued after the current one while Autoplay is on.
     let fillTarget: Int
@@ -492,6 +493,15 @@ final class QueueAutoplay: ObservableObject {
         playerNextChanges = session.sdkReportedNextTracks
             .sink { [weak self] next in self?.nextFromPlayer = next }
         ownPlayerListsNext = { [weak session] in session.map { !$0.isPlayerStateRead } ?? false }
+        // Another device's songs reach Autoplay only through reads, which the session otherwise
+        // stops while the app is in the background (#980).
+        session.followsOtherDeviceInBackground = { [weak self] in self?.isEnabled ?? false }
+        flagChanges = flag.didChange
+            .sink { [weak session] _ in
+                // In front the session reads anyway; only the background loop depends on this.
+                guard let session, !session.isAppActive else { return }
+                session.restartTransportPollingIfNeeded()
+            }
     }
 
     private func connectionChanged(_ state: PlaybackConnectionState) {
