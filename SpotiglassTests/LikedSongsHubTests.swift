@@ -448,6 +448,72 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(hub.isLiked(key), false)
     }
 
+    /// The heart likes the playing song under its catalog ID, and a song menu in my library
+    /// unlikes the same song under its library ID before the like came back (#989, Apple Music):
+    /// it's one song, so the unlike waits for the like and is the last word at the heart.
+    func testAHeartClickThenASongMenuUnlikeOfTheSameSongUnderItsOtherIDGoOutInOrder() async {
+        let gate = AsyncSignal()
+        let writes = WriteLog()
+        let api = makeAPI(
+            saved: false,
+            save: { ids in
+                writes.append("save \(ids.joined())")
+                await gate.wait()
+            },
+            remove: { ids in writes.append("remove \(ids.joined())") })
+        api.otherSavedTrackIDs = ["l1": ["t1"], "t1": ["l1"]]
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { writes.entries == ["save t1"] }
+        let unliking = Task { await window.unfavoriteRows([row("l1")], confirmed: true) }
+        await settle { hub.isLiked(key) == false }
+        XCTAssertEqual(hub.isLiked(key), false, "the heart shows the menu's unlike at once")
+        XCTAssertEqual(writes.entries, ["save t1"], "the menu's unlike waits for the heart's like")
+
+        gate.signal()
+        await liking.value
+        await unliking.value
+
+        XCTAssertEqual(writes.entries, ["save t1", "remove l1"])
+        XCTAssertEqual(hub.isLiked(key), false)
+    }
+
+    /// The other way round: a song menu likes the song under its library ID, the heart for its
+    /// catalog ID fills at once, and a click on it unlikes the song before the like came back.
+    /// The heart's unlike goes out after the like, and the song ends up not liked.
+    func testASongMenuLikeThenAHeartClickOfTheSameSongUnderItsOtherIDGoOutInOrder() async {
+        let gate = AsyncSignal()
+        let writes = WriteLog()
+        let api = makeAPI(
+            saved: false,
+            save: { ids in
+                writes.append("save \(ids.joined())")
+                await gate.wait()
+            },
+            remove: { ids in writes.append("remove \(ids.joined())") })
+        api.otherSavedTrackIDs = ["l1": ["t1"], "t1": ["l1"]]
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let liking = Task { await window.favoriteRows([row("l1")]) }
+        await settle { writes.entries == ["save l1"] }
+        XCTAssertEqual(hub.isLiked(key), true, "the heart shows the menu's like at once")
+        let unliking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == false }
+        XCTAssertEqual(writes.entries, ["save l1"], "the heart's unlike waits for the menu's like")
+
+        gate.signal()
+        await liking.value
+        await unliking.value
+
+        XCTAssertEqual(writes.entries, ["save l1", "remove t1"])
+        XCTAssertEqual(hub.isLiked(key), false)
+    }
+
     /// A song menu's like waits for the heart's unlike of the same song, and the account switches
     /// meanwhile: the like was the old account's, so it never goes out to the new one.
     func testASongMenuLikeWaitingForTheHeartDoesNotGoOutAfterASwitch() async {

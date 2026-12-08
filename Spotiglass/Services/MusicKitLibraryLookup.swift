@@ -100,6 +100,23 @@ final class AppleMusicSongReferenceRegistry: @unchecked Sendable {
         lock.withLock { references.value(forKey: itemID) }
     }
 
+    /// Every ID the song shown as `id` goes by, from each remembered row that names it: a library
+    /// row names its catalog ID, while a row of the catalog may not name the library one. Not a
+    /// use of those rows.
+    func matchKeys(of id: String) -> Set<String> {
+        lock.withLock {
+            var keys: Set<String> = [id]
+            references.forEachValue { reference in
+                guard
+                    reference.itemID == id || reference.catalogID == id || reference.cloudLibraryID == id
+                        || reference.musicKitPersistentID == id
+                else { return }
+                keys.formUnion(reference.matchKeys)
+            }
+            return keys
+        }
+    }
+
     /// Changes every remembered row of the song with these keys: a playlist row is remembered
     /// under its persistent ID, while a like from search names the song by its catalog ID.
     func update(matching keys: Set<String>, _ change: (inout AppleMusicSongReference) -> Void) {

@@ -107,6 +107,7 @@ final class MockBrowsingAPI: MusicBrowsingProvider {
         var saveTracksCalls: [[String]] = []
         var removeSavedTracksCalls: [[String]] = []
         var savedTrackStatusesCalls: [[String]] = []
+        var otherSavedTrackIDs: [String: Set<String>] = [:]
         var onPlaylistTracksInvocation: ((String) -> Void)?
         var onCurrentUserPlaylistsInvocation: (() async -> Void)?
         var recentlyPlayedHandler: ((Int) async throws -> [MusicTrack])?
@@ -158,6 +159,15 @@ final class MockBrowsingAPI: MusicBrowsingProvider {
     var saveTracksCalls: [[String]] { locked { $0.saveTracksCalls } }
     var removeSavedTracksCalls: [[String]] { locked { $0.removeSavedTracksCalls } }
     var savedTrackStatusesCalls: [[String]] { locked { $0.savedTrackStatusesCalls } }
+    /// The same song's other IDs, as Apple Music knows a song by its catalog and library IDs.
+    var otherSavedTrackIDs: [String: Set<String>] {
+        get { locked { $0.otherSavedTrackIDs } }
+        set { locked { $0.otherSavedTrackIDs = newValue } }
+    }
+
+    func otherSavedTrackIDs(id: String) -> Set<String> {
+        locked { $0.otherSavedTrackIDs[id] ?? [] }
+    }
     var onPlaylistTracksInvocation: ((String) -> Void)? {
         get { locked { $0.onPlaylistTracksInvocation } }
         set { locked { $0.onPlaylistTracksInvocation = newValue } }

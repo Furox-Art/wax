@@ -102,6 +102,10 @@ extension AppleMusicBrowsingProvider {
         editor.knownSongStatus(id: id)
     }
 
+    func otherSavedTrackIDs(id: String) -> Set<String> {
+        editor.songReferences.matchKeys(of: id).subtracting([id])
+    }
+
     /// Apple Music has no snapshot, so this returns none.
     @discardableResult
     func addTracksToPlaylist(playlistID: String, uris: [String]) async throws -> String? {

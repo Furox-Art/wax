@@ -30,6 +30,11 @@ struct LRUDictionary<Key: Hashable, Value> {
         return entry.value
     }
 
+    /// Reads every value, in no order; not a use.
+    func forEachValue(_ body: (Value) -> Void) {
+        for entry in entries.values { body(entry.value) }
+    }
+
     /// Changes every value in place; not a use, so nothing moves in the eviction order.
     mutating func updateValues(_ change: (inout Value) -> Void) {
         for key in Array(entries.keys) {

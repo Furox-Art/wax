@@ -497,6 +497,21 @@ final class AppleMusicLibraryEditorTests: XCTestCase {
         XCTAssertNotNil(registry.reference(for: "\(2 * max - 1)"))
     }
 
+    /// A song listed in my library names its catalog ID; the same song played from the catalog
+    /// doesn't name its library ID. From either ID the registry finds the other (#989), so a heart
+    /// and a song menu that each use one know it's the same song.
+    func testTheSameSongIsFoundFromItsCatalogAndItsLibraryID() {
+        let registry = AppleMusicSongReferenceRegistry()
+        registry.remember(
+            AppleMusicSongReference(itemID: "i.lib1", catalogID: "1440", cloudLibraryID: "i.lib1", isInLibrary: true))
+        registry.remember(AppleMusicSongReference(itemID: "2000", isInLibrary: false))
+
+        XCTAssertEqual(registry.matchKeys(of: "1440"), ["1440", "i.lib1"])
+        XCTAssertEqual(registry.matchKeys(of: "i.lib1"), ["1440", "i.lib1"])
+        XCTAssertEqual(registry.matchKeys(of: "2000"), ["2000"])
+        XCTAssertEqual(registry.matchKeys(of: "3000"), ["3000"], "a song it has never listed is only itself")
+    }
+
     // MARK: - Helpers
 
     static func track(id: String, name: String, artist: String = "Kraftwerk", album: String? = nil) -> MusicTrack {

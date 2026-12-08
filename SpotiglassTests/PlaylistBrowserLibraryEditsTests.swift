@@ -253,6 +253,34 @@ final class PlaylistBrowserLibraryEditsTests: XCTestCase {
         XCTAssertEqual(markedSongs(viewModel), [])
     }
 
+    /// Add to Liked Songs twice on an album page's unchecked song, the second while the first
+    /// is on its way (#989); the first fails, the second goes through. The first's failure takes
+    /// the check off, and the second's success puts it back.
+    func testASecondSongMenuLikeThatGoesThroughAfterAFailedOneKeepsTheCheck() async throws {
+        let api = LibraryEditsMockAPI(edits: .all)
+        let viewModel = await openAlbum(api, saved: [])
+        let hub = LikedSongsHub { $0 == .appleMusic ? api : nil }
+        viewModel.followLikedSongs(hub, service: .appleMusic)
+        let gate = LibraryEditsGate()
+        api.saveGate = gate
+        api.saveOutcomes = [URLError(.notConnectedToInternet), nil]
+        let key = LikedSongsHub.Key(service: .appleMusic, id: "102")
+
+        let row = try albumRow(viewModel, "Song 102")
+        let first = Task { await viewModel.favoriteRows([row]) }
+        await settle { hub.isLiked(key) == true }
+        let second = Task { await viewModel.favoriteRows([row]) }
+        await settle { false }
+        gate.open()
+        await first.value
+        await second.value
+        await settle { false }
+
+        XCTAssertEqual(api.calls, ["saveTracks(102)"])
+        XCTAssertEqual(markedSongs(viewModel), ["Song 102"])
+        XCTAssertEqual(hub.isLiked(key), true)
+    }
+
     /// Lets the main actor run what an edit scheduled (a window takes in a change on a task).
     private func settle(until condition: () -> Bool) async {
         for _ in 0..<200 where !condition() {
@@ -884,8 +912,12 @@ final class LibraryEditsMockAPI: MusicBrowsingProvider {
     /// Holds Save to Library until `open()`.
     var saveGate: LibraryEditsGate?
 
+    /// What the next saves do, in turn, before `error`: a failure, or `nil` to go through.
+    var saveOutcomes: [Error?] = []
+
     func saveTracks(ids: [String]) async throws {
         await saveGate?.wait()
+        if !saveOutcomes.isEmpty, let outcome = saveOutcomes.removeFirst() { throw outcome }
         if let error { throw error }
         calls.append("saveTracks(\(ids.joined(separator: ",")))")
     }
