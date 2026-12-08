@@ -133,9 +133,10 @@ final class CommandPaletteManager: ObservableObject {
     /// Repeat follows the music you hear (#396): the menu's Repeat items are enabled by that
     /// player, Shuffle by the on-screen one.
     @Published var canMutateRepeat = false
-    /// Bulk prefetch state is owned by the browser, but the app menu and palette
-    /// both need the same scene-local projection to render its toggle state.
-    @Published private(set) var prefetchProgress: PrefetchAllPlaylistsProgress?
+    /// Whether Load All Your Songs is running in this scene: all the menu bar shows of it. The
+    /// counts go to the palette's own ``CommandPaletteViewModel/prefetchProgress`` alone; published
+    /// here they rebuilt the whole menu bar on every progress update of a load (#1006).
+    @Published private(set) var isPrefetchRunning = false
     /// Guards shuffle/repeat commands from the command palette and menu key equivalents.
     var playbackTransportMutationPrerequisite: (() -> Bool)?
     /// Repeat follows the music you hear (#396), so it has its own readiness: Shuffle goes
@@ -244,9 +245,12 @@ final class CommandPaletteManager: ObservableObject {
     /// projection. The browser is the source of truth; this manager only
     /// forwards it to the app-level menu for the active scene.
     func setPrefetchProgress(_ progress: PrefetchAllPlaylistsProgress?) {
-        guard prefetchProgress != progress || viewModel.prefetchProgress != progress else { return }
-        prefetchProgress = progress
-        viewModel.prefetchProgress = progress
+        if viewModel.prefetchProgress != progress {
+            viewModel.prefetchProgress = progress
+        }
+        let running = progress?.phase == .running
+        guard isPrefetchRunning != running else { return }
+        isPrefetchRunning = running
     }
 
     /// Requests a concrete repeat mode from the native Picker. The command
@@ -653,7 +657,7 @@ final class CommandPaletteManager: ObservableObject {
         repeatMode = .off
         canMutatePlaybackTransport = false
         canMutateRepeat = false
-        prefetchProgress = nil
+        isPrefetchRunning = false
         playbackReadinessCancellables.removeAll()
 
         signOut = nil

@@ -90,7 +90,7 @@ final class PageChangeRenderScopeTests: XCTestCase {
         watch("repeatMode", palette.$repeatMode)
         watch("canMutatePlaybackTransport", palette.$canMutatePlaybackTransport)
         watch("canMutateRepeat", palette.$canMutateRepeat)
-        watch("prefetchProgress", palette.$prefetchProgress)
+        watch("isPrefetchRunning", palette.$isPrefetchRunning)
         watch("availableSearchCategories", palette.viewModel.$availableSearchCategories)
         // The lyrics as well: every page change closes them. The lyrics' layer observes the
         // first, the frame around them, the page, the toolbar and the menus the others (#674, #752).
