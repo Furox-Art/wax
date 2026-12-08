@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.193] - 2026-12-08
+
+### Fixed
+
+- With Sync Library on, playlists opened earlier stayed on the Back stack after Sync Library was turned off in Music. Pressing Back opened them again and showed an error page, because Music had removed them from the Mac. Playlists that left with Sync Library are dropped from Back and from the breadcrumb trail, so Back no longer leads to them. ([#1000](https://github.com/isaaclins/wax/issues/1000), [#1012](https://github.com/isaaclins/wax/pull/1012))
+
 ## [0.8.192] - 2026-12-08
 
 ### Fixed
