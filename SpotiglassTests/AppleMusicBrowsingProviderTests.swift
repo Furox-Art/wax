@@ -3182,6 +3182,102 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"), "Back opens the playlist the Mac kept")
     }
 
+    /// Opens a pin the way the sidebar does: the row's selection first, then the pin's item.
+    @MainActor
+    private func openPin(_ pin: PinnedItem, in viewModel: PlaylistBrowserViewModel) async {
+        let previous = viewModel.sidebarSelection
+        viewModel.sidebarSelection = .pinnedItem(pin.id)
+        await PlaylistBrowserSidebarSelectionHandling.activatePinnedItem(
+            pin,
+            previousSelection: previous,
+            lastNonPinnedSelection: previous,
+            callbacks: .init(
+                setSidebarSelection: { viewModel.sidebarSelection = $0 },
+                selectSidebarPlaylist: { await viewModel.selectPlaylist(summary: $0) },
+                selectArtist: { _, _, _ in },
+                selectAlbum: { _, _, _, _, _ in },
+                playURI: { _ in },
+                markStale: { _, _ in },
+                detailState: { viewModel.detailState },
+                playlistIsAwayFromThisMac: { viewModel.playlistsAwayFromThisMac.contains($0) }
+            )
+        )
+    }
+
+    /// #1016: a pinned playlist opened from its pin, then Home. Sync Library goes off and Music
+    /// takes the playlist off this Mac. Back led to it and so did its pin, both to an error page;
+    /// now Back skips it and the pin stays put and says it isn't on this Mac, while the pin of a
+    /// playlist the Mac keeps still opens. With Sync Library back on the pin opens it again.
+    @MainActor
+    func testAPinnedPlaylistThatLeftWithSyncLibraryOpensNeitherFromBackNorItsPin() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let imported = try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")
+        source.playlists = [road, imported]
+        for id in ["p.1", "p.mac"] {
+            source.playlistTracksByID[id] = [.song(try AppleMusicFixtures.song(id: "s.\(id)", title: id))]
+        }
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        let roadPin = PinnedItem.playlist(try XCTUnwrap(viewModel.playlistsByID["p.1"]))
+        let importedPin = PinnedItem.playlist(try XCTUnwrap(viewModel.playlistsByID["p.mac"]))
+
+        await viewModel.selectSidebar(.home)
+        await openPin(roadPin, in: viewModel)
+        await waitUntil("p.1 shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.1"]
+        }
+        await viewModel.selectSidebar(.home)
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+
+        source.syncsLibrary = false
+        source.playlists = [imported]
+        source.playlistTracksByID = ["p.mac": source.playlistTracksByID["p.mac"] ?? []]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertFalse(viewModel.breadcrumbPath.contains { $0.kind == .playlist(id: "p.1") })
+        XCTAssertEqual(viewModel.playlistsAwayFromThisMac, ["p.1"])
+
+        // Back all the way: it never opens the playlist that left.
+        var visited: [SidebarSelection?] = []
+        while viewModel.canNavigateBack {
+            await viewModel.navigateBack()
+            visited.append(viewModel.sidebarSelection)
+        }
+        XCTAssertFalse(visited.contains(.playlist("p.1")), "visited \(visited)")
+
+        // Its pin stays where it is instead of opening an error page.
+        await viewModel.selectSidebar(.home)
+        let session = viewModel.detailSession
+        await openPin(roadPin, in: viewModel)
+        XCTAssertEqual(viewModel.sidebarSelection, .home)
+        XCTAssertEqual(viewModel.detailSession, session, "nothing was loaded for the pin")
+        if case .error = viewModel.detailState { XCTFail("the pin opened an error page") }
+
+        // The pin of the playlist the Mac keeps still opens it.
+        await openPin(importedPin, in: viewModel)
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"))
+        await waitUntil("p.mac shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.mac"]
+        }
+
+        // Sync Library back on: the pin opens its playlist again.
+        source.syncsLibrary = true
+        source.playlists = [road, imported]
+        source.playlistTracksByID["p.1"] = [.song(try AppleMusicFixtures.song(id: "s.p.1", title: "p.1"))]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistsAwayFromThisMac, [])
+        await openPin(roadPin, in: viewModel)
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.1"))
+        await waitUntil("p.1 shows its songs again", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.1"]
+        }
+    }
+
     /// #1000, a look that gets no answer: the list reads empty but whether Sync Library is on
     /// can't be read, so the library may be on its way back. Nothing is dropped from Back.
     @MainActor

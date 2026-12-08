@@ -215,6 +215,9 @@ final class PlaylistBrowserViewModel: ObservableObject {
     var syncLibraryLastSeenOn: Bool?
     /// The next look at a library that is still listed after Sync Library was turned off (#882).
     var libraryDepartureTask: Task<Void, Never>?
+    /// The playlists that left this Mac with the library when Sync Library was turned off: their
+    /// pins say so instead of opening an error page, until Sync Library is back on (#1016).
+    @Published internal(set) var playlistsAwayFromThisMac: Set<String> = []
     var lastTracksRevalidationByID: [String: (snapshotID: String, at: Date)] = [:]
     var inFlightPlaylistListRefreshTask: Task<([MusicPlaylistSummary], MusicUserProfile?), Error>?
     /// The toast for a profile that didn't load was shown and the profile hasn't loaded since, so
@@ -375,6 +378,7 @@ final class PlaylistBrowserViewModel: ObservableObject {
         syncLibraryLastSeenOn = nil
         libraryDepartureTask?.cancel()
         libraryDepartureTask = nil
+        playlistsAwayFromThisMac = []
         playlistTrackCountTask?.cancel()
         playlistTrackCountTask = nil
         playlistTrackCountStandIns = []

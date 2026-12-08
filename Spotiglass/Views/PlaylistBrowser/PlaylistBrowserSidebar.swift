@@ -168,7 +168,12 @@ struct PlaylistBrowserSidebar: View {
         case .home:
             LibraryHomeSidebarRow()
         case .pinned(let item):
-            PinnedSidebarLibraryRow(item: item, isSelected: viewModel.sidebarSelection == .pinnedItem(item.id))
+            PinnedSidebarLibraryRow(
+                item: item,
+                isSelected: viewModel.sidebarSelection == .pinnedItem(item.id),
+                isAwayFromThisMac: item.kind == .playlist
+                    && item.spotifyID.map(viewModel.playlistsAwayFromThisMac.contains) == true
+            )
         }
     }
 }

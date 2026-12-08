@@ -40,6 +40,23 @@ final class PinnedRowViewTests: XCTestCase {
         XCTAssertNoThrow(try view.inspect().find(text: "Unavailable"))
     }
 
+    /// #1016: a playlist that left this Mac with Sync Library says so on its pin, without being
+    /// saved as gone.
+    func testPlaylistAwayFromThisMacBadge() throws {
+        let pin = PinnedItem.playlist(
+            MusicPlaylistSummary(
+                id: "p3", name: "Road",
+                ownerID: "test-owner", ownerName: "Me",
+                imageURL: nil, trackCount: 3, snapshotID: "s"
+            )
+        )
+        let view = PinnedRowView(item: pin, isAwayFromThisMac: true, onUnpin: {})
+        ViewTestHost.host(view)
+        XCTAssertNoThrow(try view.inspect().find(text: "Not on this Mac"))
+        XCTAssertThrowsError(try view.inspect().find(text: "Unavailable"))
+        XCTAssertFalse(pin.isStale)
+    }
+
     func testLikedSongsAndArtistRows() throws {
         let liked = PinnedRowView(
             item: .likedSongs(ownerDisplay: "You", artworkURL: nil),

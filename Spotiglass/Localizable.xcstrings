@@ -10164,6 +10164,29 @@
         }
       }
     },
+    "pin.notOnThisMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht auf diesem Mac"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not on this Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No está en este Mac"
+          }
+        }
+      }
+    },
     "pin.row.accessibility": {
       "extractionState": "stale",
       "localizations": {
@@ -10183,6 +10206,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ fijado: %@, %@%@"
+          }
+        }
+      }
+    },
+    "pin.row.notOnThisMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", nicht auf diesem Mac"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", not on this Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", no está en este Mac"
           }
         }
       }
