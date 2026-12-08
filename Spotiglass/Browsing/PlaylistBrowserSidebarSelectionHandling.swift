@@ -45,6 +45,9 @@ enum PlaylistBrowserSidebarSelectionHandling {
         var playURI: (String) async -> Void
         var markStale: (String, Bool) -> Void
         var detailState: () -> BrowsingLoadState<BrowsingDetailContent>
+        /// A playlist that left this Mac with the library (Sync Library off): its pin stays where
+        /// it is instead of opening an error page (#1016).
+        var playlistIsAwayFromThisMac: (String) -> Bool = { _ in false }
     }
 
     static func activatePinnedItem(
@@ -56,7 +59,9 @@ enum PlaylistBrowserSidebarSelectionHandling {
         guard
             let route = PlaylistBrowserPinnedItemActivation.route(
                 for: item,
-                previousSelection: previousSelection ?? lastNonPinnedSelection
+                previousSelection: previousSelection ?? lastNonPinnedSelection,
+                isAwayFromThisMac: item.kind == .playlist
+                    && item.spotifyID.map(callbacks.playlistIsAwayFromThisMac) == true
             )
         else { return }
 

@@ -147,6 +147,7 @@ struct LibraryHomeSidebarRow: View {
 struct PinnedSidebarLibraryRow: View {
     let item: PinnedItem
     let isSelected: Bool
+    var isAwayFromThisMac = false
     /// Not observed: the row shows `item` and only acts on the pins, so a new pin elsewhere
     /// doesn't render every pinned row again (#797).
     @Environment(\.pinnedItemsStoreReference) private var pinnedStore
@@ -159,6 +160,7 @@ struct PinnedSidebarLibraryRow: View {
         PinnedRowView(
             item: item,
             isSelected: isSelected,
+            isAwayFromThisMac: isAwayFromThisMac,
             onUnpin: { pinnedStore?.unpin(id: item.id) }
         )
         .contextMenu {

@@ -8,6 +8,9 @@ struct PinnedRowView: View {
     /// Sidebar selection currently bound to this row (drives the same
     /// highlight as a regular playlist row).
     var isSelected: Bool = false
+    /// A playlist that left this Mac with the library (Sync Library off, #1016): the row says so
+    /// like a pin whose item is gone, without saving it as gone, since it comes back with the library.
+    var isAwayFromThisMac = false
     let onUnpin: () -> Void
 
     @State private var isHovering: Bool = false
@@ -21,11 +24,11 @@ struct PinnedRowView: View {
         } title: {
             HStack(spacing: SpotiglassDesign.spacingXS) {
                 Text(item.localizedTitle(locale: spotiglassLocale))
-                    .foregroundStyle(item.isStale ? Color.secondary : Color.primary)
-                if item.isStale {
+                    .foregroundStyle(unavailableKeys != nil ? Color.secondary : Color.primary)
+                if let unavailableKeys {
                     // The badge explains the state, so it must be the most
                     // legible thing in the row, not the least (#144).
-                    Text(SpotiglassL10n.string("pin.unavailable", locale: spotiglassLocale))
+                    Text(SpotiglassL10n.string(unavailableKeys.badge, locale: spotiglassLocale))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(Color.primary)
                         .padding(SpotiglassDesign.Layout.badgeInsets)
@@ -61,9 +64,16 @@ struct PinnedRowView: View {
                 item.kind.accessibilityLabel(locale: spotiglassLocale),
                 item.localizedTitle(locale: spotiglassLocale),
                 item.localizedSubtitle(locale: spotiglassLocale),
-                item.isStale ? SpotiglassL10n.string("pin.row.unavailable", locale: spotiglassLocale) : ""
+                unavailableKeys.map { SpotiglassL10n.string($0.spoken, locale: spotiglassLocale) } ?? ""
             )
         )
+    }
+
+    /// The badge's words and what VoiceOver adds, `nil` while the pin opens its item. Gone for
+    /// good says "Unavailable"; a playlist that left with the library says it isn't on this Mac.
+    private var unavailableKeys: (badge: String, spoken: String)? {
+        if item.isStale { return ("pin.unavailable", "pin.row.unavailable") }
+        return isAwayFromThisMac ? ("pin.notOnThisMac", "pin.row.notOnThisMac") : nil
     }
 
     @ViewBuilder
