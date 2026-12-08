@@ -245,6 +245,20 @@ class ScreenshotMode(Scratch):
         self.stub_defaults(export_status=1)
         self.assert_refused_before_launch(self.run_script('start', '--with-apple-music'))
 
+    def test_start_stops_when_the_backup_fails_with_a_long_identity_listing(self):
+        # #1023: `security` is still writing when the identity lookup has its match. A reader that
+        # stops early closes the pipe, `security` dies of SIGPIPE, and under pipefail `start` ended
+        # with 141 before it got to the backup. The listing is far bigger than a pipe's buffer, so
+        # an early close always hits a write.
+        listing = self.tmp / 'identities.txt'
+        listing.write_text('  1) ABC "Developer ID Application: Someone (TEAM123456)"\n'
+                           + ''.join(f'  {n}) DEF{n} "Apple Development: Someone ({n})"\n' for n in range(2, 20000))
+                           + '     19999 valid identities found\n')
+        self.stage_a_build()
+        write_tool(self.bin, 'security', f'cat "{listing}"')
+        self.stub_defaults(export_status=1)
+        self.assert_refused_before_launch(self.run_script('start', '--with-apple-music'))
+
     def test_a_failed_read_of_existing_defaults_is_not_taken_for_none(self):
         # The read fails, but the domain list still names the real app: stopping later would
         # delete defaults that were never backed up.

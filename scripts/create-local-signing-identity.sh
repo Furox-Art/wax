@@ -33,7 +33,7 @@ set -euo pipefail
 IDENTITY_NAME="Spotiglass Local Dev"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 
-if security find-identity -p codesigning | grep -qF "\"${IDENTITY_NAME}\""; then
+if security find-identity -p codesigning | grep -F "\"${IDENTITY_NAME}\"" >/dev/null; then
     echo "OK: '${IDENTITY_NAME}' already present; nothing to do."
     exit 0
 fi
@@ -72,7 +72,7 @@ security import "${workdir}/identity.p12" \
     -P spotiglass \
     -T /usr/bin/codesign >/dev/null
 
-if ! security find-identity -p codesigning | grep -qF "\"${IDENTITY_NAME}\""; then
+if ! security find-identity -p codesigning | grep -F "\"${IDENTITY_NAME}\"" >/dev/null; then
     echo "Failed to create '${IDENTITY_NAME}'." >&2
     exit 1
 fi

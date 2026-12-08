@@ -122,7 +122,7 @@ if [[ "$(cat "$FAKE_SECURITY_ITEMS")" != 0 ]]; then
   fail=1
 fi
 service="$(awk -F':= ' '/^KEYCHAIN_SERVICE/ { print $2 }' "$repo/Makefile")"
-if grep '^delete-generic-password' "$FAKE_SECURITY_LOG" | grep -qv -- "-s $service\$"; then
+if grep '^delete-generic-password' "$FAKE_SECURITY_LOG" | grep -v -- "-s $service\$" >/dev/null; then
   echo "FAIL: make sign-out deleted something other than service $service:" >&2
   cat "$FAKE_SECURITY_LOG" >&2
   fail=1

@@ -41,7 +41,9 @@ REAL_DEFAULTS_BACKUP="$STATE_DIR/real-defaults.plist"
 REAL_DEFAULTS_MARKER="$STATE_DIR/real-defaults.saved"
 SERVICES_SUITE="com.isaaclins.spotiglass.screenshots.services"
 
-app_pid() { pgrep -f "$APP/Contents/MacOS/Wax" | head -1; }
+# Never `| head` or `| grep -q` here: under pipefail the writer's SIGPIPE when they stop reading
+# early fails the pipe with 141, and an assignment from it ends the script (#1023).
+app_pid() { pgrep -f "$APP/Contents/MacOS/Wax" | sed -n 1p; }
 # Stops when another checkout owns the backups.
 refuse_if_owned_elsewhere() {
     local owner; owner="$(state_owner)"
@@ -201,7 +203,7 @@ JSON
         ${WAX_LATENCY_ONLY:+--env "WAX_LATENCY_ONLY=$WAX_LATENCY_ONLY"} \
         "$APP" --args -spotify.clientID screenshot-mode
     for _ in $(seq 1 60); do
-        [ -n "$(app_pid)" ] && windows 2>/dev/null | grep -q . && break
+        [ -n "$(app_pid)" ] && [ -n "$(windows 2>/dev/null)" ] && break
         sleep 0.5
     done
     osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(app_pid))
@@ -220,9 +222,9 @@ shot() {
     local name="$1" match="${2:-}" id
     mkdir -p "$SHOTS_DIR"
     if [ -n "$match" ]; then
-        id="$(windows | grep -F -- "$match" | head -1 | cut -d' ' -f1)"
+        id="$(windows | grep -F -- "$match" | sed -n 1p | cut -d' ' -f1)"
     else
-        id="$(windows | head -1 | cut -d' ' -f1)"
+        id="$(windows | sed -n 1p | cut -d' ' -f1)"
     fi
     [ -n "$id" ] || { echo "screenshots: no matching window" >&2; exit 1; }
     screencapture -x -o -l "$id" "$SHOTS_DIR/$name.png"

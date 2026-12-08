@@ -38,13 +38,13 @@ echo "    silently no-ops on macOS 26)."
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$CERT_PATH"
 
 echo "==> verifying signing identity is now trusted for code signing"
-if security find-identity -v -p codesigning | grep -q "CSSMERR_TP_NOT_TRUSTED"; then
+if security find-identity -v -p codesigning | grep "CSSMERR_TP_NOT_TRUSTED" >/dev/null; then
     echo "    FAIL: identity still untrusted after add-trusted-cert. Run Keychain Access manually:" >&2
     echo "        1. open ~/Library/Caches/AppleIncRootCertificate.cer in Keychain Access" >&2
     echo "        2. Get Info → Trust → set 'When using this certificate' to Always Trust" >&2
     exit 1
 fi
-if security find-identity -v -p codesigning | grep -q "Apple Development"; then
+if security find-identity -v -p codesigning | grep "Apple Development" >/dev/null; then
     echo "    OK: Apple Development identity available and trusted"
 else
     echo "    WARNING: no Apple Development identity found — open Xcode → Settings → Accounts and sign in." >&2
