@@ -2,6 +2,16 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.192] - 2026-12-08
+
+### Fixed
+
+- When another Spotify device such as your phone was playing and Wax was in the background, Wax stopped reading that device. Autoplay never heard the next song, so when the queue ran out nothing was added and playback stopped. Wax keeps reading the playing device in the background while Autoplay is on, so Autoplay adds songs when that device's queue runs out. ([#980](https://github.com/isaaclins/wax/issues/980), [#1008](https://github.com/isaaclins/wax/pull/1008))
+
+### Behind the scenes
+
+- The background read loop waited with Task.sleep, so its tests had to wait in real time and could be timing-dependent. The loop waits on the session's own clock, so the tests can run it without waiting. ([#980](https://github.com/isaaclins/wax/issues/980), [#1008](https://github.com/isaaclins/wax/pull/1008))
+
 ## [0.8.191] - 2026-12-08
 
 ### Fixed
