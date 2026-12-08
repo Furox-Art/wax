@@ -138,6 +138,8 @@
     "list.shiftDown": 74,
     "list.down": 77,
     "list.clickAfterRange": 60,
+    "menu.pinAfterClick": null,
+    "menu.enqueueAfterClick": null,
     "lyrics.holdLine": 79,
     "lyrics.holdRelease": 73,
     "popOut.holdLine": 72,

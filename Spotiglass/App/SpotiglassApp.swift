@@ -389,9 +389,9 @@ final class SpotiglassApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.prohibited)
     }
 
-    /// Until the first key or click, the menu bar looks up a shortcut nobody uses whenever it has
-    /// settled, so the first real one is quick (#862). Not in the test host: nothing presses a key
-    /// there, so it would look up after every menu change for the whole run.
+    /// The menu bar looks up a shortcut nobody uses whenever it has settled, so the next real one
+    /// is quick: the first after launch (#862) and the first after a selection (#997). Not in the
+    /// test host: nothing presses a key there, so it would only add work after every menu change.
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !AppMetadata.isRunningUnitTests else { return }
         MainActor.assumeIsolated { MenuBarWarmUp.shared.start() }
@@ -597,24 +597,36 @@ struct QueuePanelWindowMinSize: ViewModifier {
 
 /// After the menu bar changes, the first shortcut looked up in it pays for bringing SwiftUI's menu
 /// items up to date. Right after launch that took 50 ms of the first shortcut's 70-110 ms, where
-/// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862). From launch
-/// until the first key or click, each time the menu bar has been quiet for a moment this looks up a
-/// shortcut nothing uses, so that work is done while nobody waits for it. Then it stops (at the first
-/// input after a lookup), or a minute after launch for someone who only uses media keys: later presses are within 50 ms without it, and it would only add work after every click
-/// or command.
+/// later lookups take 1 ms, or 25-35 ms right after a command changed the menu (#862), and selecting
+/// a song (which turns Pin and Add to Queue on) made the next ⌥⌘P take 53-75 ms instead of 30-44
+/// (#997). So each time the menu bar has settled, this looks up a shortcut nothing uses, and that
+/// work is done while nobody waits for it.
+///
+/// From launch until the first key or click it waits for the menu bar to be quiet for 0.3 s, since
+/// SwiftUI builds it in several bursts then. After that someone is using the app: it looks up a
+/// moment after each change, once neither the menu bar nor a key, click or scroll has come for
+/// `quietSecondsInUse`. A selection changes the menu bar about 50 ms after the click, so the lookup
+/// lands well before anyone gets a hand to ⌥⌘P, and it never runs in the middle of a stream of
+/// input. A lookup with nothing to bring up to date takes about 1 ms.
 @MainActor
 final class MenuBarWarmUp {
     static let shared = MenuBarWarmUp()
 
-    /// How long the menu bar stays unchanged before the warm-up runs: SwiftUI changes it in
+    /// How long the menu bar stays unchanged before the launch warm-up runs: SwiftUI changes it in
     /// bursts (several at launch, one after a command), and one lookup after a burst covers it.
     static let quietSeconds = 0.3
     /// Launch is over by then. Media keys and Now Playing don't reach the app as key events, so
-    /// someone who only uses those would otherwise keep it running.
+    /// someone who only uses those would otherwise stay in the launch warm-up.
     static let longestSeconds = 60.0
+    /// Once someone uses the app: how long after the last menu change, key, click or scroll the
+    /// lookup runs. Long enough for one burst of changes after a command or a selection, short
+    /// enough to be done before the next shortcut someone presses on purpose.
+    static let quietSecondsInUse = 0.06
 
     private let lookUp: @MainActor () -> Bool
+    private let after: @MainActor (Double, DispatchWorkItem) -> Void
     private let quietSeconds: Double
+    private let quietSecondsInUse: Double
     private let longestSeconds: Double
     private var observers: [NSObjectProtocol] = []
     private var inputMonitor: Any?
@@ -622,15 +634,25 @@ final class MenuBarWarmUp {
     private var warming = false
     private var hasLookedUp = false
     private(set) var isRunning = false
+    /// Whether launch is over: the first key or click after a lookup, or `longestSeconds`.
+    private(set) var isInUse = false
 
-    /// `lookUp` returns whether it looked; the tests count the lookups with it.
+    /// `lookUp` returns whether it looked; the tests count the lookups with it. `after` runs a
+    /// lookup that many seconds later; the tests run them by hand.
     init(
-        quietSeconds: Double = MenuBarWarmUp.quietSeconds, longestSeconds: Double = MenuBarWarmUp.longestSeconds,
+        quietSeconds: Double = MenuBarWarmUp.quietSeconds,
+        quietSecondsInUse: Double = MenuBarWarmUp.quietSecondsInUse,
+        longestSeconds: Double = MenuBarWarmUp.longestSeconds,
+        after: @escaping @MainActor (Double, DispatchWorkItem) -> Void = { seconds, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        },
         lookUp: @escaping @MainActor () -> Bool = {
             NSApp.mainMenu.map { SpotiglassApplicationDelegate.warmUpShortcuts(in: $0) } ?? false
         }
     ) {
+        self.after = after
         self.quietSeconds = quietSeconds
+        self.quietSecondsInUse = quietSecondsInUse
         self.longestSeconds = longestSeconds
         self.lookUp = lookUp
     }
@@ -648,26 +670,29 @@ final class MenuBarWarmUp {
             }
         }
         inputMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         ) { [weak self] event in
             MainActor.assumeIsolated { self?.inputArrived() }
             return event
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + longestSeconds) { [weak self] in
-            MainActor.assumeIsolated { self?.stop() }
+            MainActor.assumeIsolated { self?.launchEnded() }
         }
         schedule()
     }
 
-    /// A key or click ends it: from then on someone is using the app, and a lookup after a later
-    /// menu change would only add a stall right when they might click or press again. One that
-    /// comes before the first lookup (a click while the window appears) doesn't: one lookup at
-    /// launch isn't enough while the menu bar is still changing, so the first input after a lookup
-    /// (or the minute) ends it.
+    /// A key, click or scroll. The first one after a lookup ends the launch warm-up: from then on
+    /// someone is using the app. One that comes before the first lookup (a click while the window
+    /// appears) doesn't: one lookup at launch isn't enough while the menu bar is still changing.
+    /// Once in use, input puts off a lookup that's waiting, so it doesn't stall a key or a frame of
+    /// a scroll that's still coming.
     func inputArrived() {
-        if hasLookedUp { stop() }
+        if !isInUse, hasLookedUp { launchEnded() }
+        if isInUse, pending != nil { schedule() }
     }
 
+    /// The app's warm-up runs for as long as the app does; a test's ends with its test.
+    // periphery:ignore - only the test bundle calls it, and the scan doesn't build the tests.
     func stop() {
         isRunning = false
         pending?.cancel()
@@ -676,6 +701,13 @@ final class MenuBarWarmUp {
         observers = []
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
         inputMonitor = nil
+    }
+
+    private func launchEnded() {
+        guard isRunning, !isInUse else { return }
+        isInUse = true
+        // A launch lookup still waiting for its 0.3 s goes now on the shorter wait.
+        if pending != nil { schedule() }
     }
 
     private func menuChanged(_ menu: NSMenu?) {
@@ -689,6 +721,7 @@ final class MenuBarWarmUp {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.isRunning else { return }
+                self.pending = nil
                 self.warming = true
                 let looked = self.lookUp()
                 self.warming = false
@@ -696,7 +729,7 @@ final class MenuBarWarmUp {
             }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + quietSeconds, execute: work)
+        after(isInUse ? quietSecondsInUse : quietSeconds, work)
     }
 
     static func isInMenuBar(_ menu: NSMenu) -> Bool {
