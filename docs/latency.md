@@ -585,8 +585,9 @@ on top, in ms:
 | `popOut.strip.holdRelease` | 42, 37 | 62 |
 
 None of the 18 green runs of the latency job between them and the evening before would have
-failed against these times. `player.scrub` misses one of its 8 tries in every run there (the
-check allows one).
+failed against these times. `player.scrub` missed one of its 8 tries in every run there: the
+first, pressed where the pointer had never been. The probe now moves the pointer onto the
+scrubber before each click, as a real pointer does (#936).
 
 ## What isn't measured yet
 

@@ -603,20 +603,21 @@ final class InteractionLatencyProbe {
             Step(
                 id: "player.scrub",
                 title: "Click in the scrubber",
+                // A pointer reaches the scrubber before it presses there. Pressed where the pointer
+                // had never been, the scrubber's drag started on the press and was cancelled before
+                // the release on CI's runner, so the first try never seeked (#936). The move goes
+                // through the app's event queue, as a real one does, and untimed.
+                prepare: { probe in
+                    guard let point = probe.scrubPoint() else { return false }
+                    probe.movePointer(to: point.inWindow)
+                    return true
+                },
                 start: { probe in
-                    guard let track = probe.scrubber,
-                        let duration = probe.playback.currentNowPlaying?.durationMilliseconds, duration > 0,
-                        let anchor = probe.playback.progressAnchor
-                    else { return nil }
-                    // A quarter or three quarters in, whichever is further from where the song is.
-                    let fraction =
-                        Double(anchor.interpolatedPositionMs(at: Date())) / Double(duration) < 0.5 ? 0.75 : 0.25
-                    let target = Int(fraction * Double(duration))
-                    let point = NSPoint(x: track.bounds.minX + track.bounds.width * fraction, y: track.bounds.midY)
-                    probe.click(at: track.convert(point, to: nil))
+                    guard let point = probe.scrubPoint() else { return nil }
+                    probe.click(at: point.inWindow)
                     return {
                         guard let now = probe.playback.progressAnchor else { return false }
-                        return abs(now.interpolatedPositionMs(at: Date()) - target) < duration / 10
+                        return abs(now.interpolatedPositionMs(at: Date()) - point.target) < point.duration / 10
                     }
                 }
             ),
@@ -1598,6 +1599,37 @@ final class InteractionLatencyProbe {
             queue.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    /// Where a scrubber try clicks: a quarter or three quarters into the song, whichever is further
+    /// from where the song is, in window coordinates, and the position that is.
+    private func scrubPoint() -> (inWindow: NSPoint, target: Int, duration: Int)? {
+        guard let track = scrubber,
+            let duration = playback.currentNowPlaying?.durationMilliseconds, duration > 0,
+            let anchor = playback.progressAnchor
+        else { return nil }
+        let fraction = Double(anchor.interpolatedPositionMs(at: Date())) / Double(duration) < 0.5 ? 0.75 : 0.25
+        let point = NSPoint(x: track.bounds.minX + track.bounds.width * fraction, y: track.bounds.midY)
+        return (track.convert(point, to: nil), Int(fraction * Double(duration)), duration)
+    }
+
+    /// The pointer moves to `point` in the main window's coordinates, as a real pointer does before
+    /// it clicks there: posted to the app's event queue, handed out by its own loop (#936).
+    private func movePointer(to point: NSPoint) {
+        guard let window,
+            let event = NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: point,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 0,
+                pressure: 0
+            )
+        else { return }
+        NSApp.postEvent(event, atStart: false)
     }
 
     /// A click at `point` in `window`'s coordinates (the main window's when `nil`). `count` 2 is
