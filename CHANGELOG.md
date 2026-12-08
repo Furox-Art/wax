@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.183] - 2026-12-08
+
+### Fixed
+
+- With the lyrics open in the light appearance, the window's title "Lyrics" was drawn in dark text on the lyrics' dark background, so it barely showed. The dark appearance looked fine. While the lyrics are open, the bar shows its own title in white, so it reads clearly in the light appearance like it does in the dark one. ([#934](https://github.com/isaaclins/wax/issues/934), [#986](https://github.com/isaaclins/wax/pull/986))
+
 ## [0.8.182] - 2026-12-08
 
 ### New
