@@ -519,7 +519,10 @@ final class LyricsPopOutTests: XCTestCase {
         let window = makeWindow()
         defer { AppKitTestSupport.closeWindowSafely(window) }
         // Near the top of its screen, so the bigger size fits below without moving up.
-        let visible = window.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_440, height: 900)
+        // The screen it will be on: the window starts off screen, and a guess bigger than the real
+        // screen (GitHub's runner has a small one) gets the frame kept below the real screen's top.
+        let visible =
+            window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_024, height: 700)
         let slim = LyricsPopOutSize.slim.windowSize
         window.setFrame(
             NSRect(x: visible.minX + 20, y: visible.maxY - 20 - slim.height, width: slim.width, height: slim.height),
@@ -558,7 +561,10 @@ final class LyricsPopOutTests: XCTestCase {
     func testAWindowDraggedWhileTheGlassShrinksStaysWhereItWasPut() async {
         let window = makeWindow()
         defer { AppKitTestSupport.closeWindowSafely(window) }
-        let visible = window.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_440, height: 900)
+        // The screen it will be on: the window starts off screen, and a guess bigger than the real
+        // screen (GitHub's runner has a small one) gets the frame kept below the real screen's top.
+        let visible =
+            window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_024, height: 700)
         let lyrics = LyricsPopOutSize.lyrics.windowSize
         window.setFrame(
             NSRect(
