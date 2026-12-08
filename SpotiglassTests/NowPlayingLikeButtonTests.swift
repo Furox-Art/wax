@@ -157,6 +157,47 @@ final class NowPlayingLikeButtonTests: XCTestCase {
         XCTAssertTrue(removed, "Remove removes it")
     }
 
+    /// Remove asked in the bar and in the pop-out at once: the first Remove takes the song out,
+    /// and the second, confirmed after that, leaves it out instead of liking it again (#1003).
+    func testASecondConfirmedRemoveDoesntLikeTheSongAgain() async throws {
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:], savedTrackStatusesHandler: { ids in ids.map { _ in true } },
+            supportedLibraryEdits: [.confirmLibraryRemoval])
+        let hub = LikedSongsHub { _ in api }
+        let bar = show("applemusic:song:1440", service: .appleMusic, hub: hub, placement: .playerBar)
+        let popOut = show("applemusic:song:1440", service: .appleMusic, hub: hub, placement: .artwork)
+        let ready = await AppKitTestSupport.settle(until: {
+            [bar, popOut].allSatisfy { self.heart(in: $0)?.accessibilityLabel() == self.label(isLiked: true) }
+        })
+        XCTAssertTrue(ready)
+
+        for window in [bar, popOut] { try XCTUnwrap(heart(in: window)).performClick(nil) }
+        let asked = await AppKitTestSupport.settle(until: { bar.attachedSheet != nil && popOut.attachedSheet != nil })
+        XCTAssertTrue(asked, "both hearts ask")
+
+        func remove(in window: NSWindow) throws -> NSButton {
+            func buttons(in view: NSView) -> [NSButton] {
+                ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:))
+            }
+            return try XCTUnwrap(
+                window.attachedSheet?.contentView.flatMap { buttons(in: $0) }?.first {
+                    $0.title == SpotiglassL10n.string("libraryRemoval.confirm.remove")
+                })
+        }
+        try remove(in: popOut).performClick(nil)
+        let removed = await AppKitTestSupport.settle(until: {
+            api.removeSavedTracksCalls == [["1440"]]
+                && self.heart(in: bar)?.accessibilityLabel() == self.label(isLiked: false)
+        })
+        XCTAssertTrue(removed, "the pop-out's Remove took it out, and the bar's heart emptied")
+
+        try remove(in: bar).performClick(nil)
+        await AppKitTestSupport.settle()
+        XCTAssertEqual(api.saveTracksCalls, [], "the bar's Remove didn't like it again")
+        XCTAssertEqual(api.removeSavedTracksCalls, [["1440"]], "nor removed it a second time")
+        XCTAssertEqual(hub.isLiked(LikedSongsHub.Key(service: .appleMusic, id: "1440")), false)
+    }
+
     /// A failed like: the heart goes back, and its note says why.
     func testAFailedLikeShowsWhyAtTheHeart() async throws {
         let api = MockBrowsingAPI(

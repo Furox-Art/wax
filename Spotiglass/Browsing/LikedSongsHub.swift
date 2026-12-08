@@ -149,8 +149,14 @@ final class LikedSongsHub: ObservableObject {
     /// Likes or unlikes the song. The heart changes at once (#656); the request follows, and a
     /// failed one puts the heart back and says why.
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
-        guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
-        let isSaved = !wasLiked
+        guard let wasLiked = isLiked(key) else { return }
+        await set(key, isSaved: !wasLiked, shown: shown, from: source)
+    }
+
+    /// Likes or unlikes the song, or does nothing when it already is what was asked: a Remove
+    /// confirmed in one window after the song left Liked Songs from another doesn't like it again.
+    func set(_ key: Key, isSaved: Bool, shown: MusicTrack? = nil, from source: UUID? = nil) async {
+        guard provider(for: key.service) != nil, let wasLiked = isLiked(key), wasLiked != isSaved else { return }
         let song = songs([key])
         let account = accounts[key.service, default: 0]
         let started = begin(song, isSaved: isSaved)

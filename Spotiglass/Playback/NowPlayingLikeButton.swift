@@ -162,7 +162,9 @@ private struct NowPlayingLikeHeart: View {
             isPresented: $confirmsRemoval
         ) {
             Button(SpotiglassL10n.string("libraryRemoval.confirm.remove"), role: .destructive) {
-                Task { await hub.toggle(key, shown: shown, from: id) }
+                // A removal, not a toggle: the song may have left Liked Songs from another
+                // window's heart while this box was open (#1003).
+                Task { await hub.set(key, isSaved: false, shown: shown, from: id) }
             }
             Button(SpotiglassL10n.string("playlist.detail.newPlaylist.cancel"), role: .cancel) {}
         } message: {

@@ -235,7 +235,8 @@ final class InteractionLatencyProbe {
                 title: "Click the heart in the player bar",
                 // Ready once the heart knows whether the song is liked: it is off until then.
                 prepare: { probe in
-                    await probe.waitUntil { probe in probe.likeKey.map { probe.likedSongs?.isLiked($0) != nil } ?? false
+                    await probe.waitUntil { probe in
+                        probe.likeKey.map { probe.likedSongs?.isLiked($0) != nil } ?? false
                     }
                 },
                 // Shown once the heart turns: it does before the service answers (#976).
