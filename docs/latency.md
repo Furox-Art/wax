@@ -187,8 +187,8 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `playback.toggle.longList` | Space with the 1000-song playlist open | 40-52 → 30-36 → 31-35 | 44-63 → 31-48 → 32-45 | #678, #726§ |
 | `list.scroll` | Scrolling a 1000-song playlist | 30 | 37 | |
 | `settings.open` | ⌘, opens Settings (Settings on screen) | 99 → 43-53 | 113 → 46-61 | #676 |
-| `menu.pinAfterClick` | ⌥⌘P 0.35 s after a click selected a song (the pin is there) | 44-52 → 31-40 | 49-67 → 34-49 | fixed in #997 (51 once at load 14) |
-| `menu.enqueueAfterClick` | ⌥⌘E 0.35 s after a click selected a song (until the command runs) | 34-42 → 18-21 | 35-44 → 19-21 | fixed in #997 |
+| `menu.pinAfterClick` | ⌥⌘P 0.35 s after a click selected a song (the pin is there) | 42-54 → 31-41 | 43-67 → 34-49 | fixed in #997 (51 once at load 14) |
+| `menu.enqueueAfterClick` | ⌥⌘E 0.35 s after a click selected a song (until the command runs) | 34-42 → 18-21 | 35-46 → 19-21 | fixed in #997 (30 once) |
 | `menu.song` | Right-click a song in the 1000-song playlist (its menu opens) | 18-19 | 20-21 | |
 | `menu.playlist` | Right-click a playlist in the sidebar | 18 | 19-27 | |
 | `menu.album` | Right-click an album on Home | 18-19 | 18-21 | |
