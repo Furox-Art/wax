@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.185] - 2026-12-08
+
+### Fixed
+
+- With shuffle on, songs added with Add to Queue could get mixed up with Autoplay's songs when Autoplay added at the same moment. In that case the song that was playing could stop. Songs you added with Add to Queue stay right after the current song when shuffle starts a new queue, even while Autoplay is adding songs. ([#956](https://github.com/isaaclins/wax/issues/956), [#994](https://github.com/isaaclins/wax/pull/994))
+
 ## [0.8.184] - 2026-12-08
 
 ### Fixed
