@@ -311,6 +311,7 @@ final class QueueAutoplay: ObservableObject {
     private var sessionChanges: AnyCancellable?
     private var progressChanges: AnyCancellable?
     private var playerNextChanges: AnyCancellable?
+    private var flagChanges: AnyCancellable?
     private let flag: StoredFlag
     /// Songs kept queued after the current one while Autoplay is on.
     let fillTarget: Int
@@ -378,6 +379,10 @@ final class QueueAutoplay: ObservableObject {
     /// A song that goes back by more than this to within ``restartWindow`` of its start started
     /// again.
     static let restartWindow = 3000
+    /// How far into a song a player that is read can first be seen after it started again: up
+    /// to one read later, and in the background another device is read every 5 s (#980).
+    static let readRestartWindow =
+        Int(TransportPollScheduling.backgroundReadInterval.components.seconds) * 1000 + 1000
     /// The tracks the last queue read returned and the ones added since, by URI, so a song that
     /// starts keeps its artist IDs.
     private var knownTracks: [String: MusicTrack] = [:]
@@ -492,6 +497,15 @@ final class QueueAutoplay: ObservableObject {
         playerNextChanges = session.sdkReportedNextTracks
             .sink { [weak self] next in self?.nextFromPlayer = next }
         ownPlayerListsNext = { [weak session] in session.map { !$0.isPlayerStateRead } ?? false }
+        // Another device's songs reach Autoplay only through reads, which the session otherwise
+        // stops while the app is in the background (#980).
+        session.followsOtherDeviceInBackground = { [weak self] in self?.isEnabled ?? false }
+        flagChanges = flag.didChange
+            .sink { [weak session] _ in
+                // In front the session reads anyway; only the background loop depends on this.
+                guard let session, !session.isAppActive else { return }
+                session.backgroundReadsMayHaveChanged()
+            }
     }
 
     private func connectionChanged(_ state: PlaybackConnectionState) {
@@ -591,7 +605,9 @@ final class QueueAutoplay: ObservableObject {
         }
         guard let anchor, let lastPosition else { return }
         let expected = lastPosition.interpolatedPositionMs(at: anchor.anchorDate)
-        if anchor.positionMilliseconds < Self.restartWindow,
+        // Wax's own player reports the copy as it starts; another one is seen at its next read.
+        let startWindow = ownPlayerListsNext() ? Self.restartWindow : Self.readRestartWindow
+        if anchor.positionMilliseconds < startWindow,
             expected - anchor.positionMilliseconds > Self.restartWindow
         {
             songStartedAgain()

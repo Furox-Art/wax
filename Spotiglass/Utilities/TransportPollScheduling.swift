@@ -30,14 +30,19 @@ enum TransportPollScheduling {
     /// (no Web Playback SDK events). Reads are then the only way the session
     /// learns that a track advanced or ended, so polling keeps running while
     /// the app is in the background.
+    ///
+    /// `readsOtherDeviceInBackground` is true while another device plays and something
+    /// follows it from the background (Autoplay, #980): that device's state is only read too,
+    /// so reads go on with the app inactive, at ``backgroundReadInterval``.
     static func shouldRunTransportPolling(
         isAppActive: Bool,
         playerPushesState: Bool = true,
+        readsOtherDeviceInBackground: Bool = false,
         deviceID: String?,
         localMutationSettleTicksRemaining: Int,
         state: PlaybackConnectionState
     ) -> Bool {
-        guard isAppActive || !playerPushesState else { return false }
+        guard isAppActive || !playerPushesState || readsOtherDeviceInBackground else { return false }
         if localMutationSettleTicksRemaining > 0 { return true }
         guard deviceID != nil else { return false }
         switch state {
@@ -56,13 +61,22 @@ enum TransportPollScheduling {
         /// A play command waits for a player without pushed state to start;
         /// only a read can tell the session that it did.
         var isAwaitingReadOnlyPlayerStart = false
+        /// Another device plays and the app, in the background, only follows it (#980): reads of
+        /// a playing song slow to ``backgroundReadInterval``.
+        var readsOtherDeviceInBackground = false
         var transportTransientErrorCount: Int
         var hasLatestPlayerSnapshot: Bool
         var isPlaybackActiveForPolling: Bool
         var connectionState: PlaybackConnectionState
     }
 
+    /// How often another device that plays is read while the app is in the background (#980).
+    /// Often enough for Autoplay to hear each new song and to read near a song's end (#930),
+    /// and well under Spotify's rate limits for a session that runs for hours.
+    static let backgroundReadInterval: Duration = .seconds(5)
+
     static func pollDelay(for inputs: PollDelayInputs) -> Duration {
+        let playingInterval = inputs.readsOtherDeviceInBackground ? backgroundReadInterval : .seconds(2)
         if let rateLimitedUntil = inputs.transportRateLimitedUntil {
             if rateLimitedUntil > inputs.now {
                 return max(rateLimitedUntil - inputs.now, .seconds(1))
@@ -82,7 +96,7 @@ enum TransportPollScheduling {
             return .seconds(20)
         }
         if inputs.isPlaybackActiveForPolling {
-            return .seconds(2)
+            return playingInterval
         }
         switch inputs.connectionState {
         case .paused:
@@ -90,7 +104,7 @@ enum TransportPollScheduling {
         case .ready, .transferring:
             return .seconds(20)
         case .playing:
-            return .seconds(2)
+            return playingInterval
         case .disconnected, .connecting, .unavailable, .error:
             return .seconds(30)
         }

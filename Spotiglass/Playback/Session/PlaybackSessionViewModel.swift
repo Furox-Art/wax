@@ -139,7 +139,13 @@ final class PlaybackSessionViewModel: ObservableObject {
     }
 
     func setActivePlaybackDeviceID(_ deviceID: String?) {
+        let wasPolling = shouldRunTransportPolling()
         activePlaybackDeviceID = deviceID
+        // In the background, another device starting or stopping is what turns reads on or off
+        // while something follows it (#980).
+        if shouldRunTransportPolling() != wasPolling {
+            backgroundReadsMayHaveChanged()
+        }
         // Another device plays now: its reads decide the bar, not a skip Wax's own player had on
         // its way (#687).
         if isRemotePlaybackActive {
@@ -438,6 +444,10 @@ final class PlaybackSessionViewModel: ObservableObject {
     /// (the Apple Music host has no web view to bring AppKit up early); the app's
     /// didBecomeActive notification sets this once it does.
     var isAppActive = NSApp?.isActive ?? false
+    /// Whether something follows another device even while the app is in the background, so
+    /// its state keeps being read then (Autoplay, #980). Call ``backgroundReadsMayHaveChanged()``
+    /// when the answer changes.
+    var followsOtherDeviceInBackground: @MainActor () -> Bool = { false }
     var seekDispatchTask: Task<Void, Never>?
     var seekDispatchSerial: UInt64 = 0
     var lastSeekSentInstant: ContinuousClock.Instant?

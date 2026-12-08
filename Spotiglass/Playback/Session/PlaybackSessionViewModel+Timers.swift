@@ -13,7 +13,7 @@ extension PlaybackSessionViewModel {
                 guard let self else { break }
                 let delay = await MainActor.run { self.currentTransportPollDelay() }
                 do {
-                    try await Task.sleep(for: delay)
+                    try await self.clock.sleep(until: self.clock.now.advanced(by: delay), tolerance: nil)
                 } catch {
                     break
                 }
@@ -34,10 +34,27 @@ extension PlaybackSessionViewModel {
         return TransportPollScheduling.shouldRunTransportPolling(
             isAppActive: isAppActive,
             playerPushesState: provider.capabilities.contains(.pushesPlayerState),
+            readsOtherDeviceInBackground: readsOtherDeviceInBackground,
             deviceID: deviceID,
             localMutationSettleTicksRemaining: localMutationSettleTicksRemaining,
             state: state
         )
+    }
+
+    /// Reads in the background may have turned on or off (#980). A loop in the middle of a read
+    /// (this may come from its own read) checks again before its next read and stops by itself;
+    /// cancelling it would drop a read queued behind that one.
+    func backgroundReadsMayHaveChanged() {
+        guard transportPollReadingSerial != transportPollLoopSerial else { return }
+        restartTransportPollingIfNeeded()
+    }
+
+    /// The app is in the background, another device is the one Spotify plays on and something
+    /// follows that device from there (#980). A paused device is still read, so a resume on it
+    /// is heard; once a read finds no device playing anything, the reads stop.
+    private var readsOtherDeviceInBackground: Bool {
+        !isAppActive && isRemotePlaybackActive && latestPlayerSnapshot != nil
+            && followsOtherDeviceInBackground()
     }
 
     private var isPlaybackActiveForPolling: Bool {
@@ -73,6 +90,7 @@ extension PlaybackSessionViewModel {
                 hasPendingVolumeMutation: pendingVolumeMutation != nil,
                 isAwaitingReadOnlyPlayerStart: pendingPlayTransition != nil
                     && !provider.capabilities.contains(.pushesPlayerState),
+                readsOtherDeviceInBackground: readsOtherDeviceInBackground,
                 transportTransientErrorCount: transportTransientErrorCount,
                 hasLatestPlayerSnapshot: latestPlayerSnapshot != nil,
                 isPlaybackActiveForPolling: isPlaybackActiveForPolling,
