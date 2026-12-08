@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.188] - 2026-12-08
+
+### Fixed
+
+- Pressing Esc to close the command palette sometimes took just over 50 ms when the Mac was busy, so the close felt slightly slow. Esc closes the command palette faster, and in repeated tests under load it stayed under 50 ms. ([#949](https://github.com/isaaclins/wax/issues/949), [#996](https://github.com/isaaclins/wax/pull/996))
+
 ## [0.8.187] - 2026-12-08
 
 ### Fixed
