@@ -109,19 +109,97 @@ final class CommandPaletteRenderScopeTests: XCTestCase {
 
         // esc and ⌘K right after each other, while the panel still fades out: its field takes
         // focus again, so what you type next goes into it.
-        palette.show()
+        let esc = Self.key(53, "\u{1b}", [], in: window)
+        let commandK = Self.key(40, "k", [.command], in: window)
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette")
         XCTAssertTrue(Self.settle(fieldHasFocus))
-        palette.hide()
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
         await AppKitTestSupport.settle(passes: 1)
-        palette.show()
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette again")
         XCTAssertTrue(Self.settle(fieldHasFocus), "the field should have focus when the palette opens again at once")
 
         // esc and ⌘K handled in the same run-loop turn (both keys queued while the app was busy):
         // the panel never got to close, but esc handed focus back to the page. The field takes it
         // again, or what you type next goes nowhere.
-        palette.hide()
-        palette.show()
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette again")
         XCTAssertTrue(Self.settle(fieldHasFocus), "the field should have focus after esc and ⌘K in one turn")
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
+        XCTAssertTrue(Self.settle { !fieldHasFocus() && !field.isEnabled }, "the palette should be closed")
+    }
+
+    /// Esc's frame only hides the panel (#949). Handing focus back to the page inside it laid out
+    /// the palette's field resigning and the page's control taking focus in that same frame: esc
+    /// took 42-45 ms (checked 50-53) on a Mac mini at a load of 6-9. Focus goes back right after
+    /// the frame, and a palette opened again before that keeps it.
+    func testEscHandsFocusBackAfterItsFrame() {
+        let settings = SpotiglassSettingsStore(fileURL: makeCommandPaletteTestsTempSettingsURL())
+        let manager = CommandPaletteManager(keymapStore: CommandPaletteKeymapStore(settingsStore: settings))
+        let palette = manager.viewModel
+        var remembered = 0
+        var restored: [Int] = []
+        palette.rememberFocus = {
+            remembered += 1
+            let opening = remembered
+            return { restored.append(opening) }
+        }
+
+        palette.show()
+        XCTAssertTrue(manager.handleKeyEvent(Self.key(53)), "esc should close the palette")
+        XCTAssertEqual(restored, [], "focus moved inside esc's frame")
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { !restored.isEmpty }), "focus never went back")
+        XCTAssertEqual(restored, [1])
+
+        // Opened again from the menu bar before focus went back (⌘K hands it back first, below):
+        // the palette keeps focus.
+        palette.show()
+        palette.dismiss()
+        palette.show()
+        AppKitTestSupport.settle()
+        XCTAssertEqual(restored, [1], "focus left the palette that is open again")
+
+        // Its next close goes back to what had focus before the first of them, not to the
+        // palette's own field.
+        palette.dismiss()
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { restored.count == 2 }), "focus never went back")
+        XCTAssertEqual(restored, [1, 2])
+        XCTAssertEqual(remembered, 2, "the reopening remembered the palette's own field as the place to go back to")
+
+        // A key queued behind esc (the app was busy) is handled before esc's frame: focus goes back
+        // first, so the key reaches the page and not the closed palette's field.
+        palette.show()
+        palette.dismiss()
+        _ = manager.handleKeyEvent(Self.key(0, "a"))
+        XCTAssertEqual(restored, [1, 2, 3], "a key after esc went to the closed palette's field")
+        AppKitTestSupport.settle()
+        XCTAssertEqual(restored, [1, 2, 3], "focus went back twice")
+
+        // ⌘K queued behind esc is such a key: focus is back on the page as the palette reopens, so
+        // the reopening remembers the page, not the palette's field.
+        palette.show()
+        palette.dismiss()
+        XCTAssertTrue(manager.handleKeyEvent(Self.key(40, "k", [.command])), "⌘K should open the palette")
+        XCTAssertTrue(palette.isPresented)
+        XCTAssertEqual(restored, [1, 2, 3, 4], "⌘K reopened the palette before focus went back")
+        XCTAssertEqual(remembered, 5, "the reopening didn't remember where focus was")
+        palette.hide()
+        XCTAssertEqual(restored, [1, 2, 3, 4, 5])
+
+        // A command run from the palette closes it with focus back on the page at once: the command
+        // (Show Lyrics, Show all results) moves it on from there in the same turn.
+        palette.show()
+        palette.hide()
+        XCTAssertEqual(restored, [1, 2, 3, 4, 5, 6], "a command's close left focus in the palette's field")
+    }
+
+    private static func key(
+        _ code: UInt16, _ characters: String = "", _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow? = nil
+    ) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: window?.windowNumber ?? 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        )!
     }
 
     /// Runs the main run loop until `done` holds: focus moves a frame or two after the palette's
