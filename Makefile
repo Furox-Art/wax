@@ -4,7 +4,7 @@
 #        make release         — unsigned Release bundle (matches CI layout)
 #        make test            — unit tests on macOS
 
-.PHONY: all build run release test test-speed test-make-targets coverage coverage-check format lint scan clean sign-out list help audit-eq-permission audit-error-handling build-driver embed-driver sign-driver install-driver
+.PHONY: all build run release test test-speed test-make-targets coverage coverage-check format lint scan clean sign-out list help audit-eq-permission audit-error-handling audit-ledgers build-driver embed-driver sign-driver install-driver
 
 PROJECT       := Spotiglass.xcodeproj
 SCHEME        := Spotiglass
@@ -117,6 +117,12 @@ audit-eq-permission:
 audit-error-handling:
 	./scripts/audit-error-handling.sh
 
+# The exemption ledgers (coverage allowlist, dead-code baseline, run-time
+# string keys) may only shrink: no stale or duplicate entries, and CI also
+# fails a pull request that adds to the first two (#351).
+audit-ledgers:
+	python3 scripts/check_ledgers.py
+
 # Builds SpotiglassEQDriver.driver as a universal Mach-O bundle (no Xcode
 # target needed). Output: build/SpotiglassEQDriver.driver
 #
@@ -192,7 +198,7 @@ install-driver: build-driver sign-driver
 		echo "WARNING: coreaudiod did not pick up the driver. Check system logs for the failure reason."; \
 	fi
 
-test: audit-eq-permission audit-error-handling test-make-targets
+test: audit-eq-permission audit-error-handling audit-ledgers test-make-targets
 	# Per-test timeouts match CI. A wedged test once burned 40 minutes here
 	# and reported nothing about which test it was; with timeouts on, the run
 	# fails fast and names it. The slowest legitimate test takes about a

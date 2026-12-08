@@ -7,7 +7,6 @@ palette.command.lyrics.popOut.subtitle
 palette.command.lyrics.popOut.title
 palette.command.lyrics.toggle.subtitle
 palette.command.lyrics.toggle.title
-palette.command.navigation.search.open.subtitle
 palette.command.navigation.search.open.title
 palette.command.palette.enqueue.subtitle
 palette.command.palette.enqueue.title
@@ -36,7 +35,6 @@ palette.command.service.switch.appleMusic.title
 palette.command.service.switch.spotify.subtitle
 palette.command.service.switch.spotify.title
 palette.command.view.sidebar.toggle.subtitle
-palette.command.view.sidebar.toggle.title
 
 # The default macOS View menu owns this top-level title; the app only adds
 # command groups to it, so SwiftUI has no source lookup for the title itself.
