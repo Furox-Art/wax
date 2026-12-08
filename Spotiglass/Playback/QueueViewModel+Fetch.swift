@@ -61,7 +61,7 @@ extension QueueViewModel {
                 } else {
                     queueChanged = lastFetchedQueue != fetchedQueue
                     lastFetchedQueue = fetchedQueue
-                    lastError = nil
+                    if lastError != nil { lastError = nil }
                     queueCooldownUntil = nil
                     responseApplied = true
                 }
@@ -225,13 +225,17 @@ extension QueueViewModel {
         }
     }
 
+    /// Publishes only what changed: opening the lyrics reads the queue, mostly to find it as it
+    /// was, and setting the same queue again rendered every view that follows it, the open
+    /// lyrics and the page under them, in the lyrics' fade (#987).
     func publishMergedState() {
         if isQueueSessionBoundary {
             clearQueueSessionProjection()
             return
         }
         queueSessionBoundaryActive = false
-        nowPlayingItem = Self.nowPlayingQueueItem(from: playbackSession.connectionState)
+        let nowPlaying = Self.nowPlayingQueueItem(from: playbackSession.connectionState)
+        if nowPlayingItem != nowPlaying { nowPlayingItem = nowPlaying }
         let sdkProjection = Self.sdkUpcomingItems(
             from: playbackSession.sdkNextTracks,
             limit: maxUpcomingItems
@@ -254,7 +258,8 @@ extension QueueViewModel {
             rawUpcoming = sdkProjection
         }
         let upcoming = Self.upcoming(rawUpcoming, followingSkipPreview: playbackSession.skipPreview)
-        upcomingItems = Self.applyRepeatOneGate(upcoming, repeatMode: playbackSession.repeatMode)
+        let shown = Self.applyRepeatOneGate(upcoming, repeatMode: playbackSession.repeatMode)
+        if upcomingItems != shown { upcomingItems = shown }
     }
 
     /// While a skip's song is on the player bar before Spotify reported it (#687), Spotify's lists

@@ -733,10 +733,12 @@ struct LyricsOverlayContent: View {
         .modifier(LyricsFollowSongOnceShown(isShowing: isShowing))
         .allowsHitTesting(isShowing)
         .accessibilityHidden(!isShowing)
+        // Only the opacity fades. They also grew from 98 %, but a scale reaches the lyrics' scroll
+        // view, an AppKit scroll view under SwiftUI: each frame of the fade moved its scroll
+        // offset and ran a second pass that laid its lines out again, about 5 ms a refresh, and
+        // as a line left the scaled view, a pass of 12-15 ms (#987).
         .animation(.easeOut(duration: LyricsOverlayController.fadeSeconds)) { lyrics in
-            lyrics
-                .opacity(isShowing ? 1 : 0)
-                .scaleEffect(isShowing ? 1 : 0.98)
+            lyrics.opacity(isShowing ? 1 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

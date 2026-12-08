@@ -207,12 +207,12 @@ final class ImmersiveLyricsViewModel: ObservableObject {
 
         if let cached = Self.cache.value(forKey: tid) {
             diskCache?.markUsed(trackKey: tid)
-            phase = .ready(cached)
+            show(cached)
             return
         }
         if let disk = diskCache?.load(trackKey: tid) {
             Self.cache.setValue(disk, forKey: tid)
-            phase = .ready(disk)
+            show(disk)
             return
         }
         if honoursBackoff, isWithinBackoffCooldown(trackId: tid) {
@@ -339,6 +339,13 @@ final class ImmersiveLyricsViewModel: ObservableObject {
     func waitForTrack() {
         _ = beginLoad()
         phase = .loading
+    }
+
+    /// Opening the lyrics loads the song's again, mostly the ones already showing: setting them
+    /// once more rendered every view that follows this model in the fade's first frame (#987).
+    private func show(_ lyrics: FetchedLyrics) {
+        guard phase != .ready(lyrics) else { return }
+        phase = .ready(lyrics)
     }
 
     private func beginLoad() -> Int {

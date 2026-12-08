@@ -1282,6 +1282,47 @@ final class QueuePanelTests: XCTestCase {
         XCTAssertTrue(api.actions.contains("fetchQueue"))
     }
 
+    /// Opening the lyrics reads the queue, which mostly comes back as it was. Each read still set
+    /// the same queue again and its loading state twice, and every view that follows the queue,
+    /// the open lyrics and the page under them, rendered again in the lyrics' fade (#987). A read
+    /// that finds the queue as it was changes nothing; one that finds it changed still shows it.
+    func testReadingTheQueueAsItWasForTheLyricsChangesNothing() async {
+        let api = QueueTestPlaybackAPI()
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        playback.handle(.ready(deviceID: "device-1"))
+        playback.handle(
+            .stateChanged(
+                PlaybackNowPlaying(
+                    name: "T", artists: [], albumName: nil, albumID: nil, albumArtURL: nil,
+                    durationMilliseconds: 60_000, positionMilliseconds: 0, uri: "spotify:track:t"),
+                isPaused: false,
+                nextTracks: []
+            ))
+        func track(_ id: String) -> MusicTrack {
+            MusicTrack(
+                id: id, name: id, artists: ["Artist"], albumArtworkURL: nil, durationMilliseconds: 100_000,
+                isExplicit: false, isPlayable: true, linkedFromID: nil, uri: "spotify:track:\(id)")
+        }
+        api.queueResponse = MusicPlaybackQueue(queue: [.track(track("next"))])
+        let queue = QueueViewModel(provider: SpotifyPlaybackProvider(playbackAPI: api), playbackSession: playback)
+        queue.setPanelVisible(false)
+        await queue.prefetchQueueForLyricsOverlay()
+        XCTAssertEqual(queue.upcomingItems.map(\.uri), ["spotify:track:next"])
+
+        var changes = 0
+        let watch = queue.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        await queue.prefetchQueueForLyricsOverlay()
+        XCTAssertEqual(api.actions.filter { $0 == "fetchQueue" }.count, 2, "the lyrics didn't read the queue again")
+        XCTAssertEqual(changes, 0, "reading the queue as it was rendered the views that follow it again")
+
+        api.queueResponse = MusicPlaybackQueue(queue: [.track(track("other"))])
+        await queue.prefetchQueueForLyricsOverlay()
+        XCTAssertEqual(queue.upcomingItems.map(\.uri), ["spotify:track:other"])
+        XCTAssertGreaterThan(changes, 0)
+    }
+
     /// #549: the optimistic shuffle windows ran on the wall clock (the queue's 40 ms here, the
     /// player's 2 s pending shuffle), so on a busy machine one ran out before `toggleShuffle()`
     /// returned and the old order came back. Both now run on the injected `ManualPlaybackClock`:
