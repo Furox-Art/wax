@@ -3182,6 +3182,75 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"), "Back opens the playlist the Mac kept")
     }
 
+    /// #1000, a look that gets no answer: the list reads empty but whether Sync Library is on
+    /// can't be read, so the library may be on its way back. Nothing is dropped from Back.
+    @MainActor
+    func testBackKeepsPlaylistsWhenALookAfterSyncLibraryOffGetsNoAnswer() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let gym = try AppleMusicFixtures.playlist(id: "p.2", name: "Gym")
+        source.playlists = [road, gym]
+        for id in ["p.1", "p.2"] {
+            source.playlistTracksByID[id] = [.song(try AppleMusicFixtures.song(id: "s.\(id)", title: id))]
+        }
+        source.cloudLibraryParts = [.playlists, .songs]
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        for id in ["p.1", "p.2"] {
+            await viewModel.selectSidebar(.playlist(id))
+            await waitUntil("\(id) shows its songs", changes: viewModel.$detailState) {
+                PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == [id]
+            }
+        }
+        await viewModel.selectSidebar(.home)
+
+        // Turned off while Music still lists them, then a look reads nothing and can't tell why.
+        source.syncsLibrary = false
+        await viewModel.readAgainIfSyncLibraryChanged()
+        source.playlists = []
+        source.syncsLibrary = nil
+        await nextDepartureLook(viewModel, clock)
+        XCTAssertEqual(viewModel.playlistState, .loading)
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.2"))))
+    }
+
+    /// #1000, a playlist opened from Home or search was never in the sidebar: it isn't part of
+    /// the library that left, so it stays on Back while the library's own playlist is dropped.
+    @MainActor
+    func testBackKeepsAPlaylistOpenedFromHomeWhenSyncLibraryIsTurnedOff() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let imported = try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")
+        source.playlists = [road, imported]
+        source.playlistTracksByID["p.1"] = [.song(try AppleMusicFixtures.song(id: "s.p.1", title: "p.1"))]
+        let editorial = MusicPlaylistSummary(
+            id: "pl.editorial", name: "Chill", ownerID: "apple-music", ownerName: "Apple Music", imageURL: nil,
+            trackCount: nil, snapshotID: "editorial")
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        await viewModel.selectPlaylist(summary: editorial)
+        await viewModel.selectSidebar(.playlist("p.1"))
+        await waitUntil("p.1 shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.1"]
+        }
+        await viewModel.selectSidebar(.home)
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("pl.editorial"))))
+
+        source.syncsLibrary = false
+        source.playlists = [imported]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("pl.editorial"))))
+    }
+
     /// Sync Library off, and the Mac keeps playlists of its own: the looks stop after a minute and
     /// those playlists stay.
     @MainActor
