@@ -630,6 +630,9 @@ extension PlaylistBrowserViewModel {
         for id in ids {
             setSavedTrackStateFromEdit(id, isSaved)
         }
+        // A heart click or an earlier menu edit of these songs that came back while this one
+        // waited may have moved the album page's checks since this edit moved them.
+        markOpenAlbumRows(Set(ids), inLibrary: isSaved)
         shareLikedSongsEdit(ids: ids, isSaved: isSaved)
     }
 
@@ -646,6 +649,9 @@ extension PlaylistBrowserViewModel {
             setSavedTrackStateFromEdit(id, isSaved)
         }
         undoOpenAlbumMarks(marks, kept: Set(unique.prefix(partial.completed)))
+        if partial.completed > 0 {
+            markOpenAlbumRows(Set(unique.prefix(partial.completed)), inLibrary: isSaved)
+        }
         for id in unique.dropFirst(partial.completed) {
             setSavedTrackStateFromEdit(id, nil)
         }

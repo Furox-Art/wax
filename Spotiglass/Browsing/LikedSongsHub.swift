@@ -178,8 +178,8 @@ final class LikedSongsHub: ObservableObject {
         _ keys: [Key], isSaved: Bool, account: Int,
         _ request: @escaping @MainActor () async -> Result<Void, any Error>
     ) async -> Result<Void, any Error> {
-        var unique: [Key] = []
-        for key in keys where !unique.contains(key) { unique.append(key) }
+        var seen: Set<Key> = []
+        let unique = keys.filter { seen.insert($0).inserted }
         guard let service = unique.first?.service, account == accounts[service, default: 0] else {
             return await request()
         }

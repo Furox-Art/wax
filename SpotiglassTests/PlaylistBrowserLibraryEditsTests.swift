@@ -226,6 +226,40 @@ final class PlaylistBrowserLibraryEditsTests: XCTestCase {
         XCTAssertEqual(markedSongs(viewModel), ["Song 102"])
     }
 
+    /// The heart likes a song while its album page is open, and that page's song menu removes it
+    /// before the like came back (#989): the removal goes out last, and the page's check ends
+    /// off, though the like's news reached the page after the menu had moved the check.
+    func testAHeartLikeThenASongMenuRemovalOnTheAlbumPageLeavesTheCheckOff() async throws {
+        let api = LibraryEditsMockAPI(edits: .all)
+        let viewModel = await openAlbum(api, saved: [])
+        api.knownStatuses["102"] = false
+        let hub = LikedSongsHub { $0 == .appleMusic ? api : nil }
+        viewModel.followLikedSongs(hub, service: .appleMusic)
+        let gate = LibraryEditsGate()
+        api.saveGate = gate
+        let key = LikedSongsHub.Key(service: .appleMusic, id: "102")
+
+        let liking = Task { await hub.toggle(key) }
+        await settle { hub.isLiked(key) == true }
+        let row = try albumRow(viewModel, "Song 102")
+        let removing = Task { await viewModel.unfavoriteRows([row], confirmed: true) }
+        await settle { hub.isLiked(key) == false }
+        gate.open()
+        await liking.value
+        await removing.value
+        await settle { false }
+
+        XCTAssertEqual(api.calls, ["saveTracks(102)", "removeSavedTracks(102)"])
+        XCTAssertEqual(markedSongs(viewModel), [])
+    }
+
+    /// Lets the main actor run what an edit scheduled (a window takes in a change on a task).
+    private func settle(until condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            await Task.yield()
+        }
+    }
+
     func testAFailedSaveLeavesTheAlbumPagesChecksAsTheyWere() async throws {
         let api = LibraryEditsMockAPI(edits: .all)
         let viewModel = await openAlbum(api, saved: ["101"])
