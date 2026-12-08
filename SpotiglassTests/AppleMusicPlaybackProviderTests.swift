@@ -169,7 +169,7 @@ final class AppleMusicPlaybackProviderTests: XCTestCase {
         let open = Task { await Self.openPanel(queue) }
         // The panel's read is loading, so it waits for the play: released earlier, the play
         // would be in before the read and the test would pass without testing its case.
-        await waitUntil("the panel's read waiting for the play", changes: queue.$isLoading) { queue.isLoading }
+        await waitUntil("the panel's read waiting for the play", changes: queue.isLoadingChanges) { queue.isLoading }
         player.releaseLookups()
         try await play.value
         await open.value

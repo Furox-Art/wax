@@ -10,7 +10,14 @@ struct QueueEnqueueResult: Equatable {
 final class QueueViewModel: ObservableObject {
     @Published var nowPlayingItem: QueueItem?
     @Published var upcomingItems: [QueueItem] = []
-    @Published var isLoading = false
+    /// Whether a read of the queue is on its way. No view shows it, so it isn't published with the
+    /// rest: each read set it twice, and each time every view that follows the queue rendered
+    /// again, the open lyrics and the page under them too. Opening the lyrics reads the queue, so
+    /// that landed in the lyrics' fade (#987). ``isLoadingChanges`` follows it.
+    var isLoading = false {
+        didSet { if isLoading != oldValue { isLoadingChanges.send(isLoading) } }
+    }
+    let isLoadingChanges = PassthroughSubject<Bool, Never>()
     @Published var lastError: DisplayError? {
         didSet { lastErrorCameFromRefresh = false }
     }

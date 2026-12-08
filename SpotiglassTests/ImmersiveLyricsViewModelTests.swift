@@ -162,6 +162,24 @@ final class ImmersiveLyricsViewModelTests: XCTestCase {
         XCTAssertEqual(fetchCount, 1)
     }
 
+    /// Opening the lyrics loads the song's lyrics again, mostly the ones already showing. Set
+    /// once more, they rendered every view that follows the lyrics in the first frames of their
+    /// fade (#987). Loading the lyrics already shown changes nothing.
+    func testReopeningOnTheSameSongDoesNotSetItsLyricsAgain() async {
+        let vm = ImmersiveLyricsViewModel { _ in .unsyncedPlain(["One line"]) }
+        let track = sampleTrack(spotifyID: "reopen")
+        await vm.load(track: track)
+        XCTAssertEqual(vm.phase, .ready(.unsyncedPlain(["One line"])))
+
+        var changes = 0
+        let watch = vm.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        await vm.load(track: track)
+
+        XCTAssertEqual(changes, 0, "opening the lyrics again set the lyrics already showing again")
+        XCTAssertEqual(vm.phase, .ready(.unsyncedPlain(["One line"])))
+    }
+
     func testLoadUsesDiskCacheWithoutCallingFetch() async throws {
         let trackID = "diskHit-\(UUID().uuidString)"
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(

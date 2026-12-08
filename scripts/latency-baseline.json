@@ -25,10 +25,6 @@
       "issue": 837,
       "measuredMs": 46
     },
-    "lyrics.toggle.frames": {
-      "issue": 987,
-      "measuredMs": 26
-    },
     "page.artistFromSong": {
       "issue": 798,
       "measuredMs": 64

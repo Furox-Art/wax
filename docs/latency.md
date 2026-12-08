@@ -184,7 +184,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `sidebar.toggle` | ⌘S hides or shows the sidebar | 81 → 43 → 40-51 | 83 → 43 → 51-54 | #672, now #873 (at full window size) |
 | `queue.toggle` | ⌥⌘Q opens or closes the queue | 72 → 52† | 77 → 61† | #673 |
 | `lyrics.toggle` | ⌥⌘L opens or closes the lyrics | 37 → 35 | 40 → 38 | fixed in #674 (was 114 / 123)‡, #870 |
-| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 per pass; 16 per refresh | 42 → 15-34 → 10-12 per pass; 20-26 per refresh | #752‖, #933; per refresh #987 |
+| `lyrics.toggle.frames` | The slowest frame of the lyrics' 0.22 s fade after ⌥⌘L (held to one refresh, 16.7 ms) | 41 → 14-21 → 7-8 per pass; 16 → 7-9 per refresh | 42 → 15-34 → 10-12 per pass; 20-26 → 14-16 per refresh | #752‖, #933, #987 |
 | `page.search` | ⌘F opens Search | 86 | 89 | #675 |
 | `page.back` | ⌘[ goes back a page | 41-62 → 35-38 | 45-63 → 38-48 | #730, the rest #675 (was never) |
 | `page.sidebarClick` | Click a playlist in the sidebar | 60 | 66 | #675 |
@@ -339,7 +339,21 @@ the first time once they open (about 23 ms, once per song); the checked time dro
 Counted per display refresh (#937), the same fade is over one refresh again: two passes of 7-8 ms
 often share a refresh. Three Release runs of only `lyrics.toggle` on 2026-12-07 at a load average
 of 5-8: `lyrics.toggle.frames` medians 15.5, 15.6 and 16.1 ms, checked 26.1, 24.1 and 19.8 ms;
-`lyrics.toggle` medians 35.5-43.7 ms. It is listed under `known` for #987 at 26 ms.
+`lyrics.toggle` medians 35.5-43.7 ms. It was listed under `known` for #987 at 26 ms.
+Logging every pass of the fade showed what shared those refreshes (#987). The lyrics also grew
+from 98 % as they faded in, and a scale reaches their scroll view, an AppKit scroll view under
+SwiftUI: every refresh of the opening fade moved its scroll offset and ran a second pass that
+laid the lines out again, about 5 ms a refresh, and as a line left the scaled view, one pass of
+12-15 ms about 180 ms in. And opening the lyrics loads the song's lyrics and reads the queue
+again, mostly to find them as they were: the same lyrics were set again, and the queue set its
+items and its loading state (shown nowhere) again, so the lyrics and the page under them
+rendered two or three more times in the fade's first refreshes. Now only the opacity fades,
+and the lyrics and the queue publish only what changed. Opening refreshes take 4-5 ms in the
+middle of the fade (7-13 before), closing ones 2-4 (about 3.5). Three Release runs in a row of
+only `lyrics.toggle` on 2026-12-08, at load averages of 20, 41 and 80: `lyrics.toggle.frames`
+medians 7.9, 8.6 and 8.5 ms, checked 14.2, 14.5 and 16.2 ms; `lyrics.toggle` medians
+39.6-40.8 ms. The first open of a song still takes 27-35 ms once (its lyrics laid out for the
+first time); the checked time drops it.
 ¶ At the full window size the closed lyrics followed every skip: their cover, the song's details
 and Next in Queue were updated in the skip's own frame. That share is measured, not traced: with
 the lyrics not built at all, skips took 33-36 ms median, about what they take now. Now a song or play-state
