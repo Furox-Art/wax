@@ -3268,8 +3268,14 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         // Sync Library back on: the pin opens its playlist again.
         source.syncsLibrary = true
         source.playlists = [road, imported]
+        source.playlistTracksByID["p.1"] = [.song(try AppleMusicFixtures.song(id: "s.p.1", title: "p.1"))]
         await viewModel.readAgainIfSyncLibraryChanged()
         XCTAssertEqual(viewModel.playlistsAwayFromThisMac, [])
+        await openPin(roadPin, in: viewModel)
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.1"))
+        await waitUntil("p.1 shows its songs again", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.1"]
+        }
     }
 
     /// #1000, a look that gets no answer: the list reads empty but whether Sync Library is on
