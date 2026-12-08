@@ -475,6 +475,62 @@ final class InteractionLatencyProbe {
                     await probe.waitUntil { $0.browser?.selectedDetailTrackIDs.isEmpty != false }
                 }
             ),
+            // Selecting a song turns Pin and Add to Queue on in the menu bar, and SwiftUI changes
+            // those items about 50 ms later. The first shortcut after that brought the menu bar up
+            // to date itself: 53-75 ms for ⌥⌘P where it otherwise took 30-44 (#997). Each try clicks
+            // a song first, untimed, and presses the key the usual quiet time after that click.
+            Step(
+                id: "menu.pinAfterClick",
+                title: "⌥⌘P right after a click selected a song",
+                prepare: { await $0.selectSongByClick() },
+                start: { probe in
+                    guard let id = probe.browser?.selectedTrackRows.first?.pinnedTrackItem()?.id,
+                        !probe.pinnedStore.isPinned(id: id),
+                        probe.pressMenuShortcut(titled: SpotiglassL10n.string("browser.pin"))
+                    else { return nil }
+                    return { probe.pinnedStore.isPinned(id: id) }
+                },
+                // Untimed: the pin goes again, so the next try's song starts unpinned.
+                finish: { probe in
+                    guard let id = probe.browser?.selectedTrackRows.first?.pinnedTrackItem()?.id else { return }
+                    _ = await probe.waitUntil { $0.pinnedStore.isPinned(id: id) }
+                    probe.pinnedStore.unpin(id: id)
+                },
+                done: { probe in
+                    probe.browser?.selectedDetailTrackIDs = []
+                    await probe.waitUntil { $0.browser?.selectedDetailTrackIDs.isEmpty != false }
+                }
+            ),
+            // Add to Queue shows nothing until the player has the song, which is the player's time,
+            // not the key's: a try ends when the command runs.
+            Step(
+                id: "menu.enqueueAfterClick",
+                title: "⌥⌘E right after a click selected a song (until the command runs)",
+                prepare: { await $0.selectSongByClick() },
+                start: { probe in
+                    let manager = probe.scene.commandPaletteManager
+                    guard let enqueue = manager.enqueueTrackSelection,
+                        probe.pressMenuShortcut(titled: SpotiglassL10n.string("browser.addToQueue"))
+                    else { return nil }
+                    var ran = false
+                    manager.enqueueTrackSelection = {
+                        ran = true
+                        await enqueue()
+                    }
+                    probe.enqueueBeforeTry = enqueue
+                    return { ran }
+                },
+                finish: { probe in
+                    if let enqueue = probe.enqueueBeforeTry {
+                        probe.scene.commandPaletteManager.enqueueTrackSelection = enqueue
+                    }
+                    probe.enqueueBeforeTry = nil
+                },
+                done: { probe in
+                    probe.browser?.selectedDetailTrackIDs = []
+                    await probe.waitUntil { $0.browser?.selectedDetailTrackIDs.isEmpty != false }
+                }
+            ),
             Step(
                 id: "settings.open",
                 title: "⌘, opens Settings",
@@ -2072,6 +2128,26 @@ final class InteractionLatencyProbe {
         browser.selectedDetailTrackIDs = []
         await waitUntil { _ in browser.selectedDetailTrackIDs.isEmpty }
         try? await Task.sleep(for: .seconds(Self.settleSeconds))  // try?: only cancelled when the app quits
+    }
+
+    /// The song each try of the steps after a selection clicks: one further down every time, so
+    /// Add to Queue never finds the song it just added (the queue turns a repeat away).
+    private var songsClickedForMenu = 0
+    /// Add to Queue's own action, put back after each try of `menu.enqueueAfterClick`.
+    private var enqueueBeforeTry: (() async -> Void)?
+
+    /// Untimed, before ⌥⌘P or ⌥⌘E: a song selected with a click in the long list, from nothing
+    /// selected, so the menu bar changes as it does when someone picks a song (#997).
+    private func selectSongByClick() async -> Bool {
+        guard await prepareListClick(keyboard: .list), let shown = visibleSongRows(), shown.count > 2 else {
+            return false
+        }
+        // Once the cleared selection has reached the table (a click before that is undone by it).
+        try? await Task.sleep(for: .seconds(Self.settleSeconds))  // try?: only cancelled when the app quits
+        let row = shown.lowerBound + 1 + songsClickedForMenu % (shown.count - 2)
+        songsClickedForMenu += 1
+        guard let clicked = clickSong(row: row, expecting: 1) else { return false }
+        return await waitUntil { _ in clicked() }
     }
 
     /// The rows a shift-click goes from and to, picked before each try.

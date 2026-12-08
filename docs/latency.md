@@ -63,6 +63,17 @@ From launch until the first key or click (at most a minute), the app now looks u
 (⌃⌥⇧⌘F19) whenever the menu bar has been quiet for 0.3 s, so that work is done before anyone
 presses a key ([`MenuBarWarmUp`](../Spotiglass/App/SpotiglassApp.swift)).
 
+The same happens later on: selecting a song turns Pin and Add to Queue on in the menu bar, and
+⌥⌘P pressed right after the click took 53-75 ms in some tries, since it brought the menu bar up to
+date itself (#997). `menu.pinAfterClick` and `menu.enqueueAfterClick` click a song in the long
+playlist, untimed, and press ⌥⌘P or ⌥⌘E the usual 0.35 s later. After launch the warm-up now looks
+up again 60 ms after each change to the menu bar, once no key, click, drag or scroll has come in
+that time either, so it waits until a stream of input stops. One such lookup takes 8-15 ms; the key
+after it doesn't pay for it. In a full probe run there were 359 (median 9 ms, 1 in 100 over 19 ms),
+about one per interaction that changes the menu bar, and none in a stretch where the app played
+with nothing touched. Add to Queue shows nothing until the player has the song,
+which is the player's time and not the key's, so its try ends when the command runs.
+
 The time checked against 50 ms drops the single slowest try, since a busy machine now and then
 stalls for a frame; a try that never showed within 3 s counts as the slowest. The report lands in
 `build/latency/report.json`, with what the app showed for every try that went wrong. Run it on a
@@ -180,6 +191,8 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 | `playback.toggle.longList` | Space with the 1000-song playlist open | 40-52 → 30-36 → 31-35 | 44-63 → 31-48 → 32-45 | #678, #726§ |
 | `list.scroll` | Scrolling a 1000-song playlist | 30 | 37 | |
 | `settings.open` | ⌘, opens Settings (Settings on screen) | 99 → 43-53 | 113 → 46-61 | #676 |
+| `menu.pinAfterClick` | ⌥⌘P 0.35 s after a click selected a song (the pin is there) | 42-54 → 31-41 | 43-67 → 34-49 | fixed in #997 (51 once at load 14) |
+| `menu.enqueueAfterClick` | ⌥⌘E 0.35 s after a click selected a song (until the command runs) | 34-42 → 18-21 | 35-46 → 19-21 | fixed in #997 (30 once) |
 | `menu.song` | Right-click a song in the 1000-song playlist (its menu opens) | 18-19 | 20-21 | |
 | `menu.playlist` | Right-click a playlist in the sidebar | 18 | 19-27 | |
 | `menu.album` | Right-click an album on Home | 18-19 | 18-21 | |

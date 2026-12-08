@@ -294,8 +294,9 @@ final class MenuKeyEquivalentTests: XCTestCase {
         XCTAssertTrue(counted.warmUp.isRunning)
     }
 
-    /// A click while the window appears, before the first lookup: the warm-up keeps going, since
-    /// the menu bar is still changing then, and the first input after a lookup ends it.
+    /// A click while the window appears, before the first lookup: the launch warm-up keeps going,
+    /// since the menu bar is still changing then, and the first input after a lookup ends it: from
+    /// then on the app is in use.
     func testAClickBeforeTheFirstWarmUpDoesntEndIt() throws {
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
         let counted = CountedWarmUp()
@@ -308,25 +309,86 @@ final class MenuKeyEquivalentTests: XCTestCase {
         try changeTheMenuBar()
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { counted.lookups == 2 }))
         counted.warmUp.inputArrived()
-        XCTAssertFalse(counted.warmUp.isRunning)
+        XCTAssertTrue(counted.warmUp.isInUse)
     }
 
-    /// A key or click after the first lookup ends the warm-up at once: a menu change after it gets
-    /// no lookup, so it adds no stall while someone uses the app.
-    func testAnInputAfterTheFirstWarmUpEndsItAtOnce() throws {
+    /// A warm-up whose waits the test runs by hand: each lookup it schedules lands in `waiting`
+    /// with how long it would wait.
+    @MainActor
+    private final class SteppedWarmUp {
+        var lookups = 0
+        var waiting: [(seconds: Double, work: DispatchWorkItem)] = []
+        lazy var warmUp = MenuBarWarmUp(
+            after: { [unowned self] seconds, work in self.waiting.append((seconds, work)) },
+            lookUp: { [unowned self] in
+                self.lookups += 1
+                return true
+            })
+
+        /// The waits not put off since, as the run loop would reach them.
+        var live: [(seconds: Double, work: DispatchWorkItem)] { waiting.filter { !$0.work.isCancelled } }
+
+        /// Runs the one wait that's still on, as its time coming would.
+        func runTheWait() {
+            let live = self.live
+            XCTAssertEqual(live.count, 1, "one lookup waiting")
+            waiting = []
+            live.first?.work.perform()
+        }
+
+        /// Past launch: the launch lookup done, then a key or click.
+        func pastLaunch() {
+            warmUp.start()
+            runTheWait()
+            warmUp.inputArrived()
+        }
+    }
+
+    /// After launch, selecting a song turns Pin and Add to Queue on in the menu bar, and the next
+    /// shortcut paid for bringing those items up to date: ⌥⌘P pressed 0.35 s after the click took
+    /// 53-75 ms (#997). The warm-up used to stop at the first input after a lookup, so nothing
+    /// looked up after that change; now the change gets its lookup before such a key comes.
+    func testAMenuChangeAfterLaunchGetsALookupBeforeTheNextKey() throws {
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
-        let counted = CountedWarmUp()
-        let witness = CountedWarmUp()
-        counted.warmUp.start()
-        witness.warmUp.start()
-        defer { witness.warmUp.stop() }
-        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { counted.lookups == 1 && witness.lookups == 1 }))
+        let stepped = SteppedWarmUp()
+        defer { stepped.warmUp.stop() }
+        stepped.pastLaunch()
+        XCTAssertTrue(stepped.warmUp.isInUse)
+        XCTAssertEqual(stepped.lookups, 1)
+
+        // The menu bar changing after the click that selected the song.
+        try changeTheMenuBar()
+        // Well before the probe's key, 0.35 s after the click.
+        XCTAssertEqual(stepped.live.map(\.seconds), [MenuBarWarmUp.quietSecondsInUse])
+        XCTAssertLessThan(MenuBarWarmUp.quietSecondsInUse, 0.2)
+        stepped.runTheWait()
+        XCTAssertEqual(stepped.lookups, 2)
+        XCTAssertTrue(stepped.warmUp.isRunning)
+    }
+
+    /// Once someone uses the app, a key, click, drag or scroll puts off a lookup that's waiting, so
+    /// it doesn't run in the middle of a stream of input; it runs once the input stops. Input with no
+    /// menu change waiting starts none.
+    func testInputPutsOffALookupWhileTheAppIsInUse() throws {
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
+        let stepped = SteppedWarmUp()
+        defer { stepped.warmUp.stop() }
+        stepped.pastLaunch()
+        XCTAssertTrue(stepped.live.isEmpty)
+        stepped.warmUp.inputArrived()
+        XCTAssertTrue(stepped.live.isEmpty)
 
         try changeTheMenuBar()
-        counted.warmUp.inputArrived()
-        XCTAssertFalse(counted.warmUp.isRunning)
-        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { witness.lookups == 2 }))
-        XCTAssertEqual(counted.lookups, 1)
+        let first = try XCTUnwrap(stepped.live.first?.work)
+        stepped.warmUp.inputArrived()
+        XCTAssertTrue(first.isCancelled)
+        XCTAssertEqual(stepped.live.count, 1)
+        XCTAssertEqual(stepped.lookups, 1)
+        stepped.runTheWait()
+        XCTAssertEqual(stepped.lookups, 2)
+
+        stepped.warmUp.inputArrived()
+        XCTAssertTrue(stepped.live.isEmpty)
     }
 
     func testRepeatCycleCommandAdvancesThroughAllModes() async {
