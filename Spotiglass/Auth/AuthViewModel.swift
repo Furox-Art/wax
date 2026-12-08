@@ -68,6 +68,10 @@ final class AuthViewModel: ObservableObject {
     private let now: () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var inFlightRefreshTask: Task<String, Error>?
+    /// The last refresh a Cancel, a sign-out or a saved sign-in stopped. Spotify may already have
+    /// answered it with a new refresh token that it is still about to save; the next refresh waits
+    /// for that before it picks the token to send (#992).
+    private var stoppedRefreshTask: Task<String, Error>?
     private var authTransitionGeneration = 0
     private var refreshCooldownUntil: Date?
     /// Temporary failures in a row without a refresh that worked; each one doubles the wait.
@@ -323,8 +327,7 @@ final class AuthViewModel: ObservableObject {
             signInRestorePoint = nil
             // A refresh of the old grant still on its way must not save its token over the new one
             // or put its session back on screen (#860).
-            inFlightRefreshTask?.cancel()
-            inFlightRefreshTask = nil
+            stopInFlightRefresh()
             savedGrantGeneration &+= 1
             isCommittingSignIn = true
             defer { isCommittingSignIn = false }
@@ -581,6 +584,8 @@ final class AuthViewModel: ObservableObject {
         let task = Task<String, Error> { @MainActor [weak self] in
             guard let self else { throw SpotifyAPIError.unauthorized }
             do {
+                let refreshToken = try await self.refreshTokenAfterStoppedRefresh(
+                    refreshToken, generation: generation)
                 try await self.refreshAccessToken(
                     refreshToken: refreshToken,
                     previousSession: previousSession,
@@ -634,8 +639,7 @@ final class AuthViewModel: ObservableObject {
         // A new sign-in or refresh takes over from a sign-out still clearing its caches.
         isSigningOut = false
         signInTask?.cancel()
-        inFlightRefreshTask?.cancel()
-        inFlightRefreshTask = nil
+        stopInFlightRefresh()
         pausedRetryTask?.cancel()
         pausedRetryTask = nil
         refreshCooldownUntil = nil
@@ -644,6 +648,30 @@ final class AuthViewModel: ObservableObject {
         temporaryFailureStreak = 0
         signInRestorePoint = nil
         return authTransitionGeneration
+    }
+
+    private func stopInFlightRefresh() {
+        guard let inFlightRefreshTask else { return }
+        inFlightRefreshTask.cancel()
+        stoppedRefreshTask = inFlightRefreshTask
+        self.inFlightRefreshTask = nil
+    }
+
+    /// The refresh token a new refresh sends. A refresh that was stopped after Spotify answered
+    /// saves Spotify's replacement only once it gets to handle that answer, and Spotify may retire
+    /// the token it replaced right away: a refresh that read the store before then would send the
+    /// retired token and sign out for nothing. So it waits for the stopped refresh to finish and
+    /// reads the store again (#992).
+    private func refreshTokenAfterStoppedRefresh(_ refreshToken: String, generation: Int) async throws -> String {
+        guard let stopped = stoppedRefreshTask else { return refreshToken }
+        _ = await stopped.result
+        if stoppedRefreshTask == stopped { stoppedRefreshTask = nil }
+        try ensureAuthTransitionIsCurrent(generation)
+        let saved = try loadSavedRefreshToken(
+            for: "The token refresh after a stopped one", outcome: "the refresh failed")
+        guard let saved, saved != refreshToken else { return refreshToken }
+        SpotiglassLog.info(.auth, "Token refresh waited for a stopped refresh; sending the refresh token it saved")
+        return saved
     }
 
     private func ensureAuthTransitionIsCurrent(_ generation: Int) throws {

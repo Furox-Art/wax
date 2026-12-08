@@ -2324,6 +2324,62 @@ extension SpotifyAuthStepTests {
         XCTAssertEqual(cleaner.callCount, 0, "nobody is signed out")
     }
 
+    /// The issue's replay (#992): Cancel lands after Spotify answered a refresh with a new refresh
+    /// token, and a request asks for a token before the stopped refresh got to save it. That
+    /// request read the store while it still held the token Spotify retired; it must send the new
+    /// one anyway instead of getting `invalid_grant` and signing out.
+    @MainActor
+    func testRefreshStartedBetweenCancelAndTheStoppedAnswerSendsTheNewRefreshToken() async throws {
+        let store = ReadSignalingRefreshTokenStore()
+        try store.saveRefreshToken("good-refresh-token")
+        let http = InterruptedAnswerTokenHTTPClient(
+            first: Self.grantJSON("refreshed-mid-sign-in", refreshToken: "rotated-refresh-token"),
+            then: Self.grantJSON("after-cancel", refreshToken: nil)
+        )
+        let flow = HangUntilCancelledAuthorizationFlow()
+        let cleaner = SignOutCacheCleanerSpy()
+        let expiring = AuthenticatedSession(
+            accessToken: "expiring", tokenType: "Bearer", scope: Self.browsingScope,
+            expiresAt: Date().addingTimeInterval(10)
+        )
+        let viewModel = AuthViewModel(
+            settings: makeSettings(clientID: "client-id"),
+            authorizationFlow: flow,
+            tokenClient: SpotifyTokenClient(httpClient: http, random: { _ in 0 }, sleep: { _ in }),
+            refreshTokenStore: store,
+            signOutDataCleaner: cleaner.invoke,
+            artworkCacheClearer: {},
+            initialState: .signedIn(expiring),
+            recoverySignals: AsyncStream { _ in }
+        )
+        var gapRefresh: Task<String, Error>?
+        http.afterFirstAnswer = {
+            viewModel.cancelSignIn()
+            let readsBefore = store.reads
+            gapRefresh = Task { try await viewModel.accessToken() }
+            // The request in the gap has read the store before the stopped refresh handles
+            // Spotify's answer, which only happens once this returns.
+            await store.waitForReads(after: readsBefore)
+            XCTAssertEqual(try? store.loadRefreshToken(), "good-refresh-token", "the gap is still open")
+        }
+
+        let reconnect = await startSignIn(viewModel, untilLaunched: flow.launch.started)
+        guard reconnect.launched else { return XCTFail("signIn() returned without reaching the authorization flow") }
+        _ = try? await viewModel.accessToken()
+        await reconnect.finished.value
+        guard let gapRefresh else { return XCTFail("the refresh in the gap never started") }
+
+        let token = try await gapRefresh.value
+        XCTAssertEqual(token, "after-cancel")
+        XCTAssertEqual(
+            http.sentRefreshTokens, ["good-refresh-token", "rotated-refresh-token"],
+            "the refresh in the gap sends the new token, not the one Spotify retired")
+        XCTAssertEqual(try store.loadRefreshToken(), "rotated-refresh-token")
+        guard case .signedIn(let session) = viewModel.state else { return XCTFail("still signed in") }
+        XCTAssertEqual(session.accessToken, "after-cancel")
+        XCTAssertEqual(cleaner.callCount, 0, "nobody is signed out")
+    }
+
     /// A sign-out that lands after Spotify's refresh answer stays a sign-out: the new refresh token
     /// of the stopped refresh must not bring the deleted sign-in back (#947).
     @MainActor
@@ -2785,6 +2841,37 @@ private enum LoopbackTestSocket {
         _ = request.withCString { write(fd, $0, strlen($0)) }
         var buffer = [UInt8](repeating: 0, count: 1024)
         while buffer.withUnsafeMutableBytes({ read(fd, $0.baseAddress, $0.count) }) > 0 {}
+    }
+}
+
+/// A refresh token store that tells a test when it was read (#992).
+@MainActor
+private final class ReadSignalingRefreshTokenStore: RefreshTokenStore {
+    private var refreshToken: String?
+    private(set) var reads = 0
+    private var readWaiters: [(after: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    nonisolated func loadRefreshToken() throws -> String? {
+        MainActor.assumeIsolated {
+            reads += 1
+            let ready = readWaiters.filter { reads > $0.after }
+            readWaiters.removeAll { reads > $0.after }
+            for waiter in ready { waiter.continuation.resume() }
+            return refreshToken
+        }
+    }
+
+    nonisolated func saveRefreshToken(_ refreshToken: String) throws {
+        MainActor.assumeIsolated { self.refreshToken = refreshToken }
+    }
+
+    nonisolated func deleteRefreshToken() throws {
+        MainActor.assumeIsolated { refreshToken = nil }
+    }
+
+    func waitForReads(after count: Int) async {
+        guard reads <= count else { return }
+        await withCheckedContinuation { readWaiters.append((count, $0)) }
     }
 }
 
