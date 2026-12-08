@@ -316,7 +316,9 @@ final class RootViewTests: XCTestCase {
             line: line
         )
 
-        palette.viewModel.hide()
+        // Esc the way the window gets it: focus goes back after the frame that hides the panel (#949).
+        XCTAssertTrue(
+            palette.handleKeyEvent(Self.esc(in: window)), "esc should close the palette", file: file, line: line)
         let after = try AppKitTestSupport.settledAccessibilityElements(in: window) {
             mentions($0, pageElement) && !mentions($0, fieldPlaceholder)
         }
@@ -342,6 +344,57 @@ final class RootViewTests: XCTestCase {
             XCTAssertTrue(
                 window.firstResponder === pageFocus, "Focus should return to where it was", file: file, line: line)
         }
+    }
+
+    /// A click queued behind esc (the app was busy) is handled before esc's frame. It keeps the
+    /// focus it gives: the palette hands its own back first, not after the click (#949).
+    func testAClickRightAfterEscKeepsTheFocusItGave() throws {
+        let auth = AuthViewModel(
+            settings: SpotifyAuthSettings(defaults: makeEphemeralDefaults()),
+            refreshTokenStore: MemoryOnlyRefreshTokenStore(),
+            initialState: .signedOut
+        )
+        auth.clientID = "test-client"
+        let palette = CommandPaletteManager()
+        let controller = ViewTestHost.host(
+            try makeRootView(auth: auth, palette: palette), size: CGSize(width: 900, height: 640))
+        let window = try XCTUnwrap(controller.view.window)
+        AppKitTestSupport.activateAppIfNeeded()
+        window.makeKeyAndOrderFront(nil)
+        AppKitTestSupport.settle()
+        let pageField = try XCTUnwrap(firstTextField(in: controller.view), "The page has no text field")
+        // Focus on the window itself before the palette opens, so going back there is visible.
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertFalse(isEditing(pageField, in: window), "The page's field shouldn't have focus before the click")
+
+        palette.viewModel.show()
+        XCTAssertTrue(
+            AppKitTestSupport.pumpRunLoop(until: { window.firstResponder is NSTextView }),
+            "The palette's field should have focus while it is open")
+        XCTAssertTrue(palette.handleKeyEvent(Self.esc(in: window)), "esc should close the palette")
+
+        // The click, in the same turn as esc: the palette sees it first, then the field takes focus.
+        let click = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        XCTAssertNotNil(CommandPaletteEventMonitor.Coordinator.handle(click, with: palette), "the click was swallowed")
+        XCTAssertTrue(window.makeFirstResponder(pageField))
+        XCTAssertTrue(isEditing(pageField, in: window))
+
+        AppKitTestSupport.settle(passes: 6)
+        XCTAssertTrue(
+            isEditing(pageField, in: window),
+            "Focus went back to where it was before the palette, not \(String(describing: window.firstResponder))"
+        )
+    }
+
+    private static func esc(in window: NSWindow) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        )!
     }
 
     private func firstTextField(in view: NSView) -> NSTextField? {

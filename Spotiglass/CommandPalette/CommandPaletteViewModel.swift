@@ -65,7 +65,7 @@ final class CommandPaletteViewModel: ObservableObject {
     /// window it opens over and returns how to hand that back when it closes (#501).
     var rememberFocus: () -> (() -> Void)? = { nil }
     /// Hands focus back to what had it before the palette opened. After esc it waits for the frame
-    /// that hides the panel (``dismiss()``), and a ⌘K before it ran keeps it.
+    /// that hides the panel (``dismiss()``), and a reopening before it ran keeps it.
     private(set) var restoreFocus: (() -> Void)?
     /// Hands the current catalog query off to the dedicated Search view. When
     /// `nil` (no browser host wired) the "Show all results" row is omitted.
@@ -139,8 +139,9 @@ final class CommandPaletteViewModel: ObservableObject {
     func show() {
         selectionToKeep = nil
         if !isPresented {
-            // Reopened before the last close handed focus back: what had focus then is still the
-            // place to go back to, not the palette's own field.
+            // Reopened before the last close handed focus back (from the menu bar, which no key
+            // or click of the palette's goes through: ⌘K hands it back first): what had focus
+            // then is still the place to go back to, not the palette's own field.
             if restoreFocus == nil { restoreFocus = rememberFocus() }
             openings += 1
         }
@@ -330,7 +331,7 @@ final class CommandPaletteViewModel: ObservableObject {
     }
 
     /// Gives focus back to what had it before the palette opened, when the palette has closed and
-    /// hasn't yet. Opened again before that (esc and ⌘K queued together), it keeps focus.
+    /// hasn't yet. Opened again before that, it keeps focus.
     func handFocusBackIfClosed() {
         guard !isPresented, let restoreFocus else { return }
         self.restoreFocus = nil
