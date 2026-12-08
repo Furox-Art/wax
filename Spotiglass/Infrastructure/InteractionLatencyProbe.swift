@@ -556,8 +556,13 @@ final class InteractionLatencyProbe {
                     let fraction =
                         Double(anchor.interpolatedPositionMs(at: Date())) / Double(duration) < 0.5 ? 0.75 : 0.25
                     let target = Int(fraction * Double(duration))
-                    let point = NSPoint(x: track.bounds.minX + track.bounds.width * fraction, y: track.bounds.midY)
-                    probe.click(at: track.convert(point, to: nil))
+                    let point = track.convert(
+                        NSPoint(x: track.bounds.minX + track.bounds.width * fraction, y: track.bounds.midY), to: nil)
+                    // A pointer reaches the scrubber before it presses there. Pressed where the
+                    // pointer has never been, the scrubber's drag starts on the press and is
+                    // cancelled before the release, so the first try never seeked (#936).
+                    probe.movePointer(to: point)
+                    probe.click(at: point)
                     return {
                         guard let now = probe.playback.progressAnchor else { return false }
                         return abs(now.interpolatedPositionMs(at: Date()) - target) < duration / 10
@@ -1542,6 +1547,25 @@ final class InteractionLatencyProbe {
             queue.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    /// Untimed: the pointer moves to `point` in the main window's coordinates, handed out before
+    /// this returns, as a real pointer does before it clicks there (#936).
+    private func movePointer(to point: NSPoint) {
+        guard let window,
+            let event = NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: point,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 0,
+                pressure: 0
+            )
+        else { return }
+        NSApp.sendEvent(event)
     }
 
     /// A click at `point` in `window`'s coordinates (the main window's when `nil`). `count` 2 is
