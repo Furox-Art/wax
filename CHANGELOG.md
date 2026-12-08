@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.196] - 2026-12-08
+
+### Fixed
+
+- When Wax only reads your phone, in the background or with Apple Music, Autoplay could miss that a repeat had started again if the reads were slow or had slowed down after an error. It used a fixed 6 second window to decide that, so when the first read came later than that, nothing was added after the last song. Autoplay now measures the real time between reads, so a repeat that starts again is still caught after the reads slow down. ([#1015](https://github.com/isaaclins/wax/issues/1015), [#1022](https://github.com/isaaclins/wax/pull/1022))
+
 ## [0.8.195] - 2026-12-08
 
 ### Fixed
