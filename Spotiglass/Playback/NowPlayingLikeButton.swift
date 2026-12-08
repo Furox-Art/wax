@@ -6,8 +6,9 @@ extension EnvironmentValues {
     @Entry var likedSongsHub: LikedSongsHub? = nil
 }
 
-/// The heart beside the playing song, in the player bar and the pop-out (#982): filled while the
-/// song is in Liked Songs, a click adds or removes it. Nothing shows for what can't be liked (an
+/// The heart beside the playing song in the pop-out (#982): filled while the song is in Liked
+/// Songs, a click adds or removes it. The player bar's is ``PlayerBarLikeButton`` (#976); both stay
+/// in step through ``LikedSongsHub``. Nothing shows for what can't be liked (an
 /// episode, a local file) or without the app's ``LikedSongsHub``.
 struct NowPlayingLikeButton: View {
     let service: MusicService
