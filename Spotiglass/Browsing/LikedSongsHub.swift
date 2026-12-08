@@ -205,7 +205,7 @@ final class LikedSongsHub: ObservableObject {
     /// them already on its way, and before any made after it (#989): the requests reach the
     /// service in the order they were made. `edit` says what it did (``record(_:account:)``)
     /// before it returns, so the windows hear the changes in that order too.
-    func inOrder<T: Sendable>(_ keys: [Key], _ edit: @escaping @MainActor () async -> T) async -> T {
+    private func inOrder<T: Sendable>(_ keys: [Key], _ edit: @escaping @MainActor () async -> T) async -> T {
         var previous: [Task<Void, Never>] = []
         for key in Set(keys) {
             if let write = writes[key], !previous.contains(write) { previous.append(write) }

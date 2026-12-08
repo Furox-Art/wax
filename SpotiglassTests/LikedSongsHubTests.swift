@@ -448,6 +448,28 @@ final class LikedSongsHubTests: XCTestCase {
         XCTAssertEqual(hub.isLiked(key), false)
     }
 
+    /// A song menu's like waits for the heart's unlike of the same song, and the account switches
+    /// meanwhile: the like was the old account's, so it never goes out to the new one.
+    func testASongMenuLikeWaitingForTheHeartDoesNotGoOutAfterASwitch() async {
+        let gate = AsyncSignal()
+        let api = makeAPI(saved: true, remove: { _ in await gate.wait() })
+        let hub = makeHub(api)
+        let window = makeWindow(api, hub: hub)
+        await hub.refresh(key)
+
+        let unliking = Task { await hub.toggle(key) }
+        await settle { api.removeSavedTracksCalls.count == 1 }
+        let liking = Task { await window.favoriteRows([row("t1")]) }
+        await settle { hub.isLiked(key) == true }
+        hub.forget(.spotify)
+        gate.signal()
+        await unliking.value
+        await liking.value
+
+        XCTAssertEqual(api.saveTracksCalls.count, 0, "the old account's like doesn't reach the new account")
+        XCTAssertNil(hub.isLiked(key))
+    }
+
     /// Like, then unlike before the like came back, and both fail: the heart goes back to what
     /// the library has (not liked), not to what the second click started from.
     func testTwoQuickClicksThatBothFailGoBackToTheLibrary() async {

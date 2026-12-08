@@ -599,6 +599,13 @@ extension PlaylistBrowserViewModel {
     ) async throws {
         let edit: @MainActor () async -> Result<Void, any Error> = { [weak self] in
             do {
+                // The account switched while this waited for a heart click before it: the edit
+                // was the old account's, so it doesn't go out to the new one.
+                if let self, let likedSongsHub = self.likedSongsHub, let service = self.likedSongsService,
+                    likedSongsHub.account(service) != self.likedSongsAccount
+                {
+                    throw CancellationError()
+                }
                 try await request()
                 self?.recordLikedSongsEdit(ids, isSaved: isSaved)
                 return .success(())
