@@ -470,10 +470,10 @@ final class AuthViewModel: ObservableObject {
         )
         let grant = try await tokenClient.refreshAccessToken(
             clientID: configuration.clientID, refreshToken: refreshToken)
-        try ensureAuthTransitionIsCurrent(generation)
         if let replacementRefreshToken = grant.refreshToken {
-            try refreshTokenStore.saveRefreshToken(replacementRefreshToken)
+            try saveReplacementRefreshToken(replacementRefreshToken, replacing: refreshToken, generation: generation)
         }
+        try ensureAuthTransitionIsCurrent(generation)
         let restoredSession = previousSession?.refreshed(with: grant) ?? grant.authenticatedSession
         let session = sessionWithPersistedScopeIfNeeded(restoredSession)
         // Spotify may omit `scope` on refresh. In that case the previous
@@ -504,6 +504,28 @@ final class AuthViewModel: ObservableObject {
             signInRestorePoint = (.signedIn(session), session)
         } else {
             state = .signedIn(session)
+        }
+    }
+
+    /// Spotify may retire the refresh token it just replaced, so its replacement is saved even when
+    /// a Cancel, a new Reconnect or a sign-out stopped this refresh after Spotify answered: the
+    /// next refresh would otherwise send the retired one and sign out for nothing (#947). It is
+    /// saved then only while the store still holds the token this refresh sent, so it never comes
+    /// back after a sign-out deleted it or overwrites a grant a sign-in saved meanwhile (#860).
+    private func saveReplacementRefreshToken(_ replacement: String, replacing sent: String, generation: Int) throws {
+        if generation == authTransitionGeneration, !Task.isCancelled {
+            try refreshTokenStore.saveRefreshToken(replacement)
+            return
+        }
+        do {
+            guard try refreshTokenStore.loadRefreshToken() == sent else { return }
+            try refreshTokenStore.saveRefreshToken(replacement)
+            SpotiglassLog.info(.auth, "Token refresh stopped after Spotify answered; kept its new refresh token")
+        } catch {
+            SpotiglassLog.error(
+                .auth,
+                "Could not keep the new refresh token of a stopped refresh (\(AuthFailureDescription.describe(error)))"
+            )
         }
     }
 
