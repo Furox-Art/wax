@@ -9,7 +9,7 @@ extension String {
     }
 }
 
-enum SpotifyAPIError: Error, Equatable, LocalizedError {
+enum SpotifyAPIError: Error, Equatable, LocalizedError, CustomStringConvertible {
     case unauthorized
     case insufficientScope(requiredScopes: [String], message: String?, details: String?)
     case forbidden(message: String?, details: String?)
@@ -102,6 +102,30 @@ enum SpotifyAPIError: Error, Equatable, LocalizedError {
     }
 
     var errorDescription: String? { userMessage }
+
+    /// The case and its developer facts, as ``SpotiglassLog/describe(_:)`` writes it (#974). Spotify's
+    /// own text (a response body, a server message) goes in the log's quotes, so the bug-report copy
+    /// replaces it (#603), and the request's headers stay behind ``SpotiglassLog/redactSecrets(_:)``.
+    var description: String {
+        let name: String
+        let text: String?
+        switch self {
+        case .unauthorized: (name, text) = ("unauthorized", nil)
+        case .insufficientScope: (name, text) = ("insufficientScope", diagnosticDetails)
+        case .forbidden: (name, text) = ("forbidden", diagnosticDetails)
+        case .rateLimited(let retryAfter):
+            (name, text) = ("rateLimited(retryAfter: \(retryAfter.map { "\($0)" } ?? "nil"))", nil)
+        case .notFound(let message): (name, text) = ("notFound", message)
+        case .badRequest(let message, let details):
+            (name, text) = ("badRequest", [message, details].compactMap { $0 }.joined(separator: "\n").nilWhenEmpty)
+        case .server(let statusCode, _, _): (name, text) = ("server(statusCode: \(statusCode))", diagnosticDetails)
+        case .decoding: (name, text) = ("decoding", diagnosticDetails)
+        case .network(let message): (name, text) = ("network", message)
+        case .invalidRequest(let message): (name, text) = ("invalidRequest", message)
+        }
+        guard let text else { return "SpotifyAPIError.\(name)" }
+        return "SpotifyAPIError.\(name) \(SpotiglassLog.personal(text))"
+    }
 
     /// The sentence a listener reads for any error a Spotify request threw. A `URLError`'s own
     /// text follows the Mac's language, not the one picked in Spotiglass, so a German window

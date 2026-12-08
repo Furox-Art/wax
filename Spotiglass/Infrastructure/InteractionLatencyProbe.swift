@@ -965,7 +965,8 @@ final class InteractionLatencyProbe {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(report).write(to: reportURL, options: .atomic)
         } catch {
-            SpotiglassLog.error(.persistence, "Latency probe could not write its report: \(error)")
+            SpotiglassLog.error(
+                .persistence, "Latency probe could not write its report: \(SpotiglassLog.describe(error))")
         }
         for line in report.summaryLines() { SpotiglassLog.info(.persistence, "latency: \(line)") }
         NSApp.terminate(nil)
@@ -1783,7 +1784,8 @@ final class InteractionLatencyProbe {
         do {
             try Self.restoreShortcut(shortcutBeforeStep, of: Self.shortcutStepCommandID, in: store)
         } catch {
-            SpotiglassLog.error(.persistence, "Latency probe could not put a shortcut back: \(error)")
+            SpotiglassLog.error(
+                .persistence, "Latency probe could not put a shortcut back: \(SpotiglassLog.describe(error))")
         }
     }
 

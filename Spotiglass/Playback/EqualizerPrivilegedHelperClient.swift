@@ -350,7 +350,7 @@ final class EqualizerPrivilegedHelperClient: @unchecked Sendable, EqualizerDrive
             // next launch. A failed write must not undo a completed install.
             SpotiglassLog.error(
                 .playback,
-                "Could not record the equalizer helper version: \(error.localizedDescription)"
+                "Could not record the equalizer helper version: \(SpotiglassLog.describe(error))"
             )
         }
     }

@@ -162,8 +162,10 @@ detailState = .error(ErrorReporting.report(
   a failure the app reports. A notice that follows a reported failure with its own buttons
   (the copy kept of a settings file) uses `BannerLine`, the banner's layout.
 - `scripts/audit-error-handling.sh` (run by `make test` and CI) fails on a view or model that
-  holds an error as `String` or `LocalizedText`, and on a `catch` that neither reports, logs
-  nor rethrows.
+  holds an error as `String` or `LocalizedText`, on a `catch` that neither reports, logs
+  nor rethrows, and on a `SpotiglassLog` line that writes an error raw (`\(error)`,
+  `String(describing: error)`, `.localizedDescription`) instead of through
+  `SpotiglassLog.describe(error)`, which hides the tokens a request print carries.
 
 ## Tests
 

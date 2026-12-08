@@ -348,7 +348,7 @@ final class AppleMusicPinAliases: PinnedItemAliasResolving {
             return true
         } catch {
             // Left unsearched for this session: the two copies stay apart, which loses nothing.
-            SpotiglassLog.error(SpotiglassLog.pinning, "Album identity search failed: \(error.localizedDescription)")
+            SpotiglassLog.error(SpotiglassLog.pinning, "Album identity search failed: \(SpotiglassLog.describe(error))")
             return false
         }
     }
@@ -376,7 +376,8 @@ final class AppleMusicPinAliases: PinnedItemAliasResolving {
                 }
                 for pin in albumPins { found[pin.id] = registry.aliases(ofPinID: pin.id) }
             } catch {
-                SpotiglassLog.error(SpotiglassLog.pinning, "Pinned album lookup failed: \(error.localizedDescription)")
+                SpotiglassLog.error(
+                    SpotiglassLog.pinning, "Pinned album lookup failed: \(SpotiglassLog.describe(error))")
             }
         }
 
@@ -399,7 +400,7 @@ final class AppleMusicPinAliases: PinnedItemAliasResolving {
                     others = try await lookUp(kind, batch)
                 } catch {
                     SpotiglassLog.error(
-                        SpotiglassLog.pinning, "Pin identity lookup failed: \(error.localizedDescription)")
+                        SpotiglassLog.pinning, "Pin identity lookup failed: \(SpotiglassLog.describe(error))")
                     continue
                 }
                 for itemID in batch {

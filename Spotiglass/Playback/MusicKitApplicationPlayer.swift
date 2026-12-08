@@ -1201,17 +1201,8 @@ final class AppleMusicQueueStarts<Rows> {
     /// MusicKit refused a start: what it said and what comes next, for the log (#736).
     private static func logRefusal(_ error: Error, of count: Int, next: String) {
         SpotiglassLog.error(
-            .playback, "Apple Music refused to start a queue of \(count) songs (\(describeRefusal(error))); \(next)")
-    }
-
-    /// A refusal's domain, code and description, without the rest of its user info.
-    static func describeRefusal(_ error: Error) -> String {
-        let nsError = error as NSError
-        let description =
-            nsError.userInfo[NSDebugDescriptionErrorKey] as? String
-            ?? nsError.userInfo[NSLocalizedDescriptionKey] as? String
-            ?? "no description"
-        return "\(nsError.domain) \(nsError.code): \(description)"
+            .playback,
+            "Apple Music refused to start a queue of \(count) songs (\(SpotiglassLog.describe(error))); \(next)")
     }
 
     /// Makes sure the player holds the songs `started` asked to follow the pressed one, once
@@ -1270,7 +1261,7 @@ final class AppleMusicQueueStarts<Rows> {
         } catch is CancellationError {
             return nil
         } catch {
-            SpotiglassLog.error(.playback, "Adding the missing songs failed (\(Self.describeRefusal(error)))")
+            SpotiglassLog.error(.playback, "Adding the missing songs failed (\(SpotiglassLog.describe(error)))")
             return Fill(holds: holds, asked: asked)
         }
         if let leftAlone { return leftAlone }

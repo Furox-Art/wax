@@ -217,7 +217,7 @@ final class AudioEqualizerEngine: ObservableObject {
                         try await start(forwardingTargetUID: settingsStore.settings.equalizer.forwardingTargetUID)
                     } catch {
                         SpotiglassLog.error(
-                            .playback, "Switching the equalizer on failed: \(error.localizedDescription)")
+                            .playback, "Switching the equalizer on failed: \(SpotiglassLog.describe(error))")
                         putPersistedSwitchBack(in: settingsStore)
                     }
                 }
@@ -259,7 +259,7 @@ final class AudioEqualizerEngine: ObservableObject {
             } catch {
                 SpotiglassLog.error(
                     .settings,
-                    "Could not persist the EQ switch as \(engaged ? "on" : "off") after the route changed: \(error.localizedDescription)"
+                    "Could not persist the EQ switch as \(engaged ? "on" : "off") after the route changed: \(SpotiglassLog.describe(error))"
                 )
             }
         }
@@ -350,7 +350,7 @@ final class AudioEqualizerEngine: ObservableObject {
             } catch {
                 SpotiglassLog.error(
                     .settings,
-                    "Could not save the EQ switch as off before removing the driver: \(error.localizedDescription)")
+                    "Could not save the EQ switch as off before removing the driver: \(SpotiglassLog.describe(error))")
             }
         }
         guard isStarting else {
@@ -378,7 +378,7 @@ final class AudioEqualizerEngine: ObservableObject {
                     // headphones): the release below moves it to another output.
                     SpotiglassLog.info(
                         .playback,
-                        "Removing the equalizer driver: switching it off failed (\(error.localizedDescription)), moving the sound to another output"
+                        "Removing the equalizer driver: switching it off failed (\(SpotiglassLog.describe(error))), moving the sound to another output"
                     )
                 }
             }
@@ -650,7 +650,7 @@ final class AudioEqualizerEngine: ObservableObject {
                 try stop()
             } catch {
                 SpotiglassLog.error(
-                    .playback, "Switching the equalizer off after it started failed: \(error.localizedDescription)")
+                    .playback, "Switching the equalizer off after it started failed: \(SpotiglassLog.describe(error))")
                 putPersistedSwitchBack(in: settingsStore)
             }
         }
@@ -676,7 +676,7 @@ final class AudioEqualizerEngine: ObservableObject {
         } catch {
             SpotiglassLog.error(
                 .playback,
-                "Could not move the output to the device picked while the equalizer was starting: \(error.localizedDescription)"
+                "Could not move the output to the device picked while the equalizer was starting: \(SpotiglassLog.describe(error))"
             )
         }
     }

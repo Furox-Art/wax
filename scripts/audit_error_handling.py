@@ -30,6 +30,12 @@ Rules (each finding prints as `path:line: [rule] message`):
                     fails when it is set in a `catch` or next to an error log,
                     or computed from a value that is (#772). In a `switch`,
                     an error log speaks only for its own `case` (#925).
+  raw-error-log     A SpotiglassLog line in Spotiglass/ writes an error only
+                    through `SpotiglassLog.describe(error)`, which takes out
+                    tokens, codes and cookies: never `\\(error)`,
+                    `String(describing: error)` or `.localizedDescription`
+                    raw (#974). A MusicKit or Spotify error can print the
+                    request with its headers.
 
 Sites that existed when the audit went in are listed in
 scripts/error-handling-baseline.json by file, rule and line text (not line
@@ -66,6 +72,7 @@ MESSAGES = {
     'localized-text': 'localizedDescription outside a SpotiglassLog call; show a sentence written for the listener',
     'ignored-status': 'OSStatus from a Core Audio call is thrown away; check it and log on failure',
     'string-error': 'error held as text; keep the DisplayError that ErrorReporting.report returns (docs/architecture.md, Errors)',
+    'raw-error-log': 'error written into the log raw; use SpotiglassLog.describe(error), which hides tokens (#974)',
 }
 
 
@@ -575,6 +582,40 @@ def rule_localized(code):
             yield line_of(code, m.start())
 
 
+# Only the app's own log: the helper and the log file sink's os.Logger don't write spotiglass.log.
+APP_LOG_CALL = re.compile(r'\bSpotiglassLog\.(?:error|info|debug)\s*\(')
+# Names that hold an error: what a `catch` or a `.failure` binds, and anything named like one
+# (`error`, `err`, `transferError`, `nsError`), not a type (`MusicPlaybackError`).
+ERROR_BINDING = re.compile(r'(?:\bcatch\s+let|\.failure\s*\(\s*let)\s+(\w+)')
+ERROR_NAME = r'(?:error|err|[a-z]\w*Error)'
+RAW_TEXT = r'(?:\s*\.\s*(?:localizedDescription|debugDescription|description))?'
+
+
+def raw_error_patterns(names):
+    name = r'(?:' + '|'.join([ERROR_NAME] + [re.escape(n) for n in sorted(names)]) + r')'
+    return re.compile(
+        # `\(error)`, `\(error.localizedDescription)`, `\(error as NSError)`
+        r'\\\(\s*' + name + RAW_TEXT + r'\s*(?:as[?!]?\s+[\w.]+\s*)?\)'
+        # `String(describing: error)`, `String(reflecting: error)`
+        r'|\bString\s*\(\s*(?:describing|reflecting)\s*:\s*' + name + r'\s*\)'
+        # any `.localizedDescription`: only an error has one
+        r'|\.\s*localizedDescription\b')
+
+
+def rule_raw_error_log(src, code):
+    names = {m.group(1) for m in ERROR_BINDING.finditer(code)}
+    raw = raw_error_patterns(names)
+    for m in APP_LOG_CALL.finditer(code):
+        open_idx = m.end() - 1
+        end = matching(code, open_idx, '(', ')')
+        # The source, not `code`: the error sits inside the string's `\( ... )`.
+        for hit in raw.finditer(src, open_idx, end + 1):
+            # An error inside `SpotiglassLog.describe(...)` is the fix, not a finding.
+            if re.search(r'\bdescribe\s*\($', code[open_idx:hit.start()].rstrip()):
+                continue
+            yield line_of(code, hit.start())
+
+
 AUDIO_API = r'Audio(?:Object|Hardware|Device|Converter|Unit|Queue|File|Component)\w*'
 C_STATUS_CALL = (r'(?:[\w.>\-]*(?:->|\.))?'
                  r'(?:' + AUDIO_API + r'|PropertiesChanged|RequestDeviceConfigurationChange|WriteMix|\w+Status)\s*\(')
@@ -666,6 +707,7 @@ def scan(root):
                 add('blocking-wait', relp, raw_lines, rule_blocking(code))
                 add('localized-text', relp, raw_lines, rule_localized(code))
                 add('string-error', relp, raw_lines, rule_string_error(code, without_comments(src, comments)))
+                add('raw-error-log', relp, raw_lines, rule_raw_error_log(src, code))
 
     for relp, path in files_under(root, DRIVER_DIR, C_SUFFIXES):
         src = path.read_text(encoding='utf-8', errors='replace')

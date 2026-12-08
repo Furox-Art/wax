@@ -79,7 +79,7 @@ extension PlaylistBrowserView {
             } catch {
                 SpotiglassLog.error(
                     SpotiglassLog.pinning,
-                    "Current-user lookup failed (attempt \(attempt + 1)): \(error.localizedDescription)"
+                    "Current-user lookup failed (attempt \(attempt + 1)): \(SpotiglassLog.describe(error))"
                 )
                 guard attempt + 1 < Self.pinnedBindingAttempts else { break }
                 try? await Task.sleep(for: .seconds(Self.pinnedBindingRetryDelaySeconds))

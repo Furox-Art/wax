@@ -368,7 +368,7 @@ struct SpotifyAPIClient {
         } catch {
             // The error carries the sentence a listener reads; the cause (which URLError code,
             // which domain) goes to the log for bug reports (#470).
-            SpotiglassLog.error(.api, "Spotify request failed: \(String(describing: error))")
+            SpotiglassLog.error(.api, "Spotify request failed: \(SpotiglassLog.describe(error))")
             throw SpotifyAPIError.network(SpotifyAPIError.userMessage(for: error))
         }
     }
@@ -500,8 +500,10 @@ struct SpotifyAPIClient {
         request: URLRequest
     ) -> String {
         let body = String(data: data, encoding: .utf8) ?? "<non-UTF8 response body>"
-
-        return """
+        // Goes to the log and into the error's copyable details: a cookie Spotify sets or a token
+        // the body echoes stays out of both (#974).
+        return SpotiglassLog.redactSecrets(
+            """
             \(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? "<missing URL>")
             HTTP \(statusCode)
 
@@ -510,7 +512,7 @@ struct SpotifyAPIClient {
 
             Response body:
             \(body)
-            """
+            """)
     }
 
     private func requiredScopes(for request: URLRequest) -> [String] {
@@ -617,8 +619,7 @@ struct SpotifyAPIClient {
 
     private func logRequestFailure(request: URLRequest?, method: String, fallbackPath: String, error: Error) {
         let target = request?.url?.absoluteString ?? fallbackPath
-        let details = (error as? SpotifyAPIError)?.diagnosticDetails.map { " \(SpotiglassLog.personal($0))" } ?? ""
-        SpotiglassLog.error(.api, "Spotify API failure: \(method) \(target) — \(error.localizedDescription)\(details)")
+        SpotiglassLog.error(.api, "Spotify API failure: \(method) \(target) — \(SpotiglassLog.describe(error))")
     }
 
     private static func describeDecodingError(_ error: Error) -> String {
