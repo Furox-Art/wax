@@ -3015,6 +3015,73 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertNil(viewModel.libraryDepartureTask, "nothing more to look at")
     }
 
+    /// #963: one of the user's playlists is open when they turn Sync Library off in Music. Music
+    /// takes it off this Mac with the rest of the library; coming back to Wax goes Home instead
+    /// of keeping its songs on screen, while the sidebar says Sync Library is off.
+    @MainActor
+    func testAnOpenPlaylistThatLeavesWithSyncLibraryGoesHome() async throws {
+        let source = MockAppleMusicSource()
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.1", name: "Road")]
+        source.playlistTracksByID["p.1"] = [.song(try AppleMusicFixtures.song(id: "1", title: "One"))]
+        source.librarySongCount = 2
+        source.cloudLibraryParts = [.playlists, .songs]
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        await viewModel.selectSidebar(.playlist("p.1"))
+        await waitUntil("the playlist shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 1
+        }
+
+        // The account change arrives while Music still lists the playlist: it stays open.
+        source.syncsLibrary = false
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.1"))
+        XCTAssertEqual(PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count, 1)
+
+        // Music takes the library away; the next look leaves the playlist for Home.
+        source.playlists = []
+        source.playlistTracksByID = [:]
+        source.librarySongCount = 0
+        await nextDepartureLook(viewModel, clock)
+        XCTAssertEqual(viewModel.playlistState, .empty(LocalizedText.syncLibraryOff))
+        XCTAssertEqual(viewModel.sidebarSelection, .home)
+        XCTAssertTrue(
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).isEmpty, "its songs are gone")
+        XCTAssertFalse(
+            viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))), "Back doesn't open it again")
+    }
+
+    /// #963, the playlist the Mac keeps of its own: still listed with Sync Library off, it stays
+    /// open with its songs while the playlists that left the Mac leave the sidebar.
+    @MainActor
+    func testAnOpenPlaylistTheMacKeepsStaysOpenWhenSyncLibraryIsTurnedOff() async throws {
+        let source = MockAppleMusicSource()
+        source.playlists = [
+            try AppleMusicFixtures.playlist(id: "p.1", name: "Road"),
+            try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported"),
+        ]
+        source.playlistTracksByID["p.mac"] = [.song(try AppleMusicFixtures.song(id: "1", title: "One"))]
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        await viewModel.selectSidebar(.playlist("p.mac"))
+        await waitUntil("the playlist shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count == 1
+        }
+
+        source.syncsLibrary = false
+        source.playlists = [try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"))
+        XCTAssertEqual(PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count, 1)
+    }
+
     /// Sync Library off, and the Mac keeps playlists of its own: the looks stop after a minute and
     /// those playlists stay.
     @MainActor
