@@ -633,6 +633,44 @@ final class QueuePanelTests: XCTestCase {
         XCTAssertEqual(api.actions.filter { $0 == "fetchPlayerSnapshot" }.count, 2)
     }
 
+    /// #1013: a read from before a session reset that ends while the new session has a read in
+    /// flight must not let the new session's waiting sync return before its own queued read ran.
+    func testAReadFromBeforeAResetDoesNotReleaseTheNewSessionsWaitingSync() async throws {
+        let api = QueueTestPlaybackAPI()
+        let oldSessionHold = MockCallHold()
+        api.fetchPlayerSnapshotHold = oldSessionHold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        // A caller's own read (a poll, the app becoming active), which a reset doesn't cancel:
+        // it runs on and ends in the new session.
+        let oldSessionRead = Task { await playback.syncTransportFromSpotify() }
+        await oldSessionHold.entered.wait()
+
+        let newSessionHold = MockCallHold()
+        api.fetchPlayerSnapshotHold = newSessionHold
+        playback.beginPlaybackHostLifecycle()
+        let newSessionRead = Task { await playback.syncTransportFromSpotify() }
+        await newSessionHold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        oldSessionHold.release()
+        await oldSessionRead.value
+        newSessionHold.release()
+
+        let repeatModeWhenSyncReturned = await syncAfterChange.value
+        await newSessionRead.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The old session's read let the sync return before the new session's queued read ran.")
+    }
+
     func testQueueViewModelSkipsFetchWhenPanelHidden() async {
         let api = QueueTestPlaybackAPI()
         let playback = PlaybackSessionViewModel(

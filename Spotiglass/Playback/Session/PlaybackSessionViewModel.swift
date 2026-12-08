@@ -403,8 +403,10 @@ final class PlaybackSessionViewModel: ObservableObject {
     var transportSyncInFlight = false
     var transportSyncGeneration: PlaybackHostGeneration?
     var transportSyncQueued = false
-    /// Callers that found a read in flight, queued another and wait for it to finish.
-    var transportSyncWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Callers that found a read in flight, queued another and wait for it to finish, with the
+    /// generation they wait in: a read left over from an older one must not let them go.
+    var transportSyncWaiters: [(generation: PlaybackHostGeneration, continuation: CheckedContinuation<Void, Never>)] =
+        []
     var transportSyncSchedulerTask: Task<Void, Never>?
     var transportSyncSchedulerGeneration: PlaybackHostGeneration?
     /// Last non-empty track URI from SDK state; stabilizes poll keys when `uri` flickers nil.
@@ -1017,7 +1019,7 @@ final class PlaybackSessionViewModel: ObservableObject {
         pushedPlayStateExpectationTask?.cancel()
         inAppCommandAckTimeoutTask?.cancel()
         for waiter in inAppCommandAckWaiters { waiter.resume() }
-        for waiter in transportSyncWaiters { waiter.resume() }
+        for waiter in transportSyncWaiters { waiter.continuation.resume() }
         refusedPlayPauseClearTask?.cancel()
         playPauseCommandTail?.cancel()
         transportPollTask?.cancel()

@@ -41,11 +41,11 @@ extension PlaybackSessionViewModel {
                 // The read in flight may predate what this caller just changed (a repeat or
                 // shuffle write): return only once the queued read has run, so state read
                 // after this call is current (#1013).
-                await withCheckedContinuation { transportSyncWaiters.append($0) }
+                await withCheckedContinuation { transportSyncWaiters.append((generation, $0)) }
             }
             return
         }
-        defer { resumeTransportSyncWaiters() }
+        defer { resumeTransportSyncWaiters(in: generation) }
 
         repeat {
             guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
@@ -148,11 +148,18 @@ extension PlaybackSessionViewModel {
         }
     }
 
-    /// Lets every caller that found a read in flight and queued another one return.
-    func resumeTransportSyncWaiters() {
-        let waiters = transportSyncWaiters
-        transportSyncWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
+    /// Lets the callers that found a read in flight and queued another one return: those of
+    /// `generation`, or all of them when it is nil (the session's reads were reset). A read from
+    /// an older generation that ends after a reset doesn't let the new one's callers go before
+    /// their read has run.
+    func resumeTransportSyncWaiters(in generation: PlaybackHostGeneration? = nil) {
+        var resumed: [CheckedContinuation<Void, Never>] = []
+        transportSyncWaiters.removeAll { waiter in
+            guard generation == nil || waiter.generation == generation else { return false }
+            resumed.append(waiter.continuation)
+            return true
+        }
+        for continuation in resumed { continuation.resume() }
     }
 
     /// Publishes the read player item while the playing player's state is only

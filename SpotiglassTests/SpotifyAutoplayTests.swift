@@ -666,13 +666,19 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertTrue(armed, "the loop waits for its next read")
         h.playbackClock.advance(by: TransportPollScheduling.backgroundReadInterval)
         await hold.entered.wait()
-        // Something else asks for a read while the loop's read is on its way: it queues behind it.
-        await h.session.syncTransportFromSpotify()
-        hold.release()
-
-        await waitUntil("the read queued behind the loop's read", changes: h.api.changes) {
-            h.playerReads >= readsBefore + 2
+        // Something else asks for a read while the loop's read is on its way: it queues behind it,
+        // and the sync returns once that queued read has run (#1013). The task runs on the main
+        // actor without suspending until the sync waits, so `asked` resumes the test only then.
+        let asked = AsyncSignal()
+        let queuedSync = Task {
+            asked.signal()
+            await h.session.syncTransportFromSpotify()
         }
+        await asked.wait()
+        hold.release()
+        await queuedSync.value
+
+        XCTAssertGreaterThanOrEqual(h.playerReads, readsBefore + 2, "the read queued behind the loop's read ran")
         XCTAssertFalse(h.session.isRemotePlaybackActive, "the read found Wax's own player playing")
         XCTAssertFalse(h.session.shouldRunTransportPolling(), "Wax's own player plays: no reads in the background")
     }
