@@ -667,8 +667,6 @@ struct PlaybackControlsView: View {
     var otherService: MusicService?
     /// The playback log, where the bar says how long a press took to show (#645).
     var trace: PlaybackTrace
-    /// The heart beside Next (#976). Without it (previews, tests) its place stays empty.
-    let likeModel: NowPlayingLikeModel?
 
     init(
         viewModel: PlaybackSessionViewModel,
@@ -676,7 +674,6 @@ struct PlaybackControlsView: View {
         openArtist: @escaping (ArtistTapTarget) -> Void,
         lyricsPresentation: LyricsPresentationState? = nil,
         otherService: MusicService? = nil,
-        likeModel: NowPlayingLikeModel? = nil,
         trace: PlaybackTrace = .shared
     ) {
         _viewModel = ObservedObject(wrappedValue: viewModel)
@@ -685,7 +682,6 @@ struct PlaybackControlsView: View {
         self.openArtist = openArtist
         self.lyricsPresentation = lyricsPresentation
         self.otherService = otherService
-        self.likeModel = likeModel
         self.trace = trace
     }
     var body: some View {
@@ -1066,17 +1062,15 @@ struct PlaybackControlsView: View {
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
             .help(SpotiglassL10n.string("tooltip.playback.next"))
 
-            // The slot keeps its room while the song can't be liked (or the other service plays),
-            // so play/pause never moves.
+            // The heart beside Next (#976), the same one the pop-out shows (#1003). The slot keeps
+            // its room while the other service plays, or without the app's Liked Songs state
+            // (previews, tests), so play/pause never moves.
             ZStack {
-                if let likeModel, otherService == nil {
-                    PlayerBarLikeButton(model: likeModel)
+                if otherService == nil {
+                    NowPlayingLikeButton(service: viewModel.service, playing: nowPlaying, placement: .playerBar)
                 }
             }
             .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
-            .onChange(of: otherService == nil ? nowPlaying?.uri : nil, initial: true) {
-                likeModel?.follow(otherService == nil ? nowPlaying : nil)
-            }
         }
         .controlSize(.regular)
     }
@@ -1558,39 +1552,6 @@ struct PlaybackControlsView: View {
         default:
             nil
         }
-    }
-}
-
-/// The heart beside Next: likes the song playing, or unlikes it (#976). Observes the like state
-/// itself, so an answer coming in redraws the heart and not the bar. The pop-out's heart is
-/// ``NowPlayingLikeButton``; both stay in step through ``LikedSongsHub`` (#982).
-struct PlayerBarLikeButton: View {
-    @ObservedObject var model: NowPlayingLikeModel
-    @Environment(\.appearsActive) private var appearsActive
-
-    /// The filled heart in the accent color, grey in a background window: the accent drained of
-    /// its color there is near white, and a white heart vanished on the light glass.
-    private var likedStyle: AnyShapeStyle {
-        appearsActive ? AnyShapeStyle(SpotiglassAccentStyle()) : AnyShapeStyle(.secondary)
-    }
-
-    var body: some View {
-        let liked = model.isLiked == true
-        PlaybackTransportButton(
-            accessibilityLabel: SpotiglassL10n.string(liked ? "playback.controls.unlike" : "playback.controls.like"),
-            accessibilityHint: SpotiglassL10n.string("playback.controls.like.hint"),
-            size: SpotiglassDesign.Layout.iconButtonFrame,
-            isEnabled: model.canLike,
-            action: { model.toggle() }
-        ) {
-            Image(systemName: liked ? "heart.fill" : "heart")
-                .foregroundStyle(liked ? likedStyle : AnyShapeStyle(.primary))
-                .contentTransition(.symbolEffect(.replace))
-                .opacity(model.canLike ? 1 : 0.45)
-        }
-        .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
-        .accessibilityAddTraits(liked ? .isSelected : [])
-        .help(SpotiglassL10n.string(liked ? "playback.controls.unlike" : "playback.controls.like"))
     }
 }
 

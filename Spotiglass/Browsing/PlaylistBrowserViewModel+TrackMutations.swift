@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 
 enum PlaylistMutationOperation: Equatable {
@@ -977,88 +976,5 @@ extension PlaylistBrowserViewModel {
         }
         try? cache.savePlaylists(playlistsInSidebarOrder(), cachedAt: now())
         invalidateLibraryContinuationCache()
-    }
-}
-
-/// The heart in the player bar (#976): whether the song playing is in Liked Songs, and liking or
-/// unliking it. A press shows at once and the service is asked after, through the same work as
-/// the Liked Songs item of a song's menu, so the toasts, the confirmation Apple Music asks for and
-/// the Liked Songs page follow it the same way.
-@MainActor
-final class NowPlayingLikeModel: ObservableObject {
-    /// `nil` while the answer is on its way, or for a song that can't be liked (an episode, a
-    /// local file): the heart shows empty then.
-    @Published private(set) var isLiked: Bool?
-    /// False for a song that can't go into Liked Songs, and while nothing plays.
-    @Published private(set) var canLike = false
-
-    /// Weak: the browser owns this.
-    private weak var browser: PlaylistBrowserViewModel?
-    private var row: TrackRowViewModel?
-    private var trackID: String?
-    /// What a like or unlike on its way makes it, shown until the service answered.
-    private var pendingValue: Bool?
-    /// True from a press until the service answered it.
-    var isUpdating: Bool { pendingValue != nil }
-    private var browserChanges: AnyCancellable?
-
-    init(browser: PlaylistBrowserViewModel) {
-        self.browser = browser
-        // A like from a song's menu, or a removal confirmed in the alert later, changes it too.
-        // Checked after the change: the saved states are written without a notice of their own.
-        browserChanges = browser.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.show() }
-    }
-
-    /// Follows the song the bar shows; asks the service whether it is liked when nothing knows.
-    func follow(_ nowPlaying: PlaybackNowPlaying?) {
-        guard let browser else { return }
-        let row = nowPlaying.map { TrackRowViewModel(queueItem: QueueItem.from(playback: $0)) }
-        let id = row.flatMap { browser.catalogTrackIDs(for: [$0]).first }
-        guard id != trackID || row?.playableURI != self.row?.playableURI else { return }
-        trackID = id
-        self.row = row
-        pendingValue = nil
-        show()
-        guard let row, id != nil, isLiked == nil else { return }
-        Task { [weak self, weak browser] in
-            await browser?.loadSavedTrackStates(for: [row])
-            self?.show()
-        }
-    }
-
-    /// Likes the song, or unlikes it when it is liked. A press while the last one is still on its
-    /// way does nothing: two requests at once could land in either order and leave the heart
-    /// showing the wrong one.
-    func toggle() {
-        guard pendingValue == nil, let browser, let row, let id = trackID else { return }
-        let liking = isLiked != true
-        // Apple Music asks before an unlike, since the song leaves the library and its playlists.
-        // The heart stays full while it asks and empties once the removal went through; emptied
-        // at once, it filled again while the box was open and emptied a third time after it.
-        if !liking, browser.supportedLibraryEdits.contains(.confirmLibraryRemoval) {
-            Task { await browser.unfavoriteRows([row]) }
-            return
-        }
-        pendingValue = liking
-        show()
-        Task { [weak self, browser] in
-            if liking {
-                await browser.favoriteRows([row])
-            } else {
-                await browser.unfavoriteRows([row])
-            }
-            guard let self, self.trackID == id else { return }
-            self.pendingValue = nil
-            self.show()
-        }
-    }
-
-    private func show() {
-        let liked = trackID.flatMap { pendingValue ?? browser?.savedTrackState(for: $0) }
-        if isLiked != liked { isLiked = liked }
-        let can = trackID != nil
-        if canLike != can { canLike = can }
     }
 }

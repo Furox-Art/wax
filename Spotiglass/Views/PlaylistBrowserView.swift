@@ -316,7 +316,6 @@ struct PlaylistBrowserView: View {
                             playbackViewModel: playbackViewModel,
                             lyricsPresentation: lyricsOverlay.chromePresentation,
                             isLyricsPresented: isLyricsPresentedBinding,
-                            likeModel: viewModel.nowPlayingLike,
                             openArtist: { target in
                                 openArtistFromTapTarget(target)
                             }
@@ -687,15 +686,13 @@ private struct BrowserTransportBar: View, Equatable {
     /// The Lyrics buttons show whether they are open and follow that themselves (#674).
     let lyricsPresentation: LyricsPresentationState
     let isLyricsPresented: Binding<Bool>
-    /// The heart beside Next, which follows the song itself (#976).
-    let likeModel: NowPlayingLikeModel
     let openArtist: (ArtistTapTarget) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         MainActor.assumeIsolated {
             // Not whether the lyrics show: the bar's Lyrics buttons follow that through
             // `lyricsPresentation`, and the browser no longer runs when they open (#674).
-            lhs.playbackViewModel === rhs.playbackViewModel && lhs.likeModel === rhs.likeModel
+            lhs.playbackViewModel === rhs.playbackViewModel
         }
     }
 
@@ -711,8 +708,7 @@ private struct BrowserTransportBar: View, Equatable {
             isLyricsPresented: isLyricsPresented,
             openArtist: openArtist,
             lyricsPresentation: lyricsPresentation,
-            otherService: transport === playbackViewModel ? nil : transport.service,
-            likeModel: likeModel
+            otherService: transport === playbackViewModel ? nil : transport.service
         )
     }
 }

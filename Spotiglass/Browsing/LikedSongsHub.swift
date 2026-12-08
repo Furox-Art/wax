@@ -92,6 +92,11 @@ final class LikedSongsHub: ObservableObject {
         states[key] ?? provider(for: key.service)?.knownSavedTrackStatus(id: key.id)
     }
 
+    /// Whether a click for the song is still on its way to the service.
+    func isEditing(_ key: Key) -> Bool {
+        editsInFlight[key] != nil
+    }
+
     /// Whether this service's songs can be liked from here at all.
     func supports(_ service: MusicService) -> Bool {
         provider(for: service) != nil
@@ -144,8 +149,14 @@ final class LikedSongsHub: ObservableObject {
     /// Likes or unlikes the song. The heart changes at once (#656); the request follows, and a
     /// failed one puts the heart back and says why.
     func toggle(_ key: Key, shown: MusicTrack? = nil, from source: UUID? = nil) async {
-        guard provider(for: key.service) != nil, let wasLiked = isLiked(key) else { return }
-        let isSaved = !wasLiked
+        guard let wasLiked = isLiked(key) else { return }
+        await set(key, isSaved: !wasLiked, shown: shown, from: source)
+    }
+
+    /// Likes or unlikes the song, or does nothing when it already is what was asked: a Remove
+    /// confirmed in one window after the song left Liked Songs from another doesn't like it again.
+    func set(_ key: Key, isSaved: Bool, shown: MusicTrack? = nil, from source: UUID? = nil) async {
+        guard provider(for: key.service) != nil, let wasLiked = isLiked(key), wasLiked != isSaved else { return }
         let song = songs([key])
         let account = accounts[key.service, default: 0]
         let started = begin(song, isSaved: isSaved)

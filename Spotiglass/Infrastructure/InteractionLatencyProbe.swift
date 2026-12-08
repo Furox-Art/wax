@@ -106,6 +106,11 @@ final class InteractionLatencyProbe {
         return false
     }
 
+    /// The app's Liked Songs state, which the player bar's heart shows (#1003).
+    private var likedSongs: LikedSongsHub? { browser?.likedSongsHub }
+    /// The song the player bar's heart is for.
+    private var likeKey: LikedSongsHub.Key? { LikedSongsHub.Key(service: .spotify, uri: nowPlayingURI) }
+
     private var nowPlayingURI: String? {
         switch playback.connectionState {
         case .playing(let song): song.uri
@@ -228,24 +233,29 @@ final class InteractionLatencyProbe {
             Step(
                 id: "playback.like",
                 title: "Click the heart in the player bar",
+                // Ready once the heart knows whether the song is liked: it is off until then.
                 prepare: { probe in
-                    await probe.waitUntil { $0.browser?.nowPlayingLike.canLike == true }
+                    await probe.waitUntil { probe in
+                        probe.likeKey.map { probe.likedSongs?.isLiked($0) != nil } ?? false
+                    }
                 },
                 // Shown once the heart turns: it does before the service answers (#976).
                 start: { probe in
-                    guard let like = probe.browser?.nowPlayingLike else { return nil }
-                    let was = like.isLiked == true
+                    guard let hub = probe.likedSongs, let key = probe.likeKey else { return nil }
+                    let was = hub.isLiked(key) == true
                     guard
                         probe.click(label: [
-                            SpotiglassL10n.string("playback.controls.like"),
-                            SpotiglassL10n.string("playback.controls.unlike"),
+                            NowPlayingLikeButton.accessibilityLabel(isLiked: false),
+                            NowPlayingLikeButton.accessibilityLabel(isLiked: true),
                         ])
                     else { return nil }
-                    return { (like.isLiked == true) != was }
+                    return { (hub.isLiked(key) == true) != was }
                 },
                 // The service's answer comes in before the next try, so each try starts settled.
                 finish: { probe in
-                    _ = await probe.waitUntil { $0.browser?.nowPlayingLike.isUpdating == false }
+                    _ = await probe.waitUntil { probe in
+                        probe.likeKey.map { probe.likedSongs?.isEditing($0) == false } ?? true
+                    }
                 }
             ),
             Step(
