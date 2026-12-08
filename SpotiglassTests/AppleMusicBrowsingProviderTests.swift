@@ -3082,6 +3082,175 @@ final class AppleMusicLibraryArrivalTests: XCTestCase {
         XCTAssertEqual(PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).count, 1)
     }
 
+    /// #1000: two of the user's playlists were opened one after another, then a third that the Mac
+    /// keeps of its own. Sync Library goes off and Music takes the first two off this Mac. Back
+    /// opened them again and showed an error page; now it leads to neither.
+    @MainActor
+    func testBackSkipsPlaylistsThatLeftWithSyncLibrary() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let gym = try AppleMusicFixtures.playlist(id: "p.2", name: "Gym")
+        let imported = try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")
+        source.playlists = [road, gym, imported]
+        for id in ["p.1", "p.2", "p.mac"] {
+            source.playlistTracksByID[id] = [.song(try AppleMusicFixtures.song(id: "s.\(id)", title: id))]
+        }
+        source.librarySongCount = 3
+        source.cloudLibraryParts = [.playlists, .songs]
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        for id in ["p.1", "p.2", "p.mac"] {
+            await viewModel.selectSidebar(.playlist(id))
+            await waitUntil("\(id) shows its songs", changes: viewModel.$detailState) {
+                PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == [id]
+            }
+        }
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.2"))))
+
+        // The account change arrives while Music still lists them: Back still has them.
+        source.syncsLibrary = false
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+
+        // Music takes both off the Mac; the one it keeps stays open.
+        source.playlists = [imported]
+        source.playlistTracksByID = ["p.mac": source.playlistTracksByID["p.mac"] ?? []]
+        source.librarySongCount = 1
+        await nextDepartureLook(viewModel, clock)
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"))
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.2"))))
+        XCTAssertFalse(
+            viewModel.breadcrumbPath.contains { [.playlist(id: "p.1"), .playlist(id: "p.2")].contains($0.kind) })
+
+        // The next look finds nothing more to drop: Back and the trail aren't published again.
+        var published = 0
+        let watchTrail = viewModel.$breadcrumbPath.dropFirst().sink { _ in published += 1 }
+        let watchBack = viewModel.$canNavigateBack.dropFirst().sink { _ in published += 1 }
+        await nextDepartureLook(viewModel, clock)
+        watchTrail.cancel()
+        watchBack.cancel()
+        XCTAssertEqual(published, 0, "a look with nothing left to drop republished Back or the trail")
+
+        // Back all the way: it never opens either of them.
+        var visited: [SidebarSelection?] = []
+        while viewModel.canNavigateBack {
+            await viewModel.navigateBack()
+            visited.append(viewModel.sidebarSelection)
+        }
+        XCTAssertFalse(visited.contains(.playlist("p.1")), "visited \(visited)")
+        XCTAssertFalse(visited.contains(.playlist("p.2")), "visited \(visited)")
+    }
+
+    /// #1000, the playlist the Mac keeps of its own: still listed with Sync Library off, it stays
+    /// on Back while the one that left the Mac is dropped.
+    @MainActor
+    func testBackKeepsAPlaylistTheMacKeepsWhenSyncLibraryIsTurnedOff() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let imported = try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")
+        source.playlists = [road, imported]
+        for id in ["p.1", "p.mac"] {
+            source.playlistTracksByID[id] = [.song(try AppleMusicFixtures.song(id: "s.\(id)", title: id))]
+        }
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        for id in ["p.mac", "p.1"] {
+            await viewModel.selectSidebar(.playlist(id))
+            await waitUntil("\(id) shows its songs", changes: viewModel.$detailState) {
+                PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == [id]
+            }
+        }
+        await viewModel.selectSidebar(.home)
+
+        source.syncsLibrary = false
+        source.playlists = [imported]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.mac"))))
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+
+        await viewModel.navigateBack()
+        XCTAssertEqual(viewModel.sidebarSelection, .playlist("p.mac"), "Back opens the playlist the Mac kept")
+    }
+
+    /// #1000, a look that gets no answer: the list reads empty but whether Sync Library is on
+    /// can't be read, so the library may be on its way back. Nothing is dropped from Back.
+    @MainActor
+    func testBackKeepsPlaylistsWhenALookAfterSyncLibraryOffGetsNoAnswer() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let gym = try AppleMusicFixtures.playlist(id: "p.2", name: "Gym")
+        source.playlists = [road, gym]
+        for id in ["p.1", "p.2"] {
+            source.playlistTracksByID[id] = [.song(try AppleMusicFixtures.song(id: "s.\(id)", title: id))]
+        }
+        source.cloudLibraryParts = [.playlists, .songs]
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        for id in ["p.1", "p.2"] {
+            await viewModel.selectSidebar(.playlist(id))
+            await waitUntil("\(id) shows its songs", changes: viewModel.$detailState) {
+                PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == [id]
+            }
+        }
+        await viewModel.selectSidebar(.home)
+
+        // Turned off while Music still lists them, then a look reads nothing and can't tell why.
+        source.syncsLibrary = false
+        await viewModel.readAgainIfSyncLibraryChanged()
+        source.playlists = []
+        source.syncsLibrary = nil
+        await nextDepartureLook(viewModel, clock)
+        XCTAssertEqual(viewModel.playlistState, .loading)
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.2"))))
+    }
+
+    /// #1000, a playlist opened from Home or search was never in the sidebar: it isn't part of
+    /// the library that left, so it stays on Back while the library's own playlist is dropped.
+    @MainActor
+    func testBackKeepsAPlaylistOpenedFromHomeWhenSyncLibraryIsTurnedOff() async throws {
+        let source = MockAppleMusicSource()
+        let road = try AppleMusicFixtures.playlist(id: "p.1", name: "Road")
+        let imported = try AppleMusicFixtures.playlist(id: "p.mac", name: "Imported")
+        source.playlists = [road, imported]
+        source.playlistTracksByID["p.1"] = [.song(try AppleMusicFixtures.song(id: "s.p.1", title: "p.1"))]
+        let editorial = MusicPlaylistSummary(
+            id: "pl.editorial", name: "Chill", ownerID: "apple-music", ownerName: "Apple Music", imageURL: nil,
+            trackCount: nil, snapshotID: "editorial")
+        let clock = ManualPlaybackClock()
+        let viewModel = browser(source, clock: clock)
+        await viewModel.refreshPlaylists()
+        // The window opened with Sync Library on.
+        await viewModel.readAgainIfSyncLibraryChanged()
+        await viewModel.selectPlaylist(summary: editorial)
+        await viewModel.selectSidebar(.playlist("p.1"))
+        await waitUntil("p.1 shows its songs", changes: viewModel.$detailState) {
+            PlaylistBrowsingTestFixtures.playlistTracks(viewModel.detailState).map(\.title) == ["p.1"]
+        }
+        await viewModel.selectSidebar(.home)
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("pl.editorial"))))
+
+        source.syncsLibrary = false
+        source.playlists = [imported]
+        await viewModel.readAgainIfSyncLibraryChanged()
+        XCTAssertEqual(viewModel.playlistState.currentValue?.map(\.id), ["p.mac"])
+        XCTAssertFalse(viewModel.backNavigationStack.contains(.sidebar(.playlist("p.1"))))
+        XCTAssertTrue(viewModel.backNavigationStack.contains(.sidebar(.playlist("pl.editorial"))))
+    }
+
     /// Sync Library off, and the Mac keeps playlists of its own: the looks stop after a minute and
     /// those playlists stay.
     @MainActor
