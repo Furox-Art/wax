@@ -229,3 +229,8 @@ default output, so Apple Music goes through it as well.
 - **Disconnect** is hidden for Apple Music (toolbar, palette, app menu): signing out of it lives in Settings › Account. An Apple Music-only setup never reads, refreshes or deletes a saved Spotify sign-in.
 - Cover art of songs that only live in your cloud library may not load; those rows show the
   placeholder.
+- **Switching Music to another Apple Account without signing out.** Wax tells accounts apart by
+  the account ID Music's own subscription check last saw. I haven't confirmed that it changes when
+  the new account has no Apple Music subscription. If it doesn't, library edits from the old
+  account that the library doesn't show yet can still show over the new account's library for up
+  to 12 hours. Signing out in Music before switching clears them (#966).

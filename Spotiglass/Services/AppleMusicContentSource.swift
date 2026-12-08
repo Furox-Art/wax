@@ -681,6 +681,20 @@ struct SystemAppleMusicAuthorization: AppleMusicAuthorizing {
     /// MusicKit doesn't name the Apple Account, so this reads the account ID Music's own
     /// subscription check last saw active (`com.apple.itunescloud`, shared by Music and MusicKit
     /// on this Mac). Only a digest of it is kept, never logged. `nil` when it isn't there.
+    ///
+    /// What is known about the value (#966), on macOS 26 with one Apple Account (one with a
+    /// subscription) signed in to Music:
+    /// - It sits next to Music's cached subscription answers, one per account ID, each holding
+    ///   the subscription's state (`music.status`, `Enabled` here), so an account without one
+    ///   most likely gets an answer too. Music's `ICUserIdentityStore` logs "checking for active
+    ///   account change … lastKnownActiveAccountDSID": "active" most likely means the signed-in
+    ///   account, not the subscribed one.
+    /// - Not seen on a real Mac: Music switched to a second Apple Account, with or without a
+    ///   subscription, and how soon after MusicKit's account change the value follows.
+    /// If it keeps naming the old account, nothing gets worse than before #964: the old account's
+    /// pending edits stay laid over the new library until they show up or expire (12 hours, see
+    /// docs/apple-music.md "Not there yet"). If it follows a moment late, the next status check
+    /// catches it.
     func accountIdentity() async -> String? {
         let domain = "com.apple.itunescloud" as CFString
         // Another process writes it: read what is on disk now, not this process's copy.
