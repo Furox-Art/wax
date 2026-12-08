@@ -218,7 +218,7 @@ final class PlaylistBrowserPrefetchAllTracksTests: XCTestCase {
         var titles: [Bool] = []
         let menuBar = manager.objectWillChange.sink { menuBarChanges += 1 }
         let title = manager.$isPrefetchRunning.dropFirst().sink { titles.append($0) }
-        defer { [forwarding, menuBar, title].forEach { $0.cancel() } }
+        defer { for subscription in [forwarding, menuBar, title] { subscription.cancel() } }
 
         await vm.runBulkPlaylistTrackPrefetch()
 
