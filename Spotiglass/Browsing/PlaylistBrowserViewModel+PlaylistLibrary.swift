@@ -221,10 +221,12 @@ extension PlaylistBrowserViewModel {
             libraryDepartureTask = nil
         }
         guard !on, wasOn == true else { return }
-        await lookAtDepartingLibrary(looksLeft: Self.maxLibraryDepartureLooks)
+        await lookAtDepartingLibrary(
+            looksLeft: Self.maxLibraryDepartureLooks, listedWhileOn: Set(playlistsByID.keys))
     }
 
-    private func lookAtDepartingLibrary(looksLeft: Int) async {
+    /// `listedWhileOn`: the playlists the sidebar listed when Sync Library was turned off.
+    private func lookAtDepartingLibrary(looksLeft: Int, listedWhileOn: Set<String>) async {
         let generation = libraryArrivalGeneration
         let session = detailSession
         let openPlaylist = shownLibraryPlaylistID
@@ -241,6 +243,7 @@ extension PlaylistBrowserViewModel {
             await selectSidebar(.home)
             forgetDeletedPlaylist(id: openPlaylist)
         }
+        forgetPlaylistsThatLeft(listedWhileOn: listedWhileOn, generation: generation)
         // Quietly, with the songs and the selection on screen: a look that finds them still
         // listed changes nothing, an empty one says Sync Library is off.
         if session == detailSession, showsLikedSongs, detailState.currentValue != nil {
@@ -258,7 +261,23 @@ extension PlaylistBrowserViewModel {
             try? await clock.sleep(until: clock.now.advanced(by: Self.libraryArrivalInterval), tolerance: nil)
             guard let self, !Task.isCancelled, generation == self.libraryArrivalGeneration else { return }
             self.libraryDepartureTask = nil
-            await self.lookAtDepartingLibrary(looksLeft: looksLeft - 1)
+            await self.lookAtDepartingLibrary(looksLeft: looksLeft - 1, listedWhileOn: listedWhileOn)
+        }
+    }
+
+    /// Playlists opened earlier that left with the library stay off Back and the title's trail,
+    /// like one deleted in Wax: Back would open a page Music no longer has (#1000). Only after a
+    /// read that answered (a failed read or one still arriving says nothing about what left), and
+    /// only the playlists that were listed: one opened from Home or search isn't the library's.
+    /// One the Mac keeps of its own is still listed and stays.
+    private func forgetPlaylistsThatLeft(listedWhileOn: Set<String>, generation: Int) {
+        guard generation == libraryArrivalGeneration, syncLibraryLastSeenOn == false else { return }
+        switch playlistState {
+        case .loaded, .empty: break
+        case .loading, .refreshing, .staleCache, .error: return
+        }
+        for id in listedWhileOn where playlistsByID[id] == nil {
+            forgetDeletedPlaylist(id: id)
         }
     }
 
