@@ -284,7 +284,6 @@ class ScreenshotMode(Scratch):
         self.assertIn('delete com.isaaclins.spotiglass', self.defaults_calls())
         self.assertFalse(state.exists())
 
-
     def test_shot_with_no_matching_window_shows_a_message(self):
         write_tool(self.bin, 'pgrep', 'echo "12345"')
         write_tool(self.bin, 'swift', 'echo "12345 Some Other Window"')
@@ -292,6 +291,13 @@ class ScreenshotMode(Scratch):
         result = self.run_script('shot', 'x', 'no such title')
         self.assertEqual(result.returncode, 1)
         self.assertIn('no matching window', result.stderr)
+
+    def test_shot_by_title_without_the_app_says_only_that_it_is_not_running(self):
+        write_tool(self.bin, 'pgrep', 'exit 1')
+        result = self.run_script('shot', 'x', 'some title')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('app is not running', result.stderr)
+        self.assertNotIn('no matching window', result.stderr)
 
     def test_a_failed_delete_of_the_run_defaults_keeps_the_marker_for_a_retry(self):
         state = self.home / 'Library/Application Support/Spotiglass Screenshot Mode'
