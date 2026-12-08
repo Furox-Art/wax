@@ -222,7 +222,7 @@ shot() {
     local name="$1" match="${2:-}" id
     mkdir -p "$SHOTS_DIR"
     if [ -n "$match" ]; then
-        id="$(windows | grep -F -- "$match" | sed -n 1p | cut -d' ' -f1)"
+        id="$(windows | { grep -F -- "$match" || true; } | sed -n 1p | cut -d' ' -f1)"
     else
         id="$(windows | sed -n 1p | cut -d' ' -f1)"
     fi
