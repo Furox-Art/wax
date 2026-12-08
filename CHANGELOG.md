@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.194] - 2026-12-08
+
+### Fixed
+
+- While all your songs loaded, the menu bar was rebuilt several times a second, even though its entries only change when a load starts or stops. On a large library this kept the app busy for the whole load. The menu bar is rebuilt only when a load starts or stops, and the progress counts still update in the palette. ([#1006](https://github.com/isaaclins/wax/issues/1006), [#1020](https://github.com/isaaclins/wax/pull/1020))
+
 ## [0.8.193] - 2026-12-08
 
 ### Fixed
