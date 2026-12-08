@@ -74,6 +74,19 @@ jobs:
             ./scripts/audit-error-handling.sh
           fi
 
+      - name: Exemption ledgers
+        # The coverage allowlist, the dead-code baseline and the run-time
+        # string keys may only shrink (#351): no stale or duplicate entries,
+        # and on a pull request nothing the base branch's copies did not list.
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+            python3 scripts/check_ledgers.py --no-growth-from FETCH_HEAD
+          else
+            python3 scripts/check_ledgers.py
+          fi
+
       - name: Localization audit
         # Four checks: English leaks, catalog completeness, referenced keys
         # that are missing, and catalog keys nothing references (#75).

@@ -56,7 +56,7 @@ Run the full test suite with coverage and print a per-target summary:
 ./scripts/coverage.sh
 ```
 
-Enforce per-file thresholds (default **80%** region coverage on every `Spotiglass/**/*.swift` file). During ramp-up, files listed in [`scripts/coverage-allowlist.json`](../scripts/coverage-allowlist.json) are excluded from the gate; remove paths from that list as each file reaches 80%.
+Enforce per-file thresholds (default **80%** region coverage on every `Spotiglass/**/*.swift` file, `SpotiglassApp.swift` too). During ramp-up, files listed in [`scripts/coverage-allowlist.json`](../scripts/coverage-allowlist.json) are excluded from the gate. A listed file at 85% or more fails the gate until it comes off the list (the 5-point margin keeps a file right at 80% from flipping between runs on different Macs); `./scripts/update-coverage-allowlist.sh` removes every such file after a coverage run and never adds one.
 
 ```sh
 make coverage-check
@@ -69,6 +69,20 @@ The check prints `FILES_AT_THRESHOLD` (count of gated files at or above the thre
 Auth launch guardrails are covered by `SpotifyAuthStepTests`:
 - concurrent `signIn()` calls stay one-flight (extra triggers are ignored while one browser auth is active),
 - immediate retries after a sign-in failure are suppressed briefly before retries are allowed again.
+
+## Exemption ledgers
+
+Three files list things a gate is allowed to walk past:
+
+| File | What it exempts |
+|---|---|
+| [`scripts/coverage-allowlist.json`](../scripts/coverage-allowlist.json) | files below the 80% coverage gate |
+| [`scripts/periphery-baseline.json`](../scripts/periphery-baseline.json) | unused declarations the dead-code scan already knew about |
+| [`scripts/localization-orphans.allowlist`](../scripts/localization-orphans.allowlist) | catalog keys only built at run time (palette commands) |
+
+They may only shrink. `python3 scripts/check_ledgers.py` (part of `make test` and CI's static audits) prints how many entries each one has and fails on a duplicate entry, an entry for a file that no longer exists, or a run-time key that is gone from the catalog or that Swift source now names directly. On a pull request CI also fails when the coverage allowlist or the dead-code baseline lists anything the base branch's copy did not: bring the new file to 80% with tests, and delete or wire up a new unused declaration (one that has to stay, such as a protocol requirement, gets `// periphery:ignore` with the reason where it is declared). A new palette command adds its two run-time keys to the third list; nothing is skipped by listing them.
+
+The coverage gate and the dead-code scan fail on stale entries too: an allowlisted file at 85% or more, or a baseline finding the scan no longer reports. Remove them with `./scripts/update-coverage-allowlist.sh` after `./scripts/coverage.sh`, and with `./scripts/check-periphery.sh --update-baseline`. Both only ever remove entries.
 
 ## Unsigned Release bundle (matches CI packaging)
 

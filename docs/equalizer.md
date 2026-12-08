@@ -364,6 +364,13 @@ A fully-wired Xcode target (proper integration with Run/Test schemes, no
 Makefile escape hatch) is documented in `docs/equalizer-xcode-target.md`
 as the recommended next step once Developer ID signing is wired up.
 
+## Testing the equalizer
+
+[equalizer-proof.md](equalizer-proof.md) lists what the unit tests prove about the
+filter math, the driver install and the presets, and what still needs a signed
+driver on a real Mac. [equalizer-qa.md](equalizer-qa.md) is that manual
+checklist, walked with `scripts/eq-qa.sh`.
+
 ## Known limitations
 
 - **Code signing:** macOS 26 will load a HAL plugin signed with a free

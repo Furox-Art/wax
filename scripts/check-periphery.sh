@@ -8,7 +8,8 @@
 # switched off again, so this gates on new findings and leaves the existing ones
 # recorded in scripts/periphery-baseline.json to be worked down.
 #
-# Regenerate the baseline after deliberately removing findings:
+# The baseline may only shrink (#351): a finding it lists that the scan no
+# longer reports fails too, and --update-baseline only removes those:
 #   ./scripts/check-periphery.sh --update-baseline
 # Print every finding in periphery's own format, baseline or not (`make scan`):
 #   ./scripts/check-periphery.sh --all
@@ -88,19 +89,23 @@ current = sorted(
     key=lambda r: (r["file"], r["kind"], r["name"]),
 )
 
-if update:
-    with open(baseline_path, "w") as handle:
-        json.dump(current, handle, indent=2)
-        handle.write("\n")
-    print(f"baseline updated: {len(current)} findings")
-    raise SystemExit(0)
-
 baseline = json.load(open(baseline_path)) if os.path.exists(baseline_path) else []
 def key(record):
     return (record["file"], record["kind"], record["name"])
 
-baseline_keys = {key(r) for r in baseline}
 current_keys = {key(r) for r in current}
+
+if update:
+    # Only ever removes: the baseline may only shrink (#351), so a new finding
+    # is fixed in the code, never recorded here.
+    kept = [r for r in baseline if key(r) in current_keys]
+    with open(baseline_path, "w") as handle:
+        json.dump(kept, handle, indent=2)
+        handle.write("\n")
+    print(f"baseline updated: removed {len(baseline) - len(kept)}, {len(kept)} remain")
+    raise SystemExit(0)
+
+baseline_keys = {key(r) for r in baseline}
 
 new = [r for r in current if key(r) not in baseline_keys]
 fixed = [r for r in baseline if key(r) not in current_keys]
@@ -110,20 +115,22 @@ print("=========================")
 print(f"baseline: {len(baseline)}  current: {len(current)}")
 
 if fixed:
-    print(f"\n{len(fixed)} baseline findings are gone. Thank you; refresh the baseline with:")
+    # A stale entry would let the same declaration come back unnoticed (#351).
+    print(f"\n\u2717 {len(fixed)} baseline findings are gone. Thank you; remove them with:")
     print("    ./scripts/check-periphery.sh --update-baseline")
-    for record in fixed[:10]:
+    for record in fixed:
         print(f"    - {record['file']}: {record['kind']} {record['name']}")
 
-if not new:
+if new:
+    print(f"\n\u2717 {len(new)} new findings:")
+    for record in new:
+        hints = ", ".join(record["hints"]) or "unused"
+        print(f"    {record['file']}: {record['kind']} {record['name']} ({hints})")
+    print("\nRemove the declaration, or wire it up. If it is genuinely needed and")
+    print("unreferenced (protocol conformance, KVO), mark it `// periphery:ignore`")
+    print("with the reason where it is declared; the baseline may only shrink.")
+else:
     print("\n\u2713 0 new findings")
-    raise SystemExit(0)
 
-print(f"\n\u2717 {len(new)} new findings:")
-for record in new:
-    hints = ", ".join(record["hints"]) or "unused"
-    print(f"    {record['file']}: {record['kind']} {record['name']} ({hints})")
-print("\nRemove the declaration, or wire it up. If it is genuinely needed and")
-print("unreferenced (protocol conformance, KVO), refresh the baseline.")
-raise SystemExit(1)
+raise SystemExit(1 if new or fixed else 0)
 PY
