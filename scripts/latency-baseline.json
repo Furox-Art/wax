@@ -99,7 +99,7 @@
     }
   },
   "ci": {
-    "menu.firstShortcut": 103,
+    "menu.firstShortcut": null,
     "playback.toggle.key": 83,
     "playback.toggle.click": 80,
     "playback.next": 68,

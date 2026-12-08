@@ -185,6 +185,43 @@ final class MenuKeyEquivalentTests: XCTestCase {
         }
     }
 
+    /// The probe's `menu.firstShortcut` step times the first shortcut after launch, where the menu
+    /// bar's own key lookup was slow (#862). It pressed ⌥⌘S, which the key monitor runs itself, so
+    /// that lookup could get slow again without the probe showing it (#962). The key it presses now
+    /// is a menu bar item's that no keymap entry and no `MenuOnlyShortcuts` item takes, so only the
+    /// menu bar finds it.
+    func testTheProbesFirstShortcutGoesThroughTheMenuBarsOwnLookup() throws {
+        AppKitTestSupport.activateAppIfNeeded()
+        XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
+        let menu = try XCTUnwrap(NSApp.mainMenu)
+        func items(in menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { item in [item] + (item.submenu.map(items) ?? []) }
+        }
+        func pressed(_ key: InteractionLatencyProbe.Key, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(
+                InteractionLatencyProbe.keyEvent(
+                    code: InteractionLatencyProbe.keyCode(for: key), modifiers, arrow: key.isArrow, keyDown: true))
+        }
+        let shortcut = InteractionLatencyProbe.seekForward
+        let event = try pressed(shortcut.key, shortcut.modifiers)
+
+        let found = items(in: menu).filter { MenuOnlyShortcuts.matches(event, $0) }.map(\.title)
+        XCTAssertEqual(found, [SpotiglassL10n.string("menu.playback.seekForward")])
+        let runByTheKeyMonitor = found.filter(MenuOnlyShortcuts.titles.contains)
+        XCTAssertTrue(runByTheKeyMonitor.isEmpty, "the key monitor runs \(runByTheKeyMonitor) for it")
+        let store = makeStore()
+        for context: CommandPaletteContext in [.signedIn, .signedOut, .paletteOpen] {
+            XCTAssertEqual(store.commandBindings(for: event, context: context).map(\.command), [], "\(context)")
+        }
+
+        // What the step pressed before: Shuffle's key, which the key monitor takes.
+        let shuffle = try pressed(.s, [.command, .option])
+        XCTAssertEqual(
+            items(in: menu).filter { MenuOnlyShortcuts.matches(shuffle, $0) }.map(\.title).filter(
+                MenuOnlyShortcuts.titles.contains),
+            [SpotiglassL10n.string("menu.playback.shuffle")])
+    }
+
     /// At launch the app looks up ⌃⌥⇧⌘F19 in the menu bar, so the first real shortcut doesn't
     /// pay for the first lookup (#862). No item in the real menu bar has it, so it runs nothing.
     func testTheLaunchWarmUpLooksUpAShortcutNoMenuItemHas() throws {
