@@ -7,6 +7,61 @@ import XCTest
 final class InteractionLatencyTests: XCTestCase {
     private typealias Measurement = InteractionLatency.Measurement
 
+    // MARK: - Fade frames per display refresh (#937)
+
+    private static let refresh60 = 1.0 / 60
+
+    /// Two short passes with no sleep between them that land in one refresh: the probe used to
+    /// time them as two frames under budget, though together they miss the refresh.
+    func testTwoPassesInOneRefreshAddUp() {
+        var frames = InteractionLatency.RefreshFrames(deadline: 100.0, period: Self.refresh60)
+        frames.add(passStartedAt: 100.001, seconds: 0.010)
+        frames.add(passStartedAt: 100.011, seconds: 0.009)
+        XCTAssertEqual(frames.all.count, 1)
+        XCTAssertEqual(frames.all[0], 19, accuracy: 0.001)
+        XCTAssertFalse(fadeFrames(frames.all).isWithinBudget)
+    }
+
+    /// A pass that overran the refresh it started in leaves the next one already due, so the main
+    /// thread doesn't sleep before the next pass. Summing passes without a sleep between them made
+    /// those two one 28 ms frame; they are two refreshes' work.
+    func testAPassThatOverranIsNotAddedToTheNextRefresh() {
+        var frames = InteractionLatency.RefreshFrames(deadline: 100.0, period: Self.refresh60)
+        frames.add(passStartedAt: 100.002, seconds: 0.020)  // commits at 100.022, in the next refresh
+        frames.add(passStartedAt: 100.022, seconds: 0.008)  // starts right after it, no sleep
+        frames.add(passStartedAt: 100.034, seconds: 0.003)  // after a sleep, one refresh further on
+        XCTAssertEqual(frames.all.count, 3)
+        XCTAssertEqual(frames.all[0], 20, accuracy: 0.001)
+        XCTAssertEqual(frames.all[1], 8, accuracy: 0.001)
+        XCTAssertEqual(frames.all[2], 3, accuracy: 0.001)
+    }
+
+    /// Refreshes follow the display link's deadline, not round numbers: a pass right after a
+    /// deadline starts the next refresh, one right before it still belongs to that one.
+    func testRefreshesFollowTheDisplayLinksDeadline() {
+        let deadline = 250.0042
+        var frames = InteractionLatency.RefreshFrames(deadline: deadline, period: Self.refresh60)
+        frames.add(passStartedAt: deadline - 0.004, seconds: 0.003)
+        frames.add(passStartedAt: deadline - 0.0005, seconds: 0.0004)
+        frames.add(passStartedAt: deadline + 0.0005, seconds: 0.006)
+        frames.add(passStartedAt: deadline + 0.010, seconds: 0.005)
+        XCTAssertEqual(frames.all.count, 2)
+        XCTAssertEqual(frames.all[0], 3.4, accuracy: 0.001)
+        XCTAssertEqual(frames.all[1], 11, accuracy: 0.001)
+        XCTAssertTrue(fadeFrames(frames.all).isWithinBudget)
+    }
+
+    private func fadeFrames(_ slowest: [Double]) -> Measurement {
+        Measurement(
+            id: "lyrics.toggle.frames",
+            title: "fade",
+            milliseconds: Array(repeating: slowest.max() ?? 0, count: 8),
+            timedOut: 0,
+            problems: [],
+            budgetMilliseconds: 1000 * Self.refresh60
+        )
+    }
+
     func testProbeIsOffInANormalLaunch() {
         XCTAssertNil(InteractionLatency.reportURL(in: [:], screenshotModeActive: false))
         // Asked for, but not in screenshot mode: it would press keys in someone's real library.

@@ -22,6 +22,47 @@ enum InteractionLatency {
         return URL(fileURLWithPath: path)
     }
 
+    /// The main thread's work during an animation, added up per display refresh (#937). Core
+    /// Animation commits once per run loop pass, and a pass isn't a refresh: two short passes can
+    /// share one refresh and together miss it. Each pass counts towards the refresh it started in,
+    /// so those two add up, while a pass that overran into the next refresh stays its own frame
+    /// and the pass that runs right after it, with no sleep between them, starts the next one.
+    struct RefreshFrames {
+        /// One refresh's deadline from the display link, and the time between refreshes. Fixed for
+        /// the whole animation, so a refresh keeps its number from the first pass to the last.
+        let deadline: Double
+        let period: Double
+
+        /// The work of each refresh that had any, in milliseconds, in order, but the last.
+        private var finished: [Double] = []
+        private var current: (refresh: Int, milliseconds: Double)?
+
+        init(deadline: Double, period: Double) {
+            self.deadline = deadline
+            self.period = period
+        }
+
+        /// The refresh whose interval (the deadline before it, its own deadline] holds `time`.
+        func refresh(at time: Double) -> Int {
+            Int(((time - deadline) / period).rounded(.up))
+        }
+
+        /// A pass that started at `startedAt` (on waking, or right after the last commit when the
+        /// main thread didn't sleep) and worked for `seconds` before its commit.
+        mutating func add(passStartedAt startedAt: Double, seconds: Double) {
+            let refresh = refresh(at: startedAt)
+            if let current, current.refresh == refresh {
+                self.current = (refresh, current.milliseconds + seconds * 1000)
+            } else {
+                if let current { finished.append(current.milliseconds) }
+                current = (refresh, seconds * 1000)
+            }
+        }
+
+        /// Every refresh's work, the one still open included.
+        var all: [Double] { finished + (current.map { [$0.milliseconds] } ?? []) }
+    }
+
     /// One interaction as the probe ran it: every try's time, or why it never showed.
     struct Measurement: Codable, Equatable {
         /// Stable id, e.g. `palette.open`; the docs table and CI output use it.
