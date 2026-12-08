@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.198] - 2026-12-08
+
+### Fixed
+
+- The lyrics fade that opens with ⌥⌘L took more than one screen refresh (16.7 ms at 60 Hz) to finish its steps, so it could look choppy. The lyrics also grew from 98% to 100% while fading in. The fade changes only opacity, and each step fits within a single screen refresh. ([#987](https://github.com/isaaclins/wax/issues/987), [#1018](https://github.com/isaaclins/wax/pull/1018))
+
 ## [0.8.197] - 2026-12-08
 
 ### Fixed
