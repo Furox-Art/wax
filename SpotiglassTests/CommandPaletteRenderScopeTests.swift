@@ -109,19 +109,23 @@ final class CommandPaletteRenderScopeTests: XCTestCase {
 
         // esc and ⌘K right after each other, while the panel still fades out: its field takes
         // focus again, so what you type next goes into it.
-        palette.show()
+        let esc = Self.key(53, "\u{1b}", [], in: window)
+        let commandK = Self.key(40, "k", [.command], in: window)
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette")
         XCTAssertTrue(Self.settle(fieldHasFocus))
-        palette.hide()
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
         await AppKitTestSupport.settle(passes: 1)
-        palette.show()
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette again")
         XCTAssertTrue(Self.settle(fieldHasFocus), "the field should have focus when the palette opens again at once")
 
         // esc and ⌘K handled in the same run-loop turn (both keys queued while the app was busy):
         // the panel never got to close, but esc handed focus back to the page. The field takes it
         // again, or what you type next goes nowhere.
-        palette.hide()
-        palette.show()
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
+        XCTAssertTrue(manager.handleKeyEvent(commandK), "⌘K should open the palette again")
         XCTAssertTrue(Self.settle(fieldHasFocus), "the field should have focus after esc and ⌘K in one turn")
+        XCTAssertTrue(manager.handleKeyEvent(esc), "esc should close the palette")
+        XCTAssertTrue(Self.settle { !fieldHasFocus() && !field.isEnabled }, "the palette should be closed")
     }
 
     /// Esc's frame only hides the panel (#949). Handing focus back to the page inside it laid out
@@ -189,10 +193,11 @@ final class CommandPaletteRenderScopeTests: XCTestCase {
     }
 
     private static func key(
-        _ code: UInt16, _ characters: String = "", _ modifiers: NSEvent.ModifierFlags = []
+        _ code: UInt16, _ characters: String = "", _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow? = nil
     ) -> NSEvent {
         NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: window?.windowNumber ?? 0, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
         )!
     }

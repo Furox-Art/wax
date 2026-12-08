@@ -340,9 +340,52 @@ final class RootViewTests: XCTestCase {
                 file: file,
                 line: line
             )
+            try assertEscAndCommandKKeepTheCaret(
+                palette: palette, window: window, pageField: pageField, caret: caret, file: file, line: line)
         } else {
             XCTAssertTrue(
                 window.firstResponder === pageFocus, "Focus should return to where it was", file: file, line: line)
+        }
+    }
+
+    /// Esc and ⌘K right after each other, in one turn (both queued while the app was busy) and
+    /// while the panel fades out: the palette's field takes focus again, and its own esc still puts
+    /// focus and the caret back on the page's field (#949).
+    private func assertEscAndCommandKKeepTheCaret(
+        palette: CommandPaletteManager,
+        window: NSWindow,
+        pageField: NSTextField,
+        caret: NSRange,
+        file: StaticString,
+        line: UInt
+    ) throws {
+        let commandK = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k",
+                isARepeat: false, keyCode: 40
+            ), file: file, line: line)
+        let paletteFieldHasFocus = {
+            guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
+            return editor.delegate !== pageField
+        }
+        for sameTurn in [true, false] {
+            let when = sameTurn ? "in one turn" : "during the fade"
+            XCTAssertTrue(palette.handleKeyEvent(commandK), "⌘K should open the palette", file: file, line: line)
+            XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: paletteFieldHasFocus), file: file, line: line)
+            XCTAssertTrue(palette.handleKeyEvent(Self.esc(in: window)), file: file, line: line)
+            if !sameTurn { AppKitTestSupport.settle(passes: 1) }
+            XCTAssertTrue(palette.handleKeyEvent(commandK), "⌘K should open the palette again", file: file, line: line)
+            XCTAssertTrue(
+                AppKitTestSupport.pumpRunLoop(until: paletteFieldHasFocus),
+                "The palette's field should have focus after esc and ⌘K \(when)", file: file, line: line)
+            XCTAssertTrue(palette.handleKeyEvent(Self.esc(in: window)), file: file, line: line)
+            XCTAssertTrue(
+                AppKitTestSupport.pumpRunLoop(until: { self.isEditing(pageField, in: window) }),
+                "The page's field should have focus again after esc and ⌘K \(when)", file: file, line: line)
+            XCTAssertEqual(
+                pageField.currentEditor()?.selectedRange, caret,
+                "The caret should be back where it was after esc and ⌘K \(when)", file: file, line: line)
         }
     }
 
