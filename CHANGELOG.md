@@ -2,6 +2,12 @@
 
 Wax was called Spotiglass until November 2026. Entries from before the rename use the old name.
 
+## [0.8.184] - 2026-12-08
+
+### Fixed
+
+- If you cancelled Reconnect, or signed out while Spotify was refreshing your sign-in, Spotiglass could throw away the new login token Spotify had already sent back. Later the app signed you out and cleared your library caches. The new login token is kept even when the refresh is cancelled right after Spotify answers. ([#947](https://github.com/isaaclins/wax/issues/947), [#991](https://github.com/isaaclins/wax/pull/991))
+
 ## [0.8.183] - 2026-12-08
 
 ### Fixed
