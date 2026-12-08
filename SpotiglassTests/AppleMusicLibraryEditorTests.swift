@@ -1465,6 +1465,8 @@ final class MockLibraryLookup: AppleMusicLibraryLookup, @unchecked Sendable {
     var catalogAlbumTracksByID: [String: [MusicTrack]] = [:]
     /// Thrown by the album songs read while set.
     var catalogAlbumTracksError: Error?
+    /// Albums the catalog has whose songs alone can't be read, while set.
+    var catalogAlbumTracksUnreadable: Set<String> = []
     /// Awaited by the album songs read before it answers, while set.
     var catalogAlbumTracksGate: (@Sendable () async -> Void)?
     private let catalogAlbumTracksLock = NSLock()
@@ -1478,7 +1480,8 @@ final class MockLibraryLookup: AppleMusicLibraryLookup, @unchecked Sendable {
         await catalogAlbumTracksGate?()
         if let catalogAlbumTracksError { throw catalogAlbumTracksError }
         return albumIDs.compactMap { id in
-            catalogAlbumTracksByID[id].map { CatalogAlbumTracks(albumID: id, tracks: $0) }
+            if catalogAlbumTracksUnreadable.contains(id) { return CatalogAlbumTracks(albumID: id, tracks: nil) }
+            return catalogAlbumTracksByID[id].map { CatalogAlbumTracks(albumID: id, tracks: $0) }
         }
     }
 

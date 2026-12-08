@@ -164,7 +164,8 @@ struct AppleMusicAlbumReference: Equatable, Sendable {
 /// A catalog album's songs, mapped for display.
 struct CatalogAlbumTracks: Equatable {
     let albumID: String
-    let tracks: [MusicTrack]
+    /// `nil` when the catalog has the album but its songs couldn't be read (#923).
+    let tracks: [MusicTrack]?
 }
 
 /// A library playlist with what the two routes need to find it.
@@ -184,7 +185,8 @@ protocol AppleMusicLibraryLookup: Sendable {
     func catalogTracks(ids: [String]) async throws -> [MusicTrack]
     /// The songs of catalog albums, mapped for display and by album, for showing a just-saved
     /// album's songs in Liked Songs before the library has them. Albums the catalog doesn't
-    /// have are left out.
+    /// have are left out; an album whose songs alone couldn't be read has `nil` tracks, so one
+    /// album doesn't fail the others.
     func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks]
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference]
     /// The library playlist with this ID, or `nil`.
@@ -352,7 +354,10 @@ struct AppleMusicLibraryEditor: Sendable {
             // read tries again (#760).
             do {
                 let albums = try await lookup.catalogAlbumTracks(albumIDs: catalogIDs)
-                showInLikedSongs(albums.flatMap(\.tracks), requestedAt: requestedAt)
+                showInLikedSongs(albums.flatMap { $0.tracks ?? [] }, requestedAt: requestedAt)
+                for album in albums where album.tracks == nil {
+                    pending.recordAlbumAwaitingSongs(catalogID: album.albumID, requestedAt: requestedAt)
+                }
             } catch {
                 SpotiglassLog.error(
                     .browsing,
@@ -373,8 +378,8 @@ struct AppleMusicLibraryEditor: Sendable {
     /// Reads the songs of albums saved moments ago whose songs couldn't be read then, and shows
     /// them in Liked Songs (#760). Up to 500 albums can wait, so they are read in batches the
     /// catalog accepts, one request per batch (#923). A batch whose read fails again leaves its
-    /// albums for the next one; an album a batch that was read leaves out has nothing to show
-    /// and stops waiting.
+    /// albums for the next one, and so does an album whose songs alone couldn't be read; an
+    /// album a batch that was read leaves out has nothing to show and stops waiting.
     func showSongsOfSavedAlbums() async {
         let lookup = lookup
         let batches = MusicKitLibraryLookup.batches(pending.albumIDsAwaitingSongs.sorted())
@@ -385,12 +390,19 @@ struct AppleMusicLibraryEditor: Sendable {
             }
             for await (batch, albums) in group {
                 guard let albums else { continue }
-                let tracksByAlbum = Dictionary(albums.map { ($0.albumID, $0.tracks) }, uniquingKeysWith: +)
+                let tracksByAlbum = Dictionary(albums.map { ($0.albumID, $0.tracks) }, uniquingKeysWith: { $0 ?? $1 })
                 for catalogID in batch {
-                    guard let waiting = pending.takeAlbumAwaitingSongs(catalogID: catalogID),
-                        let tracks = tracksByAlbum[catalogID]
-                    else { continue }
-                    showInLikedSongs(tracks, requestedAt: waiting.requestedAt, leavingOut: waiting.removedSince)
+                    switch tracksByAlbum[catalogID] {
+                    case .some(.some(let tracks)):
+                        guard let waiting = pending.takeAlbumAwaitingSongs(catalogID: catalogID) else { continue }
+                        showInLikedSongs(tracks, requestedAt: waiting.requestedAt, leavingOut: waiting.removedSince)
+                    case .some(.none):
+                        // Its songs couldn't be read: it waits for the next read.
+                        continue
+                    case .none:
+                        // The catalog doesn't have it any more: nothing to show.
+                        pending.forgetAlbumAwaitingSongs(catalogID: catalogID)
+                    }
                 }
             }
         }

@@ -403,8 +403,8 @@ final class AppleMusicPendingLibraryEdits: @unchecked Sendable {
             savedSongs.removeAll { !$0.keys.isDisjoint(with: keys) }
             removedSongs[keys] = now()
             trim(&removedSongs)
-            // Kept with each album still waiting for its songs: a read that no longer lists the
-            // song ends the removal, and the album's songs read later must not bring it back.
+            // Kept once for the albums still waiting for their songs: a read that no longer lists
+            // the song ends the removal, and an album's songs read later must not bring it back.
             if !albumsAwaitingSongs.isEmpty {
                 removalsWhileAlbumsAwait.append((nextRemovalNumber, keys))
                 nextRemovalNumber += 1

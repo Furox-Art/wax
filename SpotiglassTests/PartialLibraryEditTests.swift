@@ -997,6 +997,47 @@ final class PartialLibraryEditTests: XCTestCase {
         XCTAssertEqual(lookup.catalogAlbumTracksCalls.count, reads, "nothing waits any more")
     }
 
+    /// One waiting album's songs can't be read while the rest of its batch can (#923): only that
+    /// album keeps waiting, and its songs show once they can be read.
+    func testAnAlbumWhoseSongsCantBeReadDoesNotHoldUpItsBatch() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        let albumIDs = (1...3).map { String(3000 + $0) }
+        for id in albumIDs {
+            lookup.catalogAlbumTracksByID[id] = [Self.albumTrack(id: "9\(id)", name: "Song of \(id)")]
+        }
+        lookup.catalogAlbumTracksError = URLError(.timedOut)
+        try await editor.saveAlbums(ids: albumIDs)
+        lookup.catalogAlbumTracksError = nil
+        lookup.catalogAlbumTracksUnreadable = ["3002"]
+
+        await editor.showSongsOfSavedAlbums()
+
+        XCTAssertEqual(editor.pending.albumIDsAwaitingSongs, ["3002"])
+        XCTAssertEqual(
+            Set(editor.pending.applied(toLibrarySongs: [], isComplete: false).map(\.id)), ["93001", "93003"])
+
+        lookup.catalogAlbumTracksUnreadable = []
+        await editor.showSongsOfSavedAlbums()
+        XCTAssertEqual(lookup.catalogAlbumTracksCalls.last, ["3002"])
+        XCTAssertEqual(editor.pending.albumIDsAwaitingSongs, [])
+        XCTAssertEqual(
+            Set(editor.pending.applied(toLibrarySongs: [], isComplete: false).map(\.id)), ["93001", "93002", "93003"])
+    }
+
+    /// I save two albums and one's songs can't be read right after: the other's songs show at
+    /// once, and only the one waits for the next Liked Songs read (#923).
+    func testSavingAlbumsWhereOneAlbumsSongsCantBeReadShowsTheOthers() async throws {
+        let (editor, lookup, _) = appleMusicEditor()
+        lookup.catalogAlbumTracksByID["4001"] = [Self.albumTrack(id: "94001", name: "Shows")]
+        lookup.catalogAlbumTracksByID["4002"] = [Self.albumTrack(id: "94002", name: "Waits")]
+        lookup.catalogAlbumTracksUnreadable = ["4002"]
+
+        try await editor.saveAlbums(ids: ["4001", "4002"])
+
+        XCTAssertEqual(editor.pending.albumIDsAwaitingSongs, ["4002"])
+        XCTAssertEqual(editor.pending.applied(toLibrarySongs: [], isComplete: false).map(\.id), ["94001"])
+    }
+
     /// Songs removed while albums wait are kept once for all of them, and only as many as the
     /// other pending edits (#923). An album only leaves out the songs removed after its save.
     func testRemovalsKeptForWaitingAlbumsAreBoundedAndOnlyFromAfterTheirSave() {
