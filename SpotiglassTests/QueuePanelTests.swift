@@ -625,7 +625,7 @@ final class QueuePanelTests: XCTestCase {
         await started.wait()
         hold.release()
 
-        let repeatModeWhenSyncReturned = await syncAfterChange.value
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
         await staleRead.value
         XCTAssertEqual(
             repeatModeWhenSyncReturned, .track,
@@ -664,11 +664,54 @@ final class QueuePanelTests: XCTestCase {
         await oldSessionRead.value
         newSessionHold.release()
 
-        let repeatModeWhenSyncReturned = await syncAfterChange.value
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
         await newSessionRead.value
         XCTAssertEqual(
             repeatModeWhenSyncReturned, .track,
             "The old session's read let the sync return before the new session's queued read ran.")
+    }
+
+    /// #1013: polling restarts in the middle of its own read (the app goes to the background) and
+    /// cancels it. A sync waiting for the read queued behind it must not return before that read
+    /// has run in a new run.
+    func testCancellingTheReadingTaskStillRunsTheReadQueuedBehindIt() async throws {
+        let api = QueueTestPlaybackAPI()
+        let hold = MockCallHold()
+        api.fetchPlayerSnapshotHold = hold
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: api, webCommander: StubWebPlaybackCommander()))
+        let reading = Task { await playback.syncTransportFromSpotify() }
+        await hold.entered.wait()
+        try await api.setRepeat(mode: .track, deviceID: "device-1")
+
+        let started = AsyncSignal()
+        let syncAfterChange = Task { () -> MusicRepeatMode in
+            started.signal()
+            await playback.syncTransportFromSpotify()
+            return playback.repeatMode
+        }
+        await started.wait()
+        reading.cancel()
+
+        let repeatModeWhenSyncReturned = await repeatMode(whenReturns: syncAfterChange, of: playback)
+        await reading.value
+        XCTAssertEqual(
+            repeatModeWhenSyncReturned, .track,
+            "The cancelled read let the sync return without the read queued behind it.")
+        XCTAssertEqual(api.actions.filter { $0 == "fetchPlayerSnapshot" }.count, 2)
+    }
+
+    /// The repeat mode at the moment `sync` returned. A sync that never returns fails the test
+    /// with a message instead of hanging until the per-test limit.
+    private func repeatMode(
+        whenReturns sync: Task<MusicRepeatMode, Never>, of playback: PlaybackSessionViewModel
+    ) async -> MusicRepeatMode? {
+        var repeatMode: MusicRepeatMode?
+        let giveUp = { playback.resumeTransportSyncWaiters() }
+        let returned = await finishes("the sync never returned", elseRelease: giveUp) {
+            repeatMode = await sync.value
+        }
+        return returned ? repeatMode : nil
     }
 
     func testQueueViewModelSkipsFetchWhenPanelHidden() async {

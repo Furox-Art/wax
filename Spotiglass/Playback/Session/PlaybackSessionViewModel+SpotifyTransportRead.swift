@@ -45,7 +45,12 @@ extension PlaybackSessionViewModel {
             }
             return
         }
-        defer { resumeTransportSyncWaiters(in: generation) }
+        defer {
+            finishTransportSyncRun(
+                minimumShuffleMutationVersion: minimumShuffleMutationVersion,
+                generation: generation
+            )
+        }
 
         repeat {
             guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
@@ -138,10 +143,23 @@ extension PlaybackSessionViewModel {
                 // Transient polling failures should not surface as playback errors.
             }
         } while transportSyncQueued && ownsPlaybackHostGeneration(generation) && !Task.isCancelled
+    }
 
-        guard ownsPlaybackHostGeneration(generation), !Task.isCancelled else { return }
-        if transportSyncQueued {
-            scheduleTransportSync(
+    /// Ends a run of reads. A read asked for during the run that didn't happen (the task reading
+    /// was cancelled, e.g. polling restarted, or the run stopped on an error) goes to a new run,
+    /// and whoever waits for it keeps waiting until that run has read (#1013). Otherwise the
+    /// run's waiters may return: every read they asked for has run.
+    private func finishTransportSyncRun(
+        minimumShuffleMutationVersion: UInt64?,
+        generation: PlaybackHostGeneration
+    ) {
+        guard ownsPlaybackHostGeneration(generation), transportSyncQueued else {
+            resumeTransportSyncWaiters(in: generation)
+            return
+        }
+        // The new run starts from a task of its own: this one may be the cancelled one.
+        Task { @MainActor [weak self] in
+            self?.scheduleTransportSync(
                 minimumShuffleMutationVersion: minimumShuffleMutationVersion,
                 generation: generation
             )
