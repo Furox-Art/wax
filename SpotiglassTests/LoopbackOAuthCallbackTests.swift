@@ -351,6 +351,129 @@ final class LoopbackOAuthCallbackTests: XCTestCase {
         XCTAssertTrue(response.contains(Self.responseCopy.success))
     }
 
+    // MARK: - close() right before accept() (#776)
+
+    /// Opens a listening socket on a free loopback port, the way a second listener in the same
+    /// process would. Returns the descriptor and its port.
+    private static func openNeighbourListener() throws -> (descriptor: Int32, port: Int) {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw NSError(domain: "LoopbackOAuthCallbackTests", code: 6) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 4) == 0 else {
+            close(fd)
+            throw NSError(domain: "LoopbackOAuthCallbackTests", code: 7)
+        }
+        var name = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &name) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        return (fd, Int(UInt16(bigEndian: name.sin_port)))
+    }
+
+    /// True when a connection to the port is refused: nothing listens there any more.
+    private static func nothingListens(on port: Int) -> Bool {
+        do {
+            let fd = try connect(port: port)
+            close(fd)
+            return false
+        } catch {
+            return true
+        }
+    }
+
+    /// What the hook in the race test did, read once the wait has ended.
+    private final class RaceRecord: @unchecked Sendable {
+        let lock = NSLock()
+        var listener: ActiveLoopbackOAuthListener?
+        var neighbour: (descriptor: Int32, port: Int)?
+        var neighbourClient: Int32 = -1
+        var setupError: Error?
+    }
+
+    /// #776: close() lands after the loop saw a connection and before it calls accept(). Before
+    /// the fix close() released the listening descriptor right there, so a second listener
+    /// opened in that moment got the same number, and the old loop's accept() took the second
+    /// listener's connection. Now the listener keeps its descriptor until the loop has left:
+    /// the neighbour gets another number, keeps its own connection, and the wait still ends.
+    func testCloseRightBeforeAcceptNeverAcceptsAnotherListenersConnection() async throws {
+        let record = RaceRecord()
+        let listener = try LoopbackOAuthListenerFactory().start(
+            expectedState: "S",
+            timeout: 30,
+            port: 0,
+            clientIdleTimeout: 5,
+            responseCopy: Self.responseCopy,
+            beforeAccept: {
+                record.lock.lock()
+                defer { record.lock.unlock() }
+                guard record.neighbour == nil, let listener = record.listener else { return }
+                listener.close()
+                do {
+                    let neighbour = try Self.openNeighbourListener()
+                    record.neighbour = neighbour
+                    record.neighbourClient = try Self.connect(port: neighbour.port)
+                } catch {
+                    record.setupError = error
+                }
+            }
+        )
+        record.lock.lock()
+        record.listener = listener
+        record.lock.unlock()
+        defer { listener.close() }
+        let port = listener.redirectURI.port!
+        // A connection waiting on the listener, so the loop reaches accept().
+        let waiting = try Self.connect(port: port)
+        defer { close(waiting) }
+
+        do {
+            _ = try await finishWithin(30, "waitForCallback closed right before accept()") {
+                try await listener.waitForCallback()
+            }
+            XCTFail("expected the wait to end on close()")
+        } catch let err as LoopbackOAuthCallbackError {
+            XCTAssertEqual(err, .invalidRequest)
+        }
+
+        record.lock.lock()
+        defer { record.lock.unlock() }
+        XCTAssertNil(record.setupError)
+        let neighbour = try XCTUnwrap(record.neighbour, "the loop never reached accept()")
+        defer {
+            close(record.neighbourClient)
+            close(neighbour.descriptor)
+        }
+        // The neighbour's connection is still its own to accept. Before the fix the closed
+        // listener's accept() took it from the reused descriptor.
+        var address = sockaddr()
+        var length = socklen_t(MemoryLayout<sockaddr>.size)
+        let accepted = accept(neighbour.descriptor, &address, &length)
+        XCTAssertGreaterThanOrEqual(accepted, 0, "the closed listener took the neighbour's connection")
+        if accepted >= 0 { close(accepted) }
+        // And the listener let go of its socket once the loop was done.
+        XCTAssertTrue(Self.nothingListens(on: port), "the listening socket is still open after the wait ended")
+    }
+
+    /// A listener that is closed without ever waiting releases its socket at once.
+    func testCloseWithoutWaitingReleasesTheSocket() throws {
+        let listener = try startListener(state: "S")
+        let port = listener.redirectURI.port!
+        XCTAssertFalse(Self.nothingListens(on: port))
+        listener.close()
+        XCTAssertTrue(Self.nothingListens(on: port))
+    }
+
     func testListenerCloseIsIdempotent() throws {
         let listener = try startListener(state: "S")
         listener.close()

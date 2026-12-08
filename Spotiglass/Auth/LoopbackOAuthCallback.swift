@@ -127,7 +127,16 @@ enum LoopbackOAuthCallbackValidator {
 final class ActiveLoopbackOAuthListener {
     let redirectURI: URL
 
+    /// The listening socket. It stays open while the accept loop runs, so its number can never
+    /// belong to another socket while the loop may still call accept() on it (#776).
     private let socketDescriptor: Int32
+    /// A pipe close() writes to. The accept loop waits on it together with the listening
+    /// socket, so close() wakes the loop without releasing the descriptor under it (#776).
+    private let wakeRead: Int32
+    private let wakeWrite: Int32
+    /// Runs after the loop saw a connection waiting and before it calls accept(): the window
+    /// close() could land in. Only tests set it (#776).
+    private let beforeAccept: (@Sendable () -> Void)?
     private let expectedState: String
     private let timeout: TimeInterval
     /// How long one accepted connection may stay silent before it is dropped. A browser sends
@@ -138,10 +147,15 @@ final class ActiveLoopbackOAuthListener {
     private var didClose = false
     private var didTimeOut = false
     private var activeClient: Int32 = -1
+    private var isAccepting = false
+    private var didReleaseDescriptors = false
     private let closeLock = NSLock()
 
     init(
         socketDescriptor: Int32,
+        wakeRead: Int32,
+        wakeWrite: Int32,
+        beforeAccept: (@Sendable () -> Void)?,
         port: UInt16,
         expectedState: String,
         timeout: TimeInterval,
@@ -150,6 +164,9 @@ final class ActiveLoopbackOAuthListener {
     ) {
         self.clientIdleTimeout = clientIdleTimeout
         self.socketDescriptor = socketDescriptor
+        self.wakeRead = wakeRead
+        self.wakeWrite = wakeWrite
+        self.beforeAccept = beforeAccept
         self.redirectURI = SpotifyAuthConfiguration.loopbackRedirectURI(port: port)
         self.expectedState = expectedState
         self.timeout = timeout
@@ -183,18 +200,29 @@ final class ActiveLoopbackOAuthListener {
     private func acceptSingleCallback() async throws -> OAuthCallback {
         let responseCopy = self.responseCopy
         return try await Task.detached(priority: .userInitiated) {
+            // While the loop runs, close() only wakes it and the loop releases the listening
+            // socket on its way out. So accept() always runs on our own socket, even when close()
+            // lands right before it: the number can't have gone to another socket yet (#776).
+            guard self.beginAccepting() else {
+                throw self.endedError
+            }
+            defer { self.endAccepting() }
             while true {
-                // After close() a dropped read lands back here: the listening descriptor is
-                // closed and its number may already belong to another socket, so don't accept on
-                // it again. close() can still land between this check and accept(); the lock
-                // can't be held across a blocking accept(), and that window was there before.
-                guard !self.isClosed else {
+                // After close() a dropped read lands back here too, and this ends it (#771).
+                guard self.waitForConnection() else {
                     throw self.endedError
                 }
+                self.beforeAccept?()
                 var address = sockaddr()
                 var length = socklen_t(MemoryLayout<sockaddr>.size)
+                // The listening socket doesn't block: a connection that went away between the
+                // wait and here gives EWOULDBLOCK, and the loop waits again.
                 let client = Darwin.accept(self.socketDescriptor, &address, &length)
                 guard client >= 0 else {
+                    let failure = errno
+                    if failure == EWOULDBLOCK || failure == EINTR || failure == ECONNABORTED {
+                        continue
+                    }
                     throw self.endedError
                 }
                 guard self.track(client: client) else {
@@ -256,7 +284,64 @@ final class ActiveLoopbackOAuthListener {
         }.value
     }
 
+    /// Waits until a connection is waiting on the listening socket. Returns false when close()
+    /// woke the wait or the socket failed.
+    private func waitForConnection() -> Bool {
+        var descriptors = [
+            pollfd(fd: socketDescriptor, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: wakeRead, events: Int16(POLLIN), revents: 0),
+        ]
+        while true {
+            let ready = Darwin.poll(&descriptors, nfds_t(descriptors.count), -1)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            if descriptors[1].revents != 0 || isClosed {
+                return false
+            }
+            if descriptors[0].revents & Int16(POLLIN) != 0 {
+                return true
+            }
+            if descriptors[0].revents != 0 {
+                return false
+            }
+        }
+    }
+
+    private func beginAccepting() -> Bool {
+        closeLock.lock()
+        defer { closeLock.unlock() }
+        guard !didClose, !isAccepting else { return false }
+        isAccepting = true
+        return true
+    }
+
+    /// The loop is done with the listening socket. If close() already ran, it left releasing the
+    /// descriptors to the loop, so do it now.
+    private func endAccepting() {
+        closeLock.lock()
+        defer { closeLock.unlock() }
+        isAccepting = false
+        if didClose { releaseDescriptors() }
+    }
+
+    /// Call with closeLock held.
+    private func releaseDescriptors() {
+        guard !didReleaseDescriptors else { return }
+        didReleaseDescriptors = true
+        Darwin.close(socketDescriptor)
+        Darwin.close(wakeRead)
+        Darwin.close(wakeWrite)
+    }
+
     private static func prepare(client: Int32, idleTimeout: TimeInterval) {
+        // An accepted socket takes over the listening socket's non-blocking flag. The read below
+        // has to wait, bounded by the idle timeout.
+        let flags = fcntl(client, F_GETFL)
+        if flags >= 0 {
+            _ = fcntl(client, F_SETFL, flags & ~O_NONBLOCK)
+        }
         let wholeSeconds = idleTimeout.rounded(.down)
         var limit = timeval(
             tv_sec: Int(wholeSeconds),
@@ -335,8 +420,14 @@ final class ActiveLoopbackOAuthListener {
         if activeClient >= 0 {
             Darwin.shutdown(activeClient, SHUT_RDWR)
         }
-        Darwin.shutdown(socketDescriptor, SHUT_RDWR)
-        Darwin.close(socketDescriptor)
+        if isAccepting {
+            // The loop may be about to call accept(): wake it and let it release the listening
+            // socket when it leaves, so the number isn't reused under it (#776).
+            var byte: UInt8 = 1
+            _ = Darwin.write(wakeWrite, &byte, 1)
+        } else {
+            releaseDescriptors()
+        }
     }
 }
 
@@ -346,7 +437,8 @@ struct LoopbackOAuthListenerFactory {
         timeout: TimeInterval = 120,
         port: UInt16 = SpotifyAuthConfiguration.defaultLoopbackPort,
         clientIdleTimeout: TimeInterval = 5,
-        responseCopy: LoopbackOAuthResponseCopy
+        responseCopy: LoopbackOAuthResponseCopy,
+        beforeAccept: (@Sendable () -> Void)? = nil
     ) throws -> ActiveLoopbackOAuthListener {
         let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
         guard descriptor >= 0 else {
@@ -395,8 +487,29 @@ struct LoopbackOAuthListenerFactory {
             throw LoopbackOAuthCallbackError.socketSetupFailed("getsockname")
         }
 
+        // The accept loop waits with poll() and must not block in accept() if the connection
+        // it saw is gone by then (#776).
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            Darwin.close(descriptor)
+            throw LoopbackOAuthCallbackError.socketSetupFailed("fcntl")
+        }
+
+        var wake: [Int32] = [-1, -1]
+        guard Darwin.pipe(&wake) == 0 else {
+            Darwin.close(descriptor)
+            throw LoopbackOAuthCallbackError.socketSetupFailed("pipe")
+        }
+        for end in wake {
+            _ = fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK)
+            _ = fcntl(end, F_SETFD, FD_CLOEXEC)
+        }
+
         return ActiveLoopbackOAuthListener(
             socketDescriptor: descriptor,
+            wakeRead: wake[0],
+            wakeWrite: wake[1],
+            beforeAccept: beforeAccept,
             port: UInt16(bigEndian: boundAddress.sin_port),
             expectedState: expectedState,
             timeout: timeout,
