@@ -233,4 +233,5 @@ default output, so Apple Music goes through it as well.
   the account ID Music's own subscription check last saw. I haven't confirmed that it changes when
   the new account has no Apple Music subscription. If it doesn't, library edits from the old
   account that the library doesn't show yet can still show over the new account's library for up
-  to 12 hours. Signing out in Music before switching clears them (#966).
+  to 12 hours. Signing out in Music and waiting until Wax shows its sign-in screen before
+  signing in to the other account clears them (#966).

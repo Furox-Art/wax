@@ -682,7 +682,7 @@ struct SystemAppleMusicAuthorization: AppleMusicAuthorizing {
     /// subscription check last saw active (`com.apple.itunescloud`, shared by Music and MusicKit
     /// on this Mac). Only a digest of it is kept, never logged. `nil` when it isn't there.
     ///
-    /// What is known about the value (#966), on macOS 26 with one Apple Account (one with a
+    /// What is known about the value (#966), on macOS 27 with one Apple Account (one with a
     /// subscription) signed in to Music:
     /// - It sits next to Music's cached subscription answers, one per account ID, each holding
     ///   the subscription's state (`music.status`, `Enabled` here), so an account without one
