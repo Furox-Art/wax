@@ -188,7 +188,8 @@ final class MenuKeyEquivalentTests: XCTestCase {
     /// The probe's `menu.firstShortcut` step times the first shortcut after launch, where the menu
     /// bar's own key lookup was slow (#862). It pressed ⌥⌘S, which the key monitor runs itself, so
     /// that lookup could get slow again without the probe showing it (#962). The key it presses now
-    /// is one no keymap entry and no `MenuOnlyShortcuts` item takes, so only the menu bar finds it.
+    /// is a menu bar item's that no keymap entry and no `MenuOnlyShortcuts` item takes, so only the
+    /// menu bar finds it.
     func testTheProbesFirstShortcutGoesThroughTheMenuBarsOwnLookup() throws {
         AppKitTestSupport.activateAppIfNeeded()
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
@@ -196,34 +197,29 @@ final class MenuKeyEquivalentTests: XCTestCase {
         func items(in menu: NSMenu) -> [NSMenuItem] {
             menu.items.flatMap { item in [item] + (item.submenu.map(items) ?? []) }
         }
-        func pressed(for item: NSMenuItem) throws -> NSEvent {
-            let code = try XCTUnwrap(InteractionLatencyProbe.keyCode(typing: item.keyEquivalent))
-            return try XCTUnwrap(
+        func pressed(_ key: InteractionLatencyProbe.Key, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(
                 InteractionLatencyProbe.keyEvent(
-                    code: code, item.keyEquivalentModifierMask, arrow: false, keyDown: true))
+                    code: InteractionLatencyProbe.keyCode(for: key), modifiers, arrow: key.isArrow, keyDown: true))
         }
-        let title = SpotiglassL10n.string(InteractionLatencyProbe.firstShortcutTitleKey)
-        let item = try XCTUnwrap(
-            items(in: menu).first { $0.title == title && !$0.keyEquivalent.isEmpty },
-            "no menu item with a shortcut is titled \"\(title)\""
-        )
-        let event = try pressed(for: item)
+        let shortcut = InteractionLatencyProbe.seekForward
+        let event = try pressed(shortcut.key, shortcut.modifiers)
 
-        let runByTheKeyMonitor = items(in: menu).filter {
-            MenuOnlyShortcuts.titles.contains($0.title) && MenuOnlyShortcuts.matches(event, $0)
-        }
-        XCTAssertTrue(runByTheKeyMonitor.isEmpty, "the key monitor runs \(runByTheKeyMonitor.map(\.title)) for it")
+        let found = items(in: menu).filter { MenuOnlyShortcuts.matches(event, $0) }.map(\.title)
+        XCTAssertEqual(found, [SpotiglassL10n.string("menu.playback.seekForward")])
+        let runByTheKeyMonitor = found.filter(MenuOnlyShortcuts.titles.contains)
+        XCTAssertTrue(runByTheKeyMonitor.isEmpty, "the key monitor runs \(runByTheKeyMonitor) for it")
         let store = makeStore()
         for context: CommandPaletteContext in [.signedIn, .signedOut, .paletteOpen] {
             XCTAssertEqual(store.commandBindings(for: event, context: context).map(\.command), [], "\(context)")
         }
 
         // What the step pressed before: Shuffle's key, which the key monitor takes.
-        let shuffle = try XCTUnwrap(
-            items(in: menu).first {
-                $0.title == SpotiglassL10n.string("menu.playback.shuffle") && !$0.keyEquivalent.isEmpty
-            })
-        XCTAssertTrue(MenuOnlyShortcuts.matches(try pressed(for: shuffle), shuffle))
+        let shuffle = try pressed(.s, [.command, .option])
+        XCTAssertEqual(
+            items(in: menu).filter { MenuOnlyShortcuts.matches(shuffle, $0) }.map(\.title).filter(
+                MenuOnlyShortcuts.titles.contains),
+            [SpotiglassL10n.string("menu.playback.shuffle")])
     }
 
     /// At launch the app looks up ⌃⌥⇧⌘F19 in the menu bar, so the first real shortcut doesn't

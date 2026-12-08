@@ -144,21 +144,14 @@ final class InteractionLatencyProbe {
         [
             // First, before any other key: the first menu bar shortcut after launch took 70-110 ms
             // while every later one took 8-40 ms (#862). Every other step's slowest try is dropped,
-            // which hid it. It's Pin (⌥⌘P) on a selected song: the menu bar finds that item with its
-            // own key lookup, where #862 was slow. ⌥⌘S, which this step pressed before, is one the
-            // key monitor runs itself (`MenuOnlyShortcuts`), so it never reached that lookup (#962).
+            // which hid it. It's Seek Forward (⌘→): the menu bar finds that item with its own key
+            // lookup, where #862 was slow, and the bar shows the jump without waiting for the
+            // player. ⌥⌘S, which this step pressed before, is one the key monitor runs itself
+            // (`MenuOnlyShortcuts`), so it never reached that lookup (#962).
             Step(
                 id: "menu.firstShortcut",
-                title: "⌥⌘P pins the selected song, the first menu bar shortcut after launch",
-                prepare: { await $0.selectSongToPin() },
-                start: { probe in
-                    let before = probe.pinnedStore.items.map(\.id)
-                    guard probe.pressMenuShortcut(titled: SpotiglassL10n.string(Self.firstShortcutTitleKey)) else {
-                        return nil
-                    }
-                    return { probe.pinnedStore.items.map(\.id) != before }
-                },
-                done: { await $0.unpinSelectedSong() },
+                title: "⌘→ jumps ahead in the song, the first menu bar shortcut after launch",
+                start: { $0.seekAhead() },
                 once: true
             ),
             Step(id: "playback.toggle.key", title: "Space pauses or resumes") { probe in
@@ -208,18 +201,7 @@ final class InteractionLatencyProbe {
                 },
                 finish: { await $0.endSkipWait() }
             ),
-            Step(id: "playback.seek", title: "⌘→ jumps ahead in the song") { probe in
-                // The player re-anchors the position on every update it gets, so a new anchor alone
-                // says nothing: shown once the position is well ahead of where playing on would be.
-                guard let before = probe.playback.progressAnchor else { return nil }
-                probe.press(.rightArrow, [.command])
-                return {
-                    guard let now = probe.playback.progressAnchor else { return false }
-                    let date = Date()
-                    return now.interpolatedPositionMs(at: date) - before.interpolatedPositionMs(at: date)
-                        >= PlaybackSeekStep.milliseconds * 3 / 5
-                }
-            },
+            Step(id: "playback.seek", title: "⌘→ jumps ahead in the song") { $0.seekAhead() },
             Step(id: "playback.shuffle", title: "⌥⌘S turns shuffle on or off") { probe in
                 let was = probe.playback.shuffleEnabled
                 probe.press(.s, [.command, .option])
@@ -1149,40 +1131,22 @@ final class InteractionLatencyProbe {
         return await waitUntil { $0.browser?.isSidebarShown == true && $0.sidebarPlaylistRow() != nil }
     }
 
-    /// The menu item `menu.firstShortcut` presses the shortcut of. No keymap entry and no
-    /// `MenuOnlyShortcuts` item takes its key, so the menu bar's own key lookup finds it (#962).
-    static let firstShortcutTitleKey = "browser.pin"
+    /// Seek Forward's key, which `menu.firstShortcut` and `playback.seek` press. No keymap entry and
+    /// no `MenuOnlyShortcuts` item takes it, so the menu bar's own key lookup finds the item (#962).
+    static let seekForward: (key: Key, modifiers: NSEvent.ModifierFlags) = (.rightArrow, .command)
 
-    /// The page `menu.firstShortcut` found open, put back after it.
-    private var pageBeforeFirstShortcut: SidebarSelection?
-
-    /// Untimed, before `menu.firstShortcut`: one song on Home selected that isn't pinned, so Pin is
-    /// on. The selection is set in the list's model, not clicked: a click is an input, which ends
-    /// the launch warm-up (`MenuBarWarmUp`), and the step times the shortcut after it.
-    private func selectSongToPin() async -> Bool {
-        guard let browser else { return false }
-        pageBeforeFirstShortcut = browser.sidebarSelection
-        guard await showPage(.home) else { return false }
-        let pinnable: (InteractionLatencyProbe) -> TrackRowViewModel? = { probe in
-            probe.browser?.selectableDetailTracks?.first { row in
-                row.pinnedTrackItem().map { !probe.pinnedStore.isPinned(id: $0.id) } ?? false
-            }
+    /// Presses Seek Forward's key. The player re-anchors the position on every update it gets, so a
+    /// new anchor alone says nothing: shown once the position is well ahead of where playing on
+    /// would be.
+    private func seekAhead() -> (() -> Bool)? {
+        guard let before = playback.progressAnchor else { return nil }
+        press(Self.seekForward.key, Self.seekForward.modifiers)
+        return { [self] in
+            guard let now = playback.progressAnchor else { return false }
+            let date = Date()
+            return now.interpolatedPositionMs(at: date) - before.interpolatedPositionMs(at: date)
+                >= PlaybackSeekStep.milliseconds * 3 / 5
         }
-        guard await waitUntil(timeout: 10, { pinnable($0) != nil }), let song = pinnable(self) else { return false }
-        browser.selectedDetailTrackIDs = [song.id]
-        return await waitUntil { $0.scene.commandPaletteManager.trackSelectionPinState == .pin }
-    }
-
-    /// Untimed, after `menu.firstShortcut`: the song unpinned, nothing selected, the page back.
-    private func unpinSelectedSong() async {
-        guard let browser else { return }
-        let pinned = browser.selectedTrackRows.compactMap { $0.pinnedTrackItem()?.id }
-        _ = await waitUntil { probe in pinned.allSatisfy { probe.pinnedStore.isPinned(id: $0) } }
-        for id in pinned where pinnedStore.isPinned(id: id) { pinnedStore.unpin(id: id) }
-        browser.selectedDetailTrackIDs = []
-        _ = await waitUntil { $0.browser?.selectedDetailTrackIDs.isEmpty != false }
-        if let page = pageBeforeFirstShortcut { _ = await showPage(page) }
-        pageBeforeFirstShortcut = nil
     }
 
     private func showPage(_ selection: SidebarSelection) async -> Bool {
