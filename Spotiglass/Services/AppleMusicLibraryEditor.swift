@@ -161,6 +161,13 @@ struct AppleMusicAlbumReference: Equatable, Sendable {
     var librarySongs: [AppleMusicSongReference]
 }
 
+/// A catalog album's songs, mapped for display.
+struct CatalogAlbumTracks: Equatable {
+    let albumID: String
+    /// `nil` when the catalog has the album but its songs couldn't be read (#923).
+    let tracks: [MusicTrack]?
+}
+
 /// A library playlist with what the two routes need to find it.
 struct AppleMusicPlaylistReference: Equatable, Sendable {
     let name: String
@@ -176,9 +183,11 @@ protocol AppleMusicLibraryLookup: Sendable {
     func songs(ids: [String]) async throws -> [AppleMusicSongReference]
     /// Catalog songs mapped for display, for showing a just-saved song before the library has it.
     func catalogTracks(ids: [String]) async throws -> [MusicTrack]
-    /// The songs of catalog albums, mapped for display, for showing a just-saved album's songs
-    /// in Liked Songs before the library has them.
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack]
+    /// The songs of catalog albums, mapped for display and by album, for showing a just-saved
+    /// album's songs in Liked Songs before the library has them. Albums the catalog doesn't
+    /// have are left out; an album whose songs alone couldn't be read has `nil` tracks, so one
+    /// album doesn't fail the others.
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks]
     func albums(ids: [String]) async throws -> [AppleMusicAlbumReference]
     /// The library playlist with this ID, or `nil`.
     func playlist(id: String) async throws -> AppleMusicPlaylistReference?
@@ -344,7 +353,11 @@ struct AppleMusicLibraryEditor: Sendable {
             // (each pending save goes on top). When they can't be read now, the next Liked Songs
             // read tries again (#760).
             do {
-                showInLikedSongs(try await lookup.catalogAlbumTracks(albumIDs: catalogIDs), requestedAt: requestedAt)
+                let albums = try await lookup.catalogAlbumTracks(albumIDs: catalogIDs)
+                showInLikedSongs(albums.flatMap { $0.tracks ?? [] }, requestedAt: requestedAt)
+                for album in albums where album.tracks == nil {
+                    pending.recordAlbumAwaitingSongs(catalogID: album.albumID, requestedAt: requestedAt)
+                }
             } catch {
                 SpotiglassLog.error(
                     .browsing,
@@ -362,19 +375,35 @@ struct AppleMusicLibraryEditor: Sendable {
         }
     }
 
-    /// Reads the songs of albums saved moments ago whose songs couldn't be read then, all at
-    /// once, and shows them in Liked Songs (#760). A read that fails again leaves the album for
-    /// the next one.
+    /// Reads the songs of albums saved moments ago whose songs couldn't be read then, and shows
+    /// them in Liked Songs (#760). Up to 500 albums can wait, so they are read in batches the
+    /// catalog accepts, one request per batch (#923). A batch whose read fails again leaves its
+    /// albums for the next one, and so does an album whose songs alone couldn't be read; an
+    /// album a batch that was read leaves out has nothing to show and stops waiting.
     func showSongsOfSavedAlbums() async {
         let lookup = lookup
-        await withTaskGroup(of: (String, [MusicTrack]?).self) { group in
-            for catalogID in pending.albumIDsAwaitingSongs {
+        let batches = MusicKitLibraryLookup.batches(pending.albumIDsAwaitingSongs.sorted())
+        await withTaskGroup(of: (batch: [String], albums: [CatalogAlbumTracks]?).self) { group in
+            for batch in batches {
                 // try?: a failed read stays pending and the next Liked Songs read tries again.
-                group.addTask { (catalogID, try? await lookup.catalogAlbumTracks(albumIDs: [catalogID])) }
+                group.addTask { (batch, try? await lookup.catalogAlbumTracks(albumIDs: batch)) }
             }
-            for await (catalogID, tracks) in group {
-                guard let tracks, let album = pending.takeAlbumAwaitingSongs(catalogID: catalogID) else { continue }
-                showInLikedSongs(tracks, requestedAt: album.requestedAt, leavingOut: album.removedSince)
+            for await (batch, albums) in group {
+                guard let albums else { continue }
+                let tracksByAlbum = Dictionary(albums.map { ($0.albumID, $0.tracks) }, uniquingKeysWith: { $0 ?? $1 })
+                for catalogID in batch {
+                    switch tracksByAlbum[catalogID] {
+                    case .some(.some(let tracks)):
+                        guard let waiting = pending.takeAlbumAwaitingSongs(catalogID: catalogID) else { continue }
+                        showInLikedSongs(tracks, requestedAt: waiting.requestedAt, leavingOut: waiting.removedSince)
+                    case .some(.none):
+                        // Its songs couldn't be read: it waits for the next read.
+                        continue
+                    case .none:
+                        // The catalog doesn't have it any more: nothing to show.
+                        pending.forgetAlbumAwaitingSongs(catalogID: catalogID)
+                    }
+                }
             }
         }
     }

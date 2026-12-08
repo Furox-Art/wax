@@ -210,31 +210,48 @@ struct MusicKitLibraryLookup: AppleMusicLibraryLookup {
         return tracks
     }
 
-    func catalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    func catalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
         try await MusicKitContentSource.logged("library editor catalog album tracks read (\(albumIDs.count) albums)") {
             () async throws in
             try await unloggedCatalogAlbumTracks(albumIDs: albumIDs)
         }
     }
 
-    private func unloggedCatalogAlbumTracks(albumIDs: [String]) async throws -> [MusicTrack] {
+    private func unloggedCatalogAlbumTracks(albumIDs: [String]) async throws -> [CatalogAlbumTracks] {
         let catalogIDs = albumIDs.filter(Self.isCatalogID)
         guard !catalogIDs.isEmpty else { return [] }
-        var tracks: [MusicTrack] = []
+        var albums: [CatalogAlbumTracks] = []
         for batch in Self.batches(catalogIDs) {
             var request = MusicCatalogResourceRequest<Album>(matching: \.id, memberOf: batch.map { MusicItemID($0) })
             request.properties = [.tracks]
             for album in try await request.response().items {
-                // Not MusicKit's next batch: on a catalog album it closes the app (#465).
-                let albumTracks = try await AppleMusicCatalogPages.collect(
-                    album.tracks,
-                    limit: .max,
-                    relationship: AppleMusicCatalogRelationship(kind: "albums", id: album.id.rawValue, name: "tracks")
-                )
-                tracks += albumTracks.map { AppleMusicItemMapping.track($0, album: album) }
+                // One album whose songs can't be read doesn't fail the others in its batch (#923).
+                do {
+                    // Not MusicKit's next batch: on a catalog album it closes the app (#465).
+                    let albumTracks = try await AppleMusicCatalogPages.collect(
+                        album.tracks,
+                        limit: .max,
+                        relationship: AppleMusicCatalogRelationship(
+                            kind: "albums", id: album.id.rawValue, name: "tracks")
+                    )
+                    albums.append(
+                        CatalogAlbumTracks(
+                            albumID: album.id.rawValue,
+                            tracks: albumTracks.map { AppleMusicItemMapping.track($0, album: album) }
+                        )
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    SpotiglassLog.error(
+                        .browsing,
+                        "Catalog album's songs could not be read — \(SpotiglassLog.describe(error))"
+                    )
+                    albums.append(CatalogAlbumTracks(albumID: album.id.rawValue, tracks: nil))
+                }
             }
         }
-        return tracks
+        return albums
     }
 
     /// Track batches one library album reads at most; only stops a runaway chain of batches.
