@@ -44,8 +44,6 @@ final class PlaylistBrowserViewModel: ObservableObject {
     /// when it opens, and an answer that arrives while nothing is open would otherwise draw the
     /// whole browser again, the sidebar included (#689).
     internal(set) var savedTrackStates: [String: Bool] = [:]
-    /// The heart in the player bar: whether the song playing is in Liked Songs (#976).
-    private(set) lazy var nowPlayingLike = NowPlayingLikeModel(browser: self)
     /// Track IDs a `savedTrackStatuses` lookup is on its way for.
     var savedTrackLookupsInFlight: Set<String> = []
     /// Moves on whenever the saved states are thrown away (a sign-out, an album saved or removed),

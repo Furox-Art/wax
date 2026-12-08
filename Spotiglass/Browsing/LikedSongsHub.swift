@@ -92,6 +92,11 @@ final class LikedSongsHub: ObservableObject {
         states[key] ?? provider(for: key.service)?.knownSavedTrackStatus(id: key.id)
     }
 
+    /// Whether a click for the song is still on its way to the service.
+    func isEditing(_ key: Key) -> Bool {
+        editsInFlight[key] != nil
+    }
+
     /// Whether this service's songs can be liked from here at all.
     func supports(_ service: MusicService) -> Bool {
         provider(for: service) != nil

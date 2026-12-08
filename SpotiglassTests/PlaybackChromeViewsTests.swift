@@ -1784,13 +1784,10 @@ final class PlaybackChromeViewsTests: XCTestCase {
     /// page's column and was cut off at both ends; it runs across the whole window there instead.
     /// So the width the placement goes by must hold the real bar.
     func testPlayerBarFitsTheWidthItFloatsBesideTheSidebarAt() {
-        let browser = PlaylistBrowserViewModel(
-            api: MockBrowsingAPI(playlistResults: [], trackResults: [:]), cache: MockBrowsingCache())
         let view = PlaybackControlsView(
             viewModel: makePlayingPlayback(),
             isLyricsPresented: .constant(false),
-            openArtist: { _ in },
-            likeModel: browser.nowPlayingLike
+            openArtist: { _ in }
         )
         let controller = ViewTestHost.host(view, size: CGSize(width: 900, height: 160))
         let narrowest = controller.sizeThatFits(in: CGSize(width: 0, height: 400)).width
@@ -1825,97 +1822,6 @@ final class PlaybackChromeViewsTests: XCTestCase {
         XCTAssertTrue(placement.coversSidebar)
         placement.update(isSidebarShown: false)
         XCTAssertFalse(placement.coversSidebar)
-    }
-
-    /// The heart beside Next fills on the press, before the service has answered, and the song
-    /// that plays goes into Liked Songs through the same work as a song menu's item.
-    func testHeartLikesTheSongPlayingAndShowsItAtOnce() async {
-        let (gate, open) = AsyncStream<Void>.makeStream()
-        let api = MockBrowsingAPI(
-            playlistResults: [], trackResults: [:],
-            saveTracksHandler: { _ in
-                for await _ in gate { break }
-            },
-            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
-        )
-        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
-        let like = browser.nowPlayingLike
-        like.follow(Self.midnightCity())
-        XCTAssertTrue(like.canLike)
-        let known = await AppKitTestSupport.settle(until: { like.isLiked == false })
-        XCTAssertTrue(known, "the heart asks whether the song is liked")
-
-        like.toggle()
-        XCTAssertEqual(like.isLiked, true, "the heart fills on the press")
-        XCTAssertTrue(like.isUpdating)
-
-        open.yield()
-        open.finish()
-        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
-        XCTAssertTrue(answered)
-        XCTAssertEqual(api.saveTracksCalls, [["midnight"]])
-        XCTAssertEqual(like.isLiked, true)
-    }
-
-    func testHeartGoesBackWhenTheServiceRefusesTheLike() async {
-        let api = MockBrowsingAPI(
-            playlistResults: [], trackResults: [:],
-            saveTracksHandler: { _ in throw URLError(.notConnectedToInternet) },
-            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
-        )
-        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
-        let like = browser.nowPlayingLike
-        like.follow(Self.midnightCity())
-        _ = await AppKitTestSupport.settle(until: { like.isLiked == false })
-
-        like.toggle()
-        XCTAssertEqual(like.isLiked, true)
-        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
-        XCTAssertTrue(answered)
-        XCTAssertEqual(like.isLiked, false, "the heart shows what the library really holds")
-    }
-
-    /// A second press while the first like is on its way started an unlike beside it: the two
-    /// could land in either order, and the first answer cleared what the second showed.
-    func testHeartIgnoresAPressWhileTheLastOneIsOnItsWay() async {
-        let (gate, open) = AsyncStream<Void>.makeStream()
-        let api = MockBrowsingAPI(
-            playlistResults: [], trackResults: [:],
-            saveTracksHandler: { _ in
-                for await _ in gate { break }
-            },
-            savedTrackStatusesHandler: { ids in ids.map { _ in false } }
-        )
-        let browser = PlaylistBrowserViewModel(api: api, cache: MockBrowsingCache())
-        let like = browser.nowPlayingLike
-        like.follow(Self.midnightCity())
-        _ = await AppKitTestSupport.settle(until: { like.isLiked == false })
-
-        like.toggle()
-        like.toggle()
-        XCTAssertEqual(like.isLiked, true, "the second press changes nothing")
-        open.yield()
-        open.finish()
-        let answered = await AppKitTestSupport.settle(until: { !like.isUpdating })
-        XCTAssertTrue(answered)
-        XCTAssertEqual(api.saveTracksCalls, [["midnight"]])
-        XCTAssertEqual(api.removeSavedTracksCalls, [], "no unlike went out beside the like")
-        XCTAssertEqual(like.isLiked, true)
-    }
-
-    /// An episode or a local file can't go into Liked Songs: the heart stays, greyed and off.
-    func testHeartIsOffForWhatCantBeLiked() {
-        let browser = PlaylistBrowserViewModel(
-            api: MockBrowsingAPI(playlistResults: [], trackResults: [:]), cache: MockBrowsingCache())
-        let like = browser.nowPlayingLike
-        like.follow(
-            PlaybackNowPlaying(
-                name: "An episode", artists: ["A show"], albumName: nil, albumID: nil, albumArtURL: nil,
-                durationMilliseconds: 60_000, positionMilliseconds: 0, uri: "spotify:episode:e1"))
-        XCTAssertFalse(like.canLike)
-        XCTAssertNil(like.isLiked)
-        like.follow(nil)
-        XCTAssertFalse(like.canLike)
     }
 
     private func makePlayingPlayback(

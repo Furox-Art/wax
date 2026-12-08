@@ -22,18 +22,24 @@ final class NowPlayingLikeButtonTests: XCTestCase {
             albumArtURL: nil, durationMilliseconds: 243_000, positionMilliseconds: 12_000, uri: uri)
     }
 
-    /// The heart in a window of its own, as the player bar (or with `onArtwork`, the pop-out) shows it.
+    /// The heart in a window of its own, as the player bar (or the pop-out) shows it.
     private func show(
-        _ uri: String, service: MusicService = .spotify, hub: LikedSongsHub?, onArtwork: Bool = false
+        _ uri: String, service: MusicService = .spotify, hub: LikedSongsHub?,
+        placement: NowPlayingLikeButton.Placement = .playerBar
     ) -> NSWindow {
+        host(
+            NowPlayingLikeButton(service: service, playing: playing(uri), placement: placement)
+                .environment(\.likedSongsHub, hub),
+            size: CGSize(width: 120, height: 80))
+    }
+
+    private func host(_ view: some View, size: CGSize) -> NSWindow {
         AppKitTestSupport.activateAppIfNeeded()
-        let heart = NowPlayingLikeButton(service: service, playing: playing(uri), onArtwork: onArtwork)
-            .environment(\.likedSongsHub, hub)
         let window = KeyOffscreenTestWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered,
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: heart)
+        window.contentView = NSHostingView(rootView: view)
         window.orderFrontRegardless()
         windows.append(window)
         return window
@@ -80,7 +86,7 @@ final class NowPlayingLikeButtonTests: XCTestCase {
         let api = MockBrowsingAPI(
             playlistResults: [], trackResults: [:], savedTrackStatusesHandler: { ids in ids.map { _ in true } })
         let hub = LikedSongsHub { $0 == .spotify ? api : nil }
-        let window = show("spotify:track:t1", hub: hub, onArtwork: true)
+        let window = show("spotify:track:t1", hub: hub, placement: .artwork)
         let ready = await AppKitTestSupport.settle(until: {
             self.heart(in: window)?.accessibilityLabel() == self.label(isLiked: true)
         })
@@ -91,28 +97,40 @@ final class NowPlayingLikeButtonTests: XCTestCase {
         XCTAssertTrue(unliked, "Spotify removes without asking")
     }
 
-    /// An episode, a local file, or a window without the app's Liked Songs state: no heart.
+    /// An episode, a local file, or a window without the app's Liked Songs state: no heart in the
+    /// pop-out. The player bar keeps a greyed heart that does nothing in its place (#976).
     func testNoHeartForWhatCantBeLiked() async {
         let api = MockBrowsingAPI(playlistResults: [], trackResults: [:])
         let hub = LikedSongsHub { $0 == .spotify ? api : nil }
-        let episode = show("spotify:episode:e1", hub: hub)
+        let episode = show("spotify:episode:e1", hub: hub, placement: .artwork)
         let noHub = show("spotify:track:t1", hub: nil)
         let unsupported = show("applemusic:song:1440", service: .appleMusic, hub: hub)
+        let barEpisode = show("spotify:episode:e1", hub: hub)
         await AppKitTestSupport.settle()
 
         XCTAssertNil(heart(in: episode))
         XCTAssertNil(heart(in: noHub))
         XCTAssertNil(heart(in: unsupported))
+        let off = heart(in: barEpisode)
+        XCTAssertNotNil(off, "the bar's heart keeps its place")
+        XCTAssertEqual(off?.isEnabled, false)
+        XCTAssertEqual(api.savedTrackStatusesCalls, [], "nothing to ask about an episode")
     }
 
     /// Unliking an Apple Music song removes it from the library and every playlist: the heart
     /// asks first, as the song menu does, and removes it only after Remove.
     func testUnlikingAnAppleMusicSongAsksFirst() async throws {
+        for placement in [NowPlayingLikeButton.Placement.playerBar, .artwork] {
+            try await unlikeAsksFirst(placement)
+        }
+    }
+
+    private func unlikeAsksFirst(_ placement: NowPlayingLikeButton.Placement) async throws {
         let api = MockBrowsingAPI(
             playlistResults: [], trackResults: [:], savedTrackStatusesHandler: { ids in ids.map { _ in true } },
             supportedLibraryEdits: [.confirmLibraryRemoval])
         let hub = LikedSongsHub { _ in api }
-        let window = show("applemusic:song:1440", service: .appleMusic, hub: hub)
+        let window = show("applemusic:song:1440", service: .appleMusic, hub: hub, placement: placement)
         let ready = await AppKitTestSupport.settle(until: {
             self.heart(in: window)?.accessibilityLabel() == self.label(isLiked: true)
         })
@@ -123,6 +141,8 @@ final class NowPlayingLikeButtonTests: XCTestCase {
         XCTAssertTrue(asked, "the removal asks first")
         XCTAssertEqual(api.removeSavedTracksCalls, [], "nothing removed before Remove")
         XCTAssertEqual(hub.isLiked(LikedSongsHub.Key(service: .appleMusic, id: "1440")), true)
+        XCTAssertEqual(
+            heart(in: window)?.accessibilityLabel(), label(isLiked: true), "the heart stays full while it asks")
 
         let sheet = try XCTUnwrap(window.attachedSheet)
         func buttons(in view: NSView) -> [NSButton] {
@@ -159,5 +179,57 @@ final class NowPlayingLikeButtonTests: XCTestCase {
         XCTAssertGreaterThan(note.fittingSize.height, 0, "the note has its title and reason")
         hub.dismissFailure()
         XCTAssertNil(hub.failure)
+    }
+
+    /// The player bar's heart and the pop-out's are one heart on one state (#1003): a click in the
+    /// real player bar fills the pop-out's at once, a click in the pop-out empties the bar's, the
+    /// song is looked up once for both, and each click goes out once.
+    func testThePlayerBarAndThePopOutShowOneHeart() async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let api = MockBrowsingAPI(
+            playlistResults: [], trackResults: [:],
+            saveTracksHandler: { _ in
+                for await _ in gate { break }
+            },
+            savedTrackStatusesHandler: { ids in ids.map { _ in false } })
+        let hub = LikedSongsHub { $0 == .spotify ? api : nil }
+        let playback = PlaybackSessionViewModel(
+            provider: SpotifyPlaybackProvider(playbackAPI: MockPlaybackAPI(), webCommander: MockWebPlaybackCommander()))
+        playback.handle(.ready(deviceID: "device-1"))
+        playback.handle(.stateChanged(playing("spotify:track:t1"), isPaused: false, nextTracks: []))
+        let bar = host(
+            PlaybackControlsView(viewModel: playback, isLyricsPresented: .constant(false), openArtist: { _ in })
+                .environment(\.likedSongsHub, hub),
+            size: CGSize(width: 900, height: 160))
+        let popOut = show("spotify:track:t1", hub: hub, placement: .artwork)
+
+        let ready = await AppKitTestSupport.settle(until: {
+            [bar, popOut].allSatisfy {
+                self.heart(in: $0)?.isEnabled == true
+                    && self.heart(in: $0)?.accessibilityLabel() == self.label(isLiked: false)
+            }
+        })
+        XCTAssertTrue(ready, "both hearts show the lookup's answer")
+        XCTAssertEqual(api.savedTrackStatusesCalls, [["t1"]], "one lookup answers both")
+
+        try XCTUnwrap(heart(in: bar)).performClick(nil)
+        let shown = await AppKitTestSupport.settle(until: {
+            self.heart(in: popOut)?.accessibilityLabel() == self.label(isLiked: true)
+        })
+        XCTAssertTrue(shown, "the bar's like filled the pop-out's heart before Spotify answered")
+        open.yield()
+        open.finish()
+        let liked = await AppKitTestSupport.settle(until: {
+            api.saveTracksCalls == [["t1"]] && !hub.isEditing(LikedSongsHub.Key(service: .spotify, id: "t1"))
+        })
+        XCTAssertTrue(liked, "the like went out")
+
+        try XCTUnwrap(heart(in: popOut)).performClick(nil)
+        let unliked = await AppKitTestSupport.settle(until: {
+            api.removeSavedTracksCalls == [["t1"]]
+                && self.heart(in: bar)?.accessibilityLabel() == self.label(isLiked: false)
+        })
+        XCTAssertTrue(unliked, "the pop-out's unlike emptied the bar's heart")
+        XCTAssertEqual(api.saveTracksCalls, [["t1"]], "each click went out once")
     }
 }

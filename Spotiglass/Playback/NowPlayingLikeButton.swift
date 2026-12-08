@@ -6,22 +6,32 @@ extension EnvironmentValues {
     @Entry var likedSongsHub: LikedSongsHub? = nil
 }
 
-/// The heart beside the playing song in the pop-out (#982): filled while the song is in Liked
-/// Songs, a click adds or removes it. The player bar's is ``PlayerBarLikeButton`` (#976); both stay
-/// in step through ``LikedSongsHub``. Nothing shows for what can't be liked (an
-/// episode, a local file) or without the app's ``LikedSongsHub``.
+/// The heart beside the playing song, in the player bar beside Next (#976) and in the pop-out
+/// (#982): one view on the app-wide ``LikedSongsHub``, so both follow the same rules for quick
+/// clicks, failures, Apple Music's confirmation and account switches (#1003). Filled while the
+/// song is in Liked Songs, a click adds or removes it. Without the app's ``LikedSongsHub``
+/// (previews, tests) nothing shows; for what can't be liked (an episode, a local file) the bar
+/// keeps a greyed heart in its place and the pop-out shows none.
 struct NowPlayingLikeButton: View {
+    /// Where the heart sits, which only changes how it is drawn.
+    enum Placement {
+        /// Beside Next in the player bar: empty in the primary color, the accent when liked, grey
+        /// in a background window, the replace animation between the two (#976).
+        case playerBar
+        /// On the pop-out's dimmed artwork: an empty heart in white.
+        case artwork
+    }
+
     let service: MusicService
     let uri: String?
     /// The song as the player knows it, for a provider whose library lists a new like only later:
     /// Apple Music's Liked Songs shows this row until the library has the song. Without the
     /// playing position, so the heart doesn't draw again on every tick.
     let shown: MusicTrack?
-    /// The pop-out draws on dimmed artwork: an empty heart in white there, secondary elsewhere.
-    var onArtwork = false
+    let placement: Placement
     @Environment(\.likedSongsHub) private var hub
 
-    init(service: MusicService, playing: PlaybackNowPlaying?, onArtwork: Bool = false) {
+    init(service: MusicService, playing: PlaybackNowPlaying?, placement: Placement) {
         self.service = service
         self.uri = playing?.uri
         self.shown = playing.flatMap { playing in
@@ -33,12 +43,22 @@ struct NowPlayingLikeButton: View {
                     linkedFromID: nil, uri: playing.uri ?? "")
             }
         }
-        self.onArtwork = onArtwork
+        self.placement = placement
     }
 
     var body: some View {
-        if let hub, hub.supports(service), let key = LikedSongsHub.Key(service: service, uri: uri) {
-            NowPlayingLikeHeart(hub: hub, key: key, shown: shown, onArtwork: onArtwork)
+        if let hub, hub.supports(service) {
+            if let key = LikedSongsHub.Key(service: service, uri: uri) {
+                NowPlayingLikeHeart(hub: hub, key: key, shown: shown, placement: placement)
+            } else if placement == .playerBar {
+                let label = Self.accessibilityLabel(isLiked: nil)
+                PlaybackTransportButton(
+                    accessibilityLabel: label, accessibilityHint: label, isEnabled: false, action: {}
+                ) {
+                    NowPlayingLikeHeartImage(isLiked: nil, placement: placement, isOff: true)
+                }
+                .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
+            }
         }
     }
 
@@ -47,11 +67,45 @@ struct NowPlayingLikeButton: View {
     }
 }
 
+/// The heart itself, as the bar or the pop-out draws it.
+private struct NowPlayingLikeHeartImage: View {
+    let isLiked: Bool?
+    let placement: NowPlayingLikeButton.Placement
+    /// Greyed: the song can't be liked, or (in the pop-out) the first answer isn't in yet.
+    let isOff: Bool
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        let liked = isLiked == true
+        let image = Image(systemName: liked ? "heart.fill" : "heart")
+            .foregroundStyle(style(liked: liked))
+            .opacity(isOff ? 0.45 : 1)
+        switch placement {
+        case .playerBar:
+            image.contentTransition(.symbolEffect(.replace))
+        case .artwork:
+            image.font(.body.weight(.medium))
+        }
+    }
+
+    private func style(liked: Bool) -> AnyShapeStyle {
+        switch placement {
+        case .playerBar:
+            // The filled heart in the accent color, grey in a background window: the accent
+            // drained of its color there is near white, and a white heart vanished on the light glass.
+            guard liked else { return AnyShapeStyle(.primary) }
+            return appearsActive ? AnyShapeStyle(SpotiglassAccentStyle()) : AnyShapeStyle(.secondary)
+        case .artwork:
+            return liked ? AnyShapeStyle(SpotiglassAccentStyle()) : AnyShapeStyle(.white.opacity(0.6))
+        }
+    }
+}
+
 private struct NowPlayingLikeHeart: View {
     @ObservedObject var hub: LikedSongsHub
     let key: LikedSongsHub.Key
     let shown: MusicTrack?
-    let onArtwork: Bool
+    let placement: NowPlayingLikeButton.Placement
     @State private var confirmsRemoval = false
     /// Which heart this is, so a failed click's note shows here and not at the same song's heart
     /// in another window.
@@ -82,12 +136,13 @@ private struct NowPlayingLikeHeart: View {
             isEnabled: isLiked != nil,
             action: click
         ) {
-            Image(systemName: isLiked == true ? "heart.fill" : "heart")
-                .font(.body.weight(.medium))
-                .foregroundStyle(heartStyle(isLiked: isLiked))
-                .opacity(isLiked == nil ? 0.45 : 1)
+            // The bar's heart stays bright while the first answer is on its way, as it does for
+            // every song change; the pop-out's greys until then.
+            NowPlayingLikeHeartImage(
+                isLiked: isLiked, placement: placement, isOff: placement == .artwork && isLiked == nil)
         }
         .frame(width: SpotiglassDesign.Layout.iconButtonSize, height: SpotiglassDesign.Layout.iconButtonSize)
+        .accessibilityAddTraits(isLiked == true ? .isSelected : [])
         .help(label)
         .task(id: [AnyHashable(key), AnyHashable(hub.generation)]) {
             await hub.refresh(key)
@@ -113,11 +168,6 @@ private struct NowPlayingLikeHeart: View {
         } message: {
             Text(SpotiglassL10n.string("libraryRemoval.confirm.songs.message"))
         }
-    }
-
-    private func heartStyle(isLiked: Bool?) -> AnyShapeStyle {
-        if isLiked == true { return AnyShapeStyle(SpotiglassAccentStyle()) }
-        return onArtwork ? AnyShapeStyle(.white.opacity(0.6)) : AnyShapeStyle(.secondary)
     }
 
     private func click() {
