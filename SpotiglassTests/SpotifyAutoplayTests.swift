@@ -619,6 +619,45 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertEqual(h.queue.appended.count, 1, "my repeat is the last song: one song goes in after it")
     }
 
+    /// The same with the reads backed off: two reads of my phone failed, so the first read of
+    /// my repeat comes 11 s after the read before and finds it 10 s in, past the 6 s a read at
+    /// the background pace can be late. That is still my song starting again (#1015).
+    func testMyRepeatStartingCountsWhenTheReadsBackedOffAfterErrors() async throws {
+        let h = makeHarness()
+        let song = Self.track("only", artist: "Seed Artist")
+        h.queue.play([song])
+        h.queue.queueByHand([song])
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+
+        try await h.readMyPhoneInTheBackground(at: song.durationMilliseconds - 2000)
+        await h.failReadsOfMyPhoneInTheBackground(2)
+        XCTAssertEqual(h.queue.appended, [], "my repeat is still ahead")
+        h.queue.advance()
+        try await h.readMyPhoneInTheBackground(at: 10000)
+        XCTAssertEqual(h.queue.appended.count, 1, "my repeat is the last song: one song goes in after it")
+    }
+
+    /// With the reads at their normal pace, I seek back on my phone to 7 s into my song while a
+    /// copy of it is still queued: no read gap makes that the song starting again, so Autoplay
+    /// doesn't take my repeat as the last song (#1015).
+    func testASeekBackSecondsInAtTheNormalPaceIsNoRestart() async throws {
+        let h = makeHarness()
+        let song = Self.track("only", artist: "Seed Artist")
+        h.queue.play([song])
+        h.queue.queueByHand([song])
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+
+        try await h.readMyPhoneInTheBackground(at: 60000)
+        try await h.readMyPhoneInTheBackground(at: 7000)
+        XCTAssertEqual(h.queue.appended, [], "a seek back isn't my repeat starting: it is still ahead")
+    }
+
     /// Wax is in the background and Spotify then plays nothing on my phone any more: once a read
     /// finds no device playing, the read loop stops when it wakes instead of reading for hours.
     func testReadsInTheBackgroundStopOnceNothingPlays() async throws {
@@ -747,13 +786,38 @@ final class SpotifyAutoplayTests: XCTestCase {
                 {
                     break
                 }
-                playbackClock.advance(by: .seconds(1))
+                passTime(.seconds(1))
             }
             XCTAssertGreaterThan(playerReads, readsBefore, "the session read my phone in the background")
             XCTAssertEqual(
                 session.currentTransportPollDelay(), TransportPollScheduling.backgroundReadInterval,
                 "in the background my phone is read every 5 s, not every 2 s as with Wax in front")
             await autoplay.settle()
+        }
+
+        /// Time passes for the session's reads and for Autoplay alike.
+        func passTime(_ duration: Duration) {
+            clock.now = clock.now.advanced(by: duration)
+            playbackClock.advance(by: duration)
+        }
+
+        /// With Wax in the background, the session's next `count` reads of my phone fail with a
+        /// network error, so the reads back off (2 s, then 4 s, ...) as they do in the app.
+        func failReadsOfMyPhoneInTheBackground(_ count: Int) async {
+            api.fetchPlayerSnapshotError = MusicPlaybackError(service: .spotify, reason: .network("offline"))
+            let readsBefore = playerReads
+            for _ in 0..<30 where playerReads < readsBefore + count {
+                let armed = await playbackClock.waitForSleepers(1)
+                XCTAssertTrue(armed, "the session keeps reading my phone after a failed read")
+                guard armed else { break }
+                if playerReads >= readsBefore + count { break }
+                passTime(.seconds(1))
+            }
+            api.fetchPlayerSnapshotError = nil
+            XCTAssertEqual(playerReads, readsBefore + count, "the reads failed")
+            XCTAssertEqual(
+                session.currentTransportPollDelay(), .seconds(1 << count),
+                "after failed reads the next read backs off")
         }
 
         /// How often the session read where Spotify plays.

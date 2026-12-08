@@ -348,6 +348,9 @@ final class QueueAutoplay: ObservableObject {
     /// session doesn't publish a report of the same song that only moves the position, so
     /// that comes from ``positionReported(_:)`` (#777).
     private var lastPosition: PlaybackProgressAnchor?
+    /// When ``lastPosition`` came, by ``now``: the time since then is how long a copy that a
+    /// read finds playing can have played at most (#1015).
+    private var lastPositionAt: ContinuousClock.Instant?
     /// How many copies of the song playing the last queue read had next, queued on purpose
     /// (#777). Such a copy starting is no new song by identity, so it is told by the song
     /// starting again.
@@ -380,9 +383,22 @@ final class QueueAutoplay: ObservableObject {
     /// again.
     static let restartWindow = 3000
     /// How far into a song a player that is read can first be seen after it started again: up
-    /// to one read later, and in the background another device is read every 5 s (#980).
+    /// to one read later, and in the background another device is read every 5 s (#980). A read
+    /// that comes later than that (slow, or backed off after a 429 or an error) widens it to the
+    /// real time since the read before, up to ``readRestartWindowLimit`` (#1015).
     static let readRestartWindow =
         Int(TransportPollScheduling.backgroundReadInterval.components.seconds) * 1000 + 1000
+    /// The widest a read's start window gets: reads back off to at most 16 s after errors, and
+    /// a longer gap must not turn a seek back far into the song into the song starting again.
+    static let readRestartWindowLimit = 17000
+
+    /// How far into the song a read at `now` can first see it started again: one read gap and a
+    /// second, never less than at the background pace and never more than the limit.
+    static func readRestartWindow(sinceLastRead gap: Duration?) -> Int {
+        guard let gap else { return readRestartWindow }
+        let gapMs = Int(gap / .milliseconds(1))
+        return min(max(readRestartWindow, gapMs + 1000), readRestartWindowLimit)
+    }
     /// The tracks the last queue read returned and the ones added since, by URI, so a song that
     /// starts keeps its artist IDs.
     private var knownTracks: [String: MusicTrack] = [:]
@@ -599,14 +615,20 @@ final class QueueAutoplay: ObservableObject {
     /// song starts from the top too, but the session reports that song first, and it clears
     /// the copy ahead.
     func positionReported(_ anchor: PlaybackProgressAnchor?) {
+        let reportedAt = now()
+        let sinceLastReport = lastPositionAt.map { reportedAt - $0 }
         defer {
             lastPosition = anchor
+            lastPositionAt = anchor == nil ? nil : reportedAt
             nextFromPlayer = nil
         }
         guard let anchor, let lastPosition else { return }
         let expected = lastPosition.interpolatedPositionMs(at: anchor.anchorDate)
-        // Wax's own player reports the copy as it starts; another one is seen at its next read.
-        let startWindow = ownPlayerListsNext() ? Self.restartWindow : Self.readRestartWindow
+        // Wax's own player reports the copy as it starts; another one is seen at its next read,
+        // as far into it as the time since the read before (#1015).
+        let startWindow =
+            ownPlayerListsNext()
+            ? Self.restartWindow : Self.readRestartWindow(sinceLastRead: sinceLastReport)
         if anchor.positionMilliseconds < startWindow,
             expected - anchor.positionMilliseconds > Self.restartWindow
         {
@@ -715,6 +737,7 @@ final class QueueAutoplay: ObservableObject {
         currentKeys = []
         currentSeed = nil
         lastPosition = nil
+        lastPositionAt = nil
         copiesOfCurrentAhead = 0
         copiesBeforeRestart = nil
         newPlay()
