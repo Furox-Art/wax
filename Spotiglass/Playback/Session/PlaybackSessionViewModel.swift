@@ -142,8 +142,10 @@ final class PlaybackSessionViewModel: ObservableObject {
         let wasPolling = shouldRunTransportPolling()
         activePlaybackDeviceID = deviceID
         // In the background, another device starting or stopping is what turns reads on or off
-        // while something follows it (#980).
-        if shouldRunTransportPolling() != wasPolling {
+        // while something follows it (#980). A loop that is mid-read (this may be its own read) checks
+        // again before its next read and stops by itself; cancelling it would drop a read queued
+        // behind this one.
+        if shouldRunTransportPolling() != wasPolling, transportPollReadingSerial != transportPollLoopSerial {
             restartTransportPollingIfNeeded()
         }
         // Another device plays now: its reads decide the bar, not a skip Wax's own player had on

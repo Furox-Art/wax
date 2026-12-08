@@ -598,6 +598,43 @@ final class SpotifyAutoplayTests: XCTestCase {
         XCTAssertNil(h.session.transportPollTask, "Autoplay off: the reads stop again")
     }
 
+    /// With Wax in the background, the loop's read finds Wax's own player playing again, so the
+    /// reads stop. A read asked for while that read was on its way still happens afterwards: the
+    /// loop isn't cancelled in the middle of its own read.
+    func testAReadAskedForDuringTheLastBackgroundReadStillHappens() async throws {
+        let h = makeHarness()
+        h.queue.play((1...3).map { Self.track("album-\($0)", artist: "Seed Artist") })
+        try await h.notePlayingOnMyPhone()
+        h.autoplay.setEnabled(true)
+        await h.autoplay.settle()
+        h.resignActive()
+        XCTAssertNotNil(h.session.transportPollTask, "Autoplay follows my phone: reads in the background")
+
+        let wax = MusicPlaybackDevice(
+            deviceID: "device-1", isActive: true, isRestricted: false, name: "Wax", type: "computer")
+        let waxPlays = MusicPlaybackSnapshot(
+            transport: MusicPlaybackTransport(shuffle: false, repeatMode: .off), activeDevice: wax,
+            isPlaying: true, item: h.queue.current.map { .track($0) }, progressMilliseconds: 0)
+        h.api.snapshotResponses = [waxPlays, waxPlays]
+        let hold = MockCallHold()
+        h.api.fetchPlayerSnapshotHold = hold
+        let readsBefore = h.api.actions.filter { $0 == "fetchPlayerSnapshot" }.count
+
+        let armed = await h.playbackClock.waitForSleepers(1)
+        XCTAssertTrue(armed, "the loop waits for its next read")
+        h.playbackClock.advance(by: TransportPollScheduling.backgroundReadInterval)
+        await hold.entered.wait()
+        // Something else asks for a read while the loop's read is on its way: it queues behind it.
+        await h.session.syncTransportFromSpotify()
+        hold.release()
+
+        await waitUntil("the read queued behind the loop's read", changes: h.api.changes) {
+            h.api.actions.filter { $0 == "fetchPlayerSnapshot" }.count >= readsBefore + 2
+        }
+        XCTAssertFalse(h.session.isRemotePlaybackActive, "the read found Wax's own player playing")
+        XCTAssertFalse(h.session.shouldRunTransportPolling(), "Wax's own player plays: no reads in the background")
+    }
+
     /// Wax's own player plays: it reports each song itself, so with Wax in the background there
     /// are no reads, Autoplay on or not.
     func testNoReadsInTheBackgroundWhileWaxsOwnPlayerPlays() async throws {
