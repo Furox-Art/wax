@@ -604,10 +604,11 @@ struct QueuePanelWindowMinSize: ViewModifier {
 ///
 /// From launch until the first key or click it waits for the menu bar to be quiet for 0.3 s, since
 /// SwiftUI builds it in several bursts then. After that someone is using the app: it looks up a
-/// moment after each change, once neither the menu bar nor a key, click or scroll has come for
+/// moment after each change, once neither the menu bar nor a key, click, drag or scroll has come for
 /// `quietSecondsInUse`. A selection changes the menu bar about 50 ms after the click, so the lookup
-/// lands well before anyone gets a hand to ⌥⌘P, and it never runs in the middle of a stream of
-/// input. A lookup with nothing to bring up to date takes about 1 ms.
+/// lands well before anyone gets a hand to ⌥⌘P, and input puts it off until the input stops. Such a
+/// lookup takes 8-15 ms (about 1 ms with nothing to bring up to date). A burst of changes closer
+/// together than `quietSecondsInUse` gets one lookup, once the burst is over.
 @MainActor
 final class MenuBarWarmUp {
     static let shared = MenuBarWarmUp()
@@ -670,7 +671,10 @@ final class MenuBarWarmUp {
             }
         }
         inputMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+            matching: [
+                .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged,
+                .otherMouseDragged, .scrollWheel,
+            ]
         ) { [weak self] event in
             MainActor.assumeIsolated { self?.inputArrived() }
             return event
@@ -681,11 +685,11 @@ final class MenuBarWarmUp {
         schedule()
     }
 
-    /// A key, click or scroll. The first one after a lookup ends the launch warm-up: from then on
+    /// A key, click, drag or scroll. The first one after a lookup ends the launch warm-up: from then on
     /// someone is using the app. One that comes before the first lookup (a click while the window
     /// appears) doesn't: one lookup at launch isn't enough while the menu bar is still changing.
     /// Once in use, input puts off a lookup that's waiting, so it doesn't stall a key or a frame of
-    /// a scroll that's still coming.
+    /// a drag or scroll that's still coming.
     func inputArrived() {
         if !isInUse, hasLookedUp { launchEnded() }
         if isInUse, pending != nil { schedule() }

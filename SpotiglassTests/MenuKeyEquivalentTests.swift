@@ -257,8 +257,9 @@ final class MenuKeyEquivalentTests: XCTestCase {
         XCTAssertTrue(counted.warmUp.isRunning)
     }
 
-    /// A click while the window appears, before the first lookup: the warm-up keeps going, since
-    /// the menu bar is still changing then, and the first input after a lookup ends it.
+    /// A click while the window appears, before the first lookup: the launch warm-up keeps going,
+    /// since the menu bar is still changing then, and the first input after a lookup ends it: from
+    /// then on the app is in use.
     func testAClickBeforeTheFirstWarmUpDoesntEndIt() throws {
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
         let counted = CountedWarmUp()
@@ -328,8 +329,8 @@ final class MenuKeyEquivalentTests: XCTestCase {
         XCTAssertTrue(stepped.warmUp.isRunning)
     }
 
-    /// Once someone uses the app, a key, click or scroll puts off a lookup that's waiting, so it
-    /// never runs in the middle of a stream of input; it runs once the input stops. Input with no
+    /// Once someone uses the app, a key, click, drag or scroll puts off a lookup that's waiting, so
+    /// it doesn't run in the middle of a stream of input; it runs once the input stops. Input with no
     /// menu change waiting starts none.
     func testInputPutsOffALookupWhileTheAppIsInUse() throws {
         XCTAssertTrue(AppKitTestSupport.pumpRunLoop(until: { NSApp.mainMenu != nil }))
