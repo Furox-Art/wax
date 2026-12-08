@@ -53,7 +53,11 @@ slow run into "no report".
 
 `menu.firstShortcut` runs before every other step and has one try: the first menu bar shortcut
 after launch, which no later try can be again. It took 69-110 ms while later ones took 8-40 ms,
-and dropping each step's slowest try hid it (#862). Right after the menu bar changes, the first
+and dropping each step's slowest try hid it (#862). The step presses Pin (⌥⌘P) with a song on Home
+selected: no keymap entry and no `MenuOnlyShortcuts` item takes that key, so the menu bar finds the
+item with its own key lookup, where #862 was slow. Until #962 it pressed ⌥⌘S, which the key monitor
+runs itself, so a slow first lookup wouldn't have shown. The song is selected in the list's model,
+not clicked: a click is an input, which would end the warm-up below before the step's key. Right after the menu bar changes, the first
 shortcut looked up in it brings SwiftUI's menu items up to date, 50 ms the first time after launch.
 From launch until the first key or click (at most a minute), the app now looks up one nobody uses
 (⌃⌥⇧⌘F19) whenever the menu bar has been quiet for 0.3 s, so that work is done before anyone
@@ -154,7 +158,7 @@ in ms. These are the "before": the probe changes no behaviour. Each fix adds its
 
 | Interaction | What you do | Median | Checked | Issue |
 |---|---|---|---|---|
-| `menu.firstShortcut` | ⌥⌘S as the first key after launch, timed once | 69-110 → 34-48 | 69-110 → 34-48 | fixed in #862 |
+| `menu.firstShortcut` | ⌥⌘P (Pin, found by the menu bar's own lookup) as the first key after launch, timed once; ⌥⌘S before #962 | 69-110 → 34-48 (⌥⌘S) → 31-48 (⌥⌘P) | 69-110 → 34-48 (⌥⌘S) → 31-48 (⌥⌘P) | fixed in #862, #962 |
 | `playback.toggle.key` | Space pauses or resumes | 40-48 → 31-34 → 29-31 | 43-50 → 32-36 → 30-38 | #678, #726§ |
 | `playback.toggle.click` | Click the play/pause button | 39-47 → 31-35 → 32-34 | 41-47 → 35-38 → 33-42 | #678, #726§ |
 | `playback.next` | ⇧⌘→ skips to the next song | 37 → 46-48 → 33-36 | 39 → 50-51 → 36-52 | #704 (fixed in #687, was never; over 50 again at the probe's full window size since #801; single tries still a frame late)¶ |
